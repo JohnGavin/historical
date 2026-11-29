@@ -22,6 +22,9 @@
 #              history since --start for every market; from 2023-01-01 that took more
 #              than 9 hours on the laptop (measured 2026-11-22, still running), longer
 #              than the 6 hours a GitHub job may run. Derived from the tables, never typed.
+#   mark       adds to the seed marker every registry table that is on disk but not yet listed
+#              in it (a table added after the seed, e.g. perp_4h / spot_4h, #1103), so the
+#              weekly run requires it from then on. Writes the marker only when it changed.
 #   pack       one tar per UTC day of raw replies, each member gzipped on its own, so one
 #              reply can be read without unpacking the day. Hugging Face allows under
 #              10,000 files per folder, and a day holds about 10,000 raw files.
@@ -30,6 +33,7 @@
 #   Rscript scripts/hl_history_guard.R download   --dir=D
 #   Rscript scripts/hl_history_guard.R guard      --old-dir=D --new-dir=D
 #   Rscript scripts/hl_history_guard.R start-date --dir=D        (prints YYYY-MM-DD)
+#   Rscript scripts/hl_history_guard.R mark       --dir=D --out=FILE   (FILE written only if changed)
 #   Rscript scripts/hl_history_guard.R pack       --raw-dir=D --out-dir=D --name=N
 #
 # Exit status: 0 PASS | 1 FAIL (guard violation, pack could not be read back) | 2 usage |
@@ -69,17 +73,18 @@ HL_HIST_FLOOR_START <- as.Date("2023-01-01")  # the fetcher's own default start
 # One home for the table list. `key` = the upsert key of fetch_hyperliquid.R and
 # fetch_hl_market_reference.R; `when` = the column whose minimum is the table's earliest
 # date (NA where a new row replaces an old one, so the minimum may legitimately move);
-# `required` = the weekly job refuses to start without it. The two reference tables and
-# spot_15m are required only when the seed marker lists them.
+# `required` = the weekly job refuses to start without it. The two reference tables,
+# spot_15m, perp_4h and spot_4h are required only when the seed marker lists them
+# (`mark` lists a table the first time a run has it, #1103).
 HL_HIST_TABLES <- data.frame(
   table    = c("perp_daily", "perp_hourly", "perp_15m", "spot_daily", "spot_hourly", "spot_15m",
-               "perp_funding", "perp_funding_daily", "perp_oi_snapshot", "perp_dexs", "perp_markets"),
+               "perp_4h", "spot_4h", "perp_funding", "perp_funding_daily", "perp_oi_snapshot", "perp_dexs", "perp_markets"),
   key      = c("dex,coin,date", "dex,coin,time", "dex,coin,time", "dex,coin,date", "dex,coin,time",
-               "dex,coin,time", "dex,coin,time_ms", "dex,coin,date", "dex,coin,fetched_at",
+               "dex,coin,time", "dex,coin,time", "dex,coin,time", "dex,coin,time_ms", "dex,coin,date", "dex,coin,fetched_at",
                "dex", "dex,coin"),
-  when     = c("date", "time", "time", "date", "time", "time", "time_ms", "date", "fetched_at",
+  when     = c("date", "time", "time", "date", "time", "time", "time", "time", "time_ms", "date", "fetched_at",
                NA, NA),
-  required = c(TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, TRUE, TRUE, TRUE, FALSE, FALSE),
+  required = c(TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, TRUE, TRUE, TRUE, FALSE, FALSE),
   stringsAsFactors = FALSE
 )
 # The tables whose latest bar says how far the history reaches.
@@ -298,11 +303,48 @@ hl_hist_download <- function(client, dir, root = HL_HIST_ROOT) {
        why = if (all(tbl$ok)) "" else "not every expected table downloaded completely")
 }
 
+# ── Mark ────────────────────────────────────────────────────────────
+# A table added after the seed (perp_4h, spot_4h: #1103) is in no marker, so `download` would
+# not require it and a later run that started without it would publish a table that lost its
+# history. `mark` reads the marker on HF, lists every registry table that is in `dir` but not
+# in the marker (rows, earliest, latest), and writes the changed marker to `out` ONLY when
+# something was added: the marker is otherwise left exactly as it is. A table already listed is
+# never touched (its recorded rows are the loss floor). Returns list(status, added, changed, why).
+hl_hist_mark <- function(client, dir, out, root = HL_HIST_ROOT) {
+  marker_rel <- paste0(root, "/", HL_HIST_MARKER)
+  if (!(marker_rel %in% client$hf_list(root))) {
+    return(list(status = 3L, added = character(), changed = FALSE,
+                why = "no seed marker on Hugging Face: nothing to add the new tables to"))
+  }
+  marker_path <- tempfile("hl_marker_", fileext = ".json")
+  client$hf_download(marker_rel, marker_path)
+  marker <- jsonlite::fromJSON(marker_path, simplifyVector = FALSE)
+  if (!is.list(marker$tables) || length(marker$tables) == 0L) {
+    return(list(status = 3L, added = character(), changed = FALSE, why = "the seed marker lists no tables"))
+  }
+  on_disk <- HL_HIST_TABLES$table[file.exists(file.path(dir, paste0(HL_HIST_TABLES$table, ".parquet")))]
+  todo <- setdiff(on_disk, names(marker$tables))
+  entries <- lapply(todo, function(t) {
+    spec <- hl_hist_spec(t)
+    d <- hl_hist_read_cols(file.path(dir, paste0(t, ".parquet")), spec)
+    if (nrow(d) == 0L) cli::cli_abort(c("x" = "{.val {t}} has no rows"), class = "hl_hist_empty")
+    list(rows = nrow(d),
+         earliest = if (is.na(spec$when)) NA_character_ else .hist_day(.hist_min(d[[spec$when]])),
+         latest = if (is.na(spec$when)) NA_character_ else .hist_day(.hist_max(d[[spec$when]])))
+  })
+  if (length(todo) == 0L) return(list(status = 0L, added = character(), changed = FALSE, why = ""))
+  marker$tables[todo] <- entries
+  dir.create(dirname(out), recursive = TRUE, showWarnings = FALSE)
+  jsonlite::write_json(marker, out, auto_unbox = TRUE, pretty = TRUE, na = "null", null = "null")
+  list(status = 0L, added = todo, changed = TRUE, why = "")
+}
+
 # ── Command line ────────────────────────────────────────────────────
 .hist_usage <- paste0(
   "usage: hl_history_guard.R download --dir=D | guard --old-dir=D --new-dir=D | ",
-  "start-date --dir=D | pack --raw-dir=D --out-dir=D --name=N")
+  "start-date --dir=D | mark --dir=D --out=FILE | pack --raw-dir=D --out-dir=D --name=N")
 .hist_required <- list(download = "dir", guard = c("old-dir", "new-dir"), `start-date` = "dir",
+                       mark = c("dir", "out"),
                        pack = c("raw-dir", "out-dir", "name"))
 
 .hist_main <- function(args = commandArgs(trailingOnly = TRUE), client = NULL) {
@@ -342,6 +384,19 @@ hl_hist_download <- function(client, dir, root = HL_HIST_ROOT) {
     if (inherits(d, "error")) return(undecided(d))
     cat(format(d, "%Y-%m-%d"), "\n", sep = "")
     return(0L)
+  }
+  if (cmd == "mark") {
+    if (is.null(client)) client <- hl_drain_hf_client()
+    res <- tryCatch(hl_hist_mark(client, val[["dir"]], val[["out"]]), error = function(e) e)
+    if (inherits(res, "error")) return(undecided(res))
+    if (res$status != 0L) {
+      message("INDETERMINATE: ", res$why)
+    } else if (res$changed) {
+      cat("marker: added ", paste(res$added, collapse = ", "), "\n", sep = "")
+    } else {
+      cat("marker: unchanged\n")
+    }
+    return(res$status)
   }
   # pack
   res <- tryCatch(hl_hist_pack_days(val[["raw-dir"]], val[["out-dir"]], val[["name"]]),
