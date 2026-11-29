@@ -2,7 +2,7 @@
 # Weekly Hyperliquid candle fetch (#1080). Run by launchd (see scripts/launchd/).
 #
 # Why weekly: the API keeps the last 5000 bars per interval, so hourly bars reach
-# back ~208 days and 15-minute bars ~52 days. A weekly run loses nothing.
+# back ~208 days, 4-hour bars ~2.3 years and 15-minute bars ~52 days. A weekly run loses nothing.
 #
 # Exit status: the fetcher's own (0 ok | 1 partial | 3 INDETERMINATE), with the
 # market reference step (#1084, fetch_hl_market_reference.R: 0 ok | 3 INDETERMINATE)
@@ -29,7 +29,7 @@ export PATH="/nix/var/nix/profiles/default/bin:/run/current-system/sw/bin:$PATH"
 cd "$REPO" || exit 2
 
 nix develop "$REPO" --command Rscript scripts/fetch_hyperliquid.R \
-  --intervals=1d,1h,15m --resume "$@" >> "$LOG" 2>&1
+  --intervals=1d,1h,15m,4h --resume "$@" >> "$LOG" 2>&1
 status=$?
 
 # Market reference table (#1084): long names / definitions from the exchange's

@@ -48,6 +48,11 @@
 #                               same columns, 15-minute bars keyed (dex, coin,
 #                               time) (UTC open). The API keeps ~5000 bars
 #                               (~52 days), so run regularly (#1080).
+#   perp_4h.parquet / spot_4h.parquet
+#                               same columns, 4-hour bars keyed (dex, coin, time)
+#                               (UTC open). The API keeps ~5000 bars (~2.3 years,
+#                               back to 2024-08 for BTC): opt-in with
+#                               --intervals=...,4h (#1103).
 #   spot_daily.parquet / spot_hourly.parquet
 #                               spot pairs with non-zero 24h volume; same shape,
 #                               instrument_type = "spot"
@@ -143,15 +148,18 @@ HL_PROGRESS_FILE <- "hl_progress.txt"
 
 # Candle intervals ingested (#1072, #1080): bar length in ms, one home.
 # The API keeps the last HL_CANDLE_PAGE_MAX bars per interval, so 15m reaches
-# back only ~52 days: it must be fetched regularly or that history is lost.
+# back only ~52 days and 4h about 2.3 years (#1103): each must be fetched
+# regularly or that history is lost.
 # 5m / 1m are later phases, deliberately not allowed yet.
-HL_INTERVALS <- c("1d" = 86400000, "1h" = 3600000, "15m" = 900000)
-# Intervals fetched when --intervals is absent: 15m is opt-in (behaviour of a
-# plain run is unchanged).
+HL_INTERVALS <- c("1d" = 86400000, "1h" = 3600000, "15m" = 900000,
+                  "4h" = 14400000)
+# Intervals fetched when --intervals is absent: 15m and 4h are opt-in
+# (behaviour of a plain run is unchanged).
 HL_DEFAULT_INTERVALS <- c("1d", "1h")
 # Output-file suffix per interval (hl_bars_path). The historical "daily" and
 # "hourly" names are kept so existing files and consumers do not move.
-HL_BAR_FILE_SUFFIX <- c("1d" = "daily", "1h" = "hourly", "15m" = "15m")
+HL_BAR_FILE_SUFFIX <- c("1d" = "daily", "1h" = "hourly", "15m" = "15m",
+                        "4h" = "4h")
 
 # Market classes (one vocabulary). Only the first three are in scope.
 HL_MARKET_CLASSES <- c("main_perp", "builder_perp", "spot_pair",
