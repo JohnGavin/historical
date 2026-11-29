@@ -27,6 +27,12 @@ name: Hyperliquid weekly history
 # about 6 s a market, so about 60 to 75 minutes, plus parquet rewrites every 10 markets
 # (about 10 minutes), plus setup (about 10 minutes). About 1.5 hours; the job is capped at
 # 300 minutes, well inside the 6 hours GitHub allows, and a cancelled run publishes nothing.
+# One-off 4-hour backfill (#1103), run from Actions with backfill_4h=true: only --intervals=4h,
+# no funding, from 2023-01-01: one candle request per market (weight 20 + floor(rows / 60) =
+# 103 for a full 5,000-bar reply, so at most 103 / 15 = 6.9 s paced at 900 weight a minute).
+# About 700 markets: at most 700 x 6.9 s = 80 minutes, less for markets younger than 5,000
+# bars; plus parquet rewrites and setup (about 15 minutes). Under 100 minutes, well inside the
+# 300-minute cap. The weekly run then keeps 4h current.
 # No --resume: a fresh runner has no progress file, and a run that does not finish is simply
 # started again next week from the unchanged tables on Hugging Face.
 #
@@ -37,6 +43,11 @@ on:
   schedule:
     - cron: '23 3 * * 0'
   workflow_dispatch:
+    inputs:
+      backfill_4h:
+        description: 'One-off: fetch only the 4-hour bars, from 2023-01-01, instead of the weekly increment (#1103)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -102,14 +113,25 @@ jobs:
           cp -R hl_dist hl_old
 
       - name: Fetch what is new
+        env:
+          BACKFILL_4H: ${{ inputs.backfill_4h }}
         run: |
+          if [ "$BACKFILL_4H" = "true" ]; then
+            # One-off (#1103): the API keeps the last 5,000 bars per interval, so 4-hour bars
+            # reach back to 2024-08 for BTC while hourly ones reach only 2026-04. Only 4h is
+            # fetched; no funding, so no daily bars are needed either. The same guard, pack
+            # and publish steps follow.
+            echo "Backfilling 4h bars from 2023-01-01"
+            Rscript scripts/fetch_hyperliquid.R --out-dir=hl_dist --raw-dir=hl_raw --intervals=4h --funding=false --start=2023-01-01
+            exit $?
+          fi
           start="$(Rscript scripts/hl_history_guard.R start-date --dir=hl_dist)"
           case "$start" in
             [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
             *) echo "::error::no usable start date (got '$start')"; exit 3 ;;
           esac
           echo "Fetching from $start"
-          Rscript scripts/fetch_hyperliquid.R --out-dir=hl_dist --raw-dir=hl_raw --intervals=1d,1h,15m --start="$start"
+          Rscript scripts/fetch_hyperliquid.R --out-dir=hl_dist --raw-dir=hl_raw --intervals=1d,1h,15m,4h --start="$start"
           Rscript scripts/fetch_hl_market_reference.R --out-dir=hl_dist --raw-dir=hl_raw
 
       - name: Guard, nothing may be lost
@@ -120,6 +142,9 @@ jobs:
         run: |
           mkdir -p hf_stage/hyperliquid
           cp hl_dist/*.parquet hf_stage/hyperliquid/
+          # A table added after the seed (perp_4h, spot_4h) is listed in the marker the first
+          # time a run has it, so later runs require it. Written only if something was added.
+          Rscript scripts/hl_history_guard.R mark --dir=hl_dist --out=hf_stage/hyperliquid/_seeded.json
           Rscript scripts/hl_history_guard.R pack --raw-dir=hl_raw --out-dir=hf_stage/hyperliquid/raw/weekly --name="${GITHUB_RUN_ID}"
           find hf_stage -type f | sort
 
