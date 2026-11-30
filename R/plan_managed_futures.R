@@ -604,7 +604,7 @@ plan_managed_futures <- function() {
     ))
   }
 
-  sr     <- sharpe_ratio_rf(sc$ret_ls, sc$RF, periods_per_year = 12L)
+  sr     <- sharpe_ratio_rf(sc$ret_ls, sc$RF, periods_per_year = 12L)  # basis: total (Managed Futures)
   excess <- sc$ret_ls - sc$RF
   E      <- (sr$ann_ret - sr$ann_rf) * 100
   d      <- hd_deflated_sharpe(excess, K_trials = k_trials, ann_factor = 12L)
