@@ -67,6 +67,10 @@ HL_TS_FILE <- "trade_set.json"
 HL_TS_REL <- paste0(HL_DRAIN_HF_ROOT, "/", HL_TS_FILE)
 # Join rank: the top-N of hl_liquid_set, one home (.HL_COB_TOP_N).
 
+# The shape the other collectors read (pinned by a test): a top-level "markets" array whose elements
+# have coin ("dex:COIN" or "COIN"), leg (TRUE for a #1105 strategy leg) and rank (1 = highest
+# 30-day median traded value); the hysteresis counter, iso_week and generated_at sit beside it.
+
 # ISO 8601 week of a date, "2026-W49" (the ISO year, not the calendar year).
 hl_ts_iso_week <- function(date) format(as.Date(date), "%G-W%V")
 
@@ -143,10 +147,11 @@ hl_ts_next <- function(ranked, prior, week, legs = .HL_COB_LEG_COINS, cap = HL_T
   }
 
   members <- rbind(
-    data.frame(dex = leg_rows$dex, coin = leg_rows$coin, selection = "strategy leg",
-               rank = leg_rows$rank, traded_value_median_usd = leg_rows$traded_value_median_usd,
+    data.frame(dex = leg_rows$dex, coin = leg_rows$coin, leg = rep(TRUE, nrow(leg_rows)),
+               selection = rep("strategy leg", nrow(leg_rows)), rank = leg_rows$rank, traded_value_median_usd = leg_rows$traded_value_median_usd,
                weeks_outside = 0L, last_counted_week = week, stringsAsFactors = FALSE),
-    data.frame(dex = cand$dex, coin = cand$coin, selection = "member", rank = cand$rank,
+    data.frame(dex = cand$dex, coin = cand$coin, leg = rep(FALSE, nrow(cand)),
+               selection = rep("member", nrow(cand)), rank = cand$rank,
                traded_value_median_usd = cand$traded_value_median_usd,
                weeks_outside = cand$weeks_outside, last_counted_week = cand$last_counted_week,
                stringsAsFactors = FALSE)

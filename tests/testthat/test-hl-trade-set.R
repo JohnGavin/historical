@@ -116,7 +116,7 @@ test_that("at the cap the legs stay and a stronger newcomer displaces a weaker h
   # build a 15-member set, then add 6 holdovers outside the top 10 but inside the top 15
   vols_wide <- c(vols[sprintf("A%02d", 1:20)], vols[.legs])
   prior <- .ts_step(vols_wide, NULL, "2026-W49")$members              # A01..A10 + 5 legs
-  extra <- data.frame(dex = "", coin = c("A11"), selection = "member", rank = 11L,
+  extra <- data.frame(dex = "", coin = c("A11"), leg = FALSE, selection = "member", rank = 11L,
                       traded_value_median_usd = 1, weeks_outside = 0L,
                       last_counted_week = "2026-W49", stringsAsFactors = FALSE)
   prior <- rbind(prior, extra)                                        # 16 = the cap
@@ -276,4 +276,21 @@ test_that("usage errors are exit 2", {
   expect_identical(suppressMessages(.ts_main(character())), 2L)
   expect_identical(suppressMessages(.ts_main(c("write", "--dir=x"))), 2L)
   expect_identical(suppressMessages(.ts_main(c("coins", "--bogus=1"))), 2L)
+})
+
+test_that("the file's shape is pinned for the other collectors: markets[] with coin, leg, rank", {
+  fx <- .ts_fixture()
+  hl_ts_write(.hf_folder_client(fx$remote), fx$dir, fx$stage, .now())
+  x <- jsonlite::fromJSON(file.path(fx$stage, "hyperliquid", "trade_set.json"), simplifyVector = FALSE)
+  expect_true(is.list(x$markets) && length(x$markets) > 0L)
+  for (m in x$markets) {
+    expect_true(is.character(m$coin) && length(m$coin) == 1L)
+    expect_true(is.logical(m$leg) && length(m$leg) == 1L)
+    expect_true(is.numeric(m$rank) && m$rank == round(m$rank) && m$rank >= 1)
+  }
+  legs <- vapply(x$markets, function(m) m$leg, logical(1))
+  coins <- vapply(x$markets, function(m) m$coin, "")
+  expect_setequal(coins[legs], .legs)
+  expect_false(any(coins[!legs] %in% .legs))
+  expect_equal(x$markets[[which(coins == "A01")]]$rank, 1)
 })
