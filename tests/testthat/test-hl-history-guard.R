@@ -343,3 +343,21 @@ test_that("the mark command: prints what it added, usage errors are 2, an empty 
   expect_equal(suppressMessages(.hist_main(c("mark", paste0("--dir=", d), paste0("--out=", out2)), client = cl)), 3L)
   expect_false(file.exists(out2))
 })
+
+test_that("perp_dex_params (#1105) is optional, append-only and guarded like the other tables", {
+  expect_false("perp_dex_params" %in% .required())
+  mk <- function(days) {
+    g <- expand.grid(day = days, coin = c("xyz:GOLD", "xyz:SP500"), stringsAsFactors = FALSE)
+    data.frame(dex = "xyz", coin = g$coin, field = "assetToFundingMultiplier", value = "0.5",
+               fetched_at = paste0(g$day, "T00:00:00Z"))
+  }
+  old <- withr::local_tempdir(); new <- withr::local_tempdir()
+  .put_all(old); .put_all(new)
+  .put(mk("2026-01-01"), old, "perp_dex_params")
+  .put(mk(c("2026-01-01", "2026-01-08")), new, "perp_dex_params")
+  expect_equal(hl_hist_guard(old, new)$status, 0L)            # a new fetch appends: pass
+  .put(mk("2026-01-08"), new, "perp_dex_params")              # the first fetch's rows are gone
+  g <- hl_hist_guard(old, new)
+  expect_equal(g$status, 1L)
+  expect_equal(g$tbl$verdict[g$tbl$table == "perp_dex_params"], "FAIL")
+})

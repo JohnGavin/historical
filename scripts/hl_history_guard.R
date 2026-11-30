@@ -74,17 +74,18 @@ HL_HIST_FLOOR_START <- as.Date("2023-01-01")  # the fetcher's own default start
 # fetch_hl_market_reference.R; `when` = the column whose minimum is the table's earliest
 # date (NA where a new row replaces an old one, so the minimum may legitimately move);
 # `required` = the weekly job refuses to start without it. The two reference tables,
-# spot_15m, perp_4h and spot_4h are required only when the seed marker lists them
-# (`mark` lists a table the first time a run has it, #1103).
+# spot_15m, perp_4h, spot_4h and perp_dex_params (#1105) are required only when the seed
+# marker lists them (`mark` lists a table the first time a run has it, #1103).
 HL_HIST_TABLES <- data.frame(
   table    = c("perp_daily", "perp_hourly", "perp_15m", "spot_daily", "spot_hourly", "spot_15m",
-               "perp_4h", "spot_4h", "perp_funding", "perp_funding_daily", "perp_oi_snapshot", "perp_dexs", "perp_markets"),
+               "perp_4h", "spot_4h", "perp_funding", "perp_funding_daily", "perp_oi_snapshot", "perp_dexs", "perp_markets",
+               "perp_dex_params"),
   key      = c("dex,coin,date", "dex,coin,time", "dex,coin,time", "dex,coin,date", "dex,coin,time",
                "dex,coin,time", "dex,coin,time", "dex,coin,time", "dex,coin,time_ms", "dex,coin,date", "dex,coin,fetched_at",
-               "dex", "dex,coin"),
+               "dex", "dex,coin", "dex,coin,field,fetched_at"),
   when     = c("date", "time", "time", "date", "time", "time", "time", "time", "time_ms", "date", "fetched_at",
-               NA, NA),
-  required = c(TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, TRUE, TRUE, TRUE, FALSE, FALSE),
+               NA, NA, "fetched_at"),
+  required = c(TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE),
   stringsAsFactors = FALSE
 )
 # The tables whose latest bar says how far the history reaches.

@@ -83,6 +83,13 @@
 #                               NA for the core exchange, whose entry is `null`),
 #                               fetched_at. Market long names and definitions are
 #                               a separate table (scripts/fetch_hl_market_reference.R).
+#   perp_dex_params.parquet     per-market funding parameters from the SAME perpDexs reply
+#                               (#1105): dex, coin, field (assetToFundingMultiplier,
+#                               assetToFundingInterestRate, assetToFundingClamp), value
+#                               (the published text), fetched_at. Append-only, key
+#                               (dex, coin, field, fetched_at): a change shows as a new
+#                               value at a later fetched_at. History before the first
+#                               fetch is unknown and is never filled in.
 # The deployer-wallet fields of perpDexs are neither read nor persisted.
 # This script publishes nothing. The tables are published to the public Hugging Face
 # dataset (hyperliquid/<table>.parquet) by .github/workflows/hl-weekly.yml, which runs
@@ -557,6 +564,61 @@ hl_parse_perp_dexs <- function(x, fetched_at) {
   if (anyDuplicated(out$dex) > 0L) {
     cli::cli_abort(c("x" = "perpDexs lists an exchange twice",
                      "i" = "{.val {unique(out$dex[duplicated(out$dex)])}}"),
+                   class = "hl_duplicate_keys")
+  }
+  out
+}
+
+# The three per-market funding fields of a perpDexs entry (#1105). Each is a list of
+# [coin, value] pairs (value a string). `assetToFundingMultiplier` scales the whole funding
+# rate, `assetToFundingInterestRate` replaces the default interest term, and
+# `assetToFundingClamp` is read only where present (an empty list on every exchange seen).
+HL_DEX_PARAM_FIELDS <- c("assetToFundingMultiplier", "assetToFundingInterestRate",
+                         "assetToFundingClamp")
+
+# perpDexs -> funding parameters, long format (#1105): dex, coin, field, value, fetched_at.
+# `value` is kept as the published text (one home; the number is derived when read). The
+# core exchange (the `null` entry) carries none, and an exchange with no such field gets no
+# rows: never a row of NA. History before the first fetch is unknown and is never filled
+# in. The deployer, wallet, fee-recipient and OI-cap fields are not read. A malformed pair
+# or a market listed twice under one field aborts.
+hl_parse_perp_dex_params <- function(x, fetched_at) {
+  if (!is.list(x) || length(x) == 0L) {
+    cli::cli_abort("perpDexs payload is empty or not a list")
+  }
+  rows <- list()
+  for (d in x) {
+    if (is.null(d)) next
+    if (is.null(d$name) || !nzchar(as.character(d$name))) {
+      cli::cli_abort("perpDexs entry has no {.field name}")
+    }
+    for (f in HL_DEX_PARAM_FIELDS) {
+      pairs <- d[[f]]
+      if (length(pairs) == 0L) next
+      for (p in pairs) {
+        ok <- is.list(p) && length(p) == 2L && is.character(p[[1L]]) &&
+          length(p[[1L]]) == 1L && nzchar(p[[1L]]) &&
+          is.atomic(p[[2L]]) && length(p[[2L]]) == 1L && !is.na(p[[2L]])
+        if (!ok) {
+          cli::cli_abort(c("x" = "perpDexs {.field {f}} of {.val {d$name}} holds a malformed pair",
+                           "i" = "expected [coin, value]"))
+        }
+        rows[[length(rows) + 1L]] <- data.frame(
+          dex = as.character(d$name), coin = p[[1L]], field = f,
+          value = as.character(p[[2L]]), stringsAsFactors = FALSE)
+      }
+    }
+  }
+  out <- if (length(rows) == 0L) {
+    data.frame(dex = character(), coin = character(), field = character(),
+               value = character(), stringsAsFactors = FALSE)
+  } else {
+    do.call(rbind, rows)
+  }
+  out$fetched_at <- rep(as.POSIXct(fetched_at, tz = "UTC"), nrow(out))
+  if (anyDuplicated(out[c("dex", "coin", "field")]) > 0L) {
+    cli::cli_abort(c("x" = "perpDexs lists a market twice under one funding field",
+                     "i" = "{.val {unique(out$coin[duplicated(out[c('dex', 'coin', 'field')])])}}"),
                    class = "hl_duplicate_keys")
   }
   out
@@ -1197,14 +1259,26 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
 
     # Exchange reference table (#1084): one request, upsert on dex. A failure is
     # reported like an OI failure (never silently skipped).
-    dx <- tryCatch(hl_parse_perp_dexs(post_fn(list(type = "perpDexs")), Sys.time()),
-                   error = function(e) e)
+    # ONE perpDexs request serves both tables: the exchange names (perp_dexs) and the
+    # funding parameters (perp_dex_params, #1105), so the reply is fetched and stored once.
+    dx_at <- Sys.time()
+    dx_reply <- tryCatch(post_fn(list(type = "perpDexs")), error = function(e) e)
+    dx <- if (inherits(dx_reply, "error")) dx_reply else
+      tryCatch(hl_parse_perp_dexs(dx_reply, dx_at), error = function(e) e)
     if (inherits(dx, "error")) {
       failed[["perpDexs"]] <- list(reason = conditionMessage(dx),
                                    unavailable = inherits(dx, "hl_source_unavailable"),
                                    indeterminate = inherits(dx, "hl_rate_limited"))
     } else {
       hl_upsert(dx, file.path(out_dir, "perp_dexs.parquet"), "dex")
+      dp <- tryCatch(hl_parse_perp_dex_params(dx_reply, dx_at), error = function(e) e)
+      if (inherits(dp, "error")) {
+        failed[["perpDexParams"]] <- list(reason = conditionMessage(dp),
+                                          unavailable = FALSE, indeterminate = FALSE)
+      } else if (nrow(dp) > 0L) {
+        hl_upsert(dp, file.path(out_dir, "perp_dex_params.parquet"),
+                  c("dex", "coin", "field", "fetched_at"))
+      }
     }
   }
 

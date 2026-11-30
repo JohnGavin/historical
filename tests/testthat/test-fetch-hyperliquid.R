@@ -924,6 +924,77 @@ test_that("hl_run writes perp_dexs.parquet, idempotently, and reports a failed r
   expect_true(file.exists(file.path(out2, "perp_daily.parquet")))   # the rest is written
 })
 
+# ── perpDexs funding parameters (#1105) ────────────────────────────
+# A trimmed copy of the real reply's shape: each funding field is a list of
+# [coin, value] pairs. The core entry is null; one exchange has no such field.
+
+.dexs_fund <- jsonlite::read_json(
+  here::here("tests", "testthat", "fixtures", "hl_cob", "perpdexs_funding.json"),
+  simplifyVector = FALSE
+)
+
+test_that("perpDexs funding fields parse to long dex / coin / field / value rows", {
+  t0 <- as.POSIXct("2026-11-30 12:00:00", tz = "UTC")
+  p <- hl_parse_perp_dex_params(.dexs_fund, t0)
+  expect_equal(names(p), c("dex", "coin", "field", "value", "fetched_at"))
+  expect_equal(nrow(p), 5L)
+  m <- p[p$field == "assetToFundingMultiplier", ]
+  expect_equal(m$value[m$coin == "xyz:GOLD"], "0.5")        # published text kept as is
+  expect_equal(m$value[m$coin == "flx:GOLD"], "0.0")        # a zero multiplier is a value, not NA
+  i <- p[p$field == "assetToFundingInterestRate", ]
+  expect_equal(i$coin, "xyz:EUR")
+  expect_equal(unique(p$dex), c("xyz", "flx"))              # core (null) and no-field exchanges: no rows
+  expect_equal(unique(p$fetched_at), t0)
+  # deployer / wallet / fee-recipient / OI-cap fields are never read or stored
+  expect_false(any(grepl("deployer|wallet|recipient|oicap", c(names(p), p$field), ignore.case = TRUE)))
+})
+
+test_that("perpDexs funding parser: a reply with no funding fields is zero rows, bad shapes abort", {
+  t0 <- Sys.time()
+  none <- hl_parse_perp_dex_params(.dexs, t0)               # the real fixture without these fields
+  expect_equal(nrow(none), 0L)
+  expect_equal(names(none), c("dex", "coin", "field", "value", "fetched_at"))
+  expect_error(hl_parse_perp_dex_params(list(), t0), "empty")
+  expect_error(hl_parse_perp_dex_params(list(list(fullName = "X")), t0), "no")
+  bad <- list(list(name = "a", assetToFundingMultiplier = list(list("a:X"))))
+  expect_error(hl_parse_perp_dex_params(bad, t0), "malformed")
+  twice <- list(list(name = "a", assetToFundingMultiplier = list(list("a:X", "1"), list("a:X", "2"))))
+  expect_error(hl_parse_perp_dex_params(twice, t0), class = "hl_duplicate_keys")
+})
+
+test_that("hl_run writes perp_dex_params.parquet from the same reply; a changed value is a new row", {
+  out <- withr::local_tempdir()
+  post <- .mock_post(list(perpDexs = function(body) .dexs_fund))
+  expect_equal(.run(post, out)$status, 0L)
+  f <- file.path(out, "perp_dex_params.parquet")
+  x <- arrow::read_parquet(f)
+  expect_equal(nrow(x), 5L)
+  expect_equal(nrow(arrow::read_parquet(file.path(out, "perp_dexs.parquet"))), 4L)  # one request, both tables
+  # a later fetch with a changed multiplier appends rows (history), never overwrites
+  changed <- .dexs_fund
+  changed[[2]]$assetToFundingMultiplier[[1]][[2]] <- "1.0"
+  Sys.sleep(1.1)
+  .run(.mock_post(list(perpDexs = function(body) changed)), out)
+  y <- arrow::read_parquet(f)
+  gold <- y[y$coin == "xyz:GOLD" & y$field == "assetToFundingMultiplier", ]
+  expect_equal(sort(gold$value), c("0.5", "1.0"))
+  # the real fixture has none of these fields: no file is written (not an empty one)
+  out2 <- withr::local_tempdir()
+  .run(.mock_post(), out2)
+  expect_false(file.exists(file.path(out2, "perp_dex_params.parquet")))
+})
+
+test_that("a malformed funding field is reported as a failure, and perp_dexs is still written", {
+  out <- withr::local_tempdir()
+  bad <- .dexs_fund
+  bad[[2]]$assetToFundingMultiplier <- list(list("xyz:GOLD"))
+  res <- .run(.mock_post(list(perpDexs = function(body) bad)), out)
+  expect_equal(res$status, 1L)
+  expect_true("perpDexParams" %in% res$failed$item)
+  expect_true(file.exists(file.path(out, "perp_dexs.parquet")))
+  expect_false(file.exists(file.path(out, "perp_dex_params.parquet")))
+})
+
 # ── Offline waiting and resume (#1088) ─────────────────────────────
 # A laptop sleeps and loses the network. A request with NO HTTP response is
 # "offline": wait and retry the same request. Nothing here touches the network:

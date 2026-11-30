@@ -1,0 +1,10 @@
+# MANUAL: no source (see #1109). The funding impact notional is stated in the contract specifications prose only.
+# source_url: https://hyperliquid.gitbook.io/hyperliquid-docs/trading/contract-specifications.md
+# read_on: 2026-11-30
+# What this is: "Funding impact notional: 20000 USDC for BTC and ETH, 6000 USDC for all other assets". It is stated for the validator-operated (core)
+# perps. The page does not state it for builder-deployed (HIP-3) markets, so those have NO row and the table reports NA with that reason.
+# scope: a core coin name, or OTHER_CORE for every other core coin.
+scope,notional_usd
+BTC,20000
+ETH,20000
+OTHER_CORE,6000
