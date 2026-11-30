@@ -1,20 +1,20 @@
 # an unknown interval aborts (snapshot)
 
     Code
-      hl_fetch_candles("BTC", 0, 1e+12, interval = "5m")
+      hl_fetch_candles("BTC", 0, 1e+12, interval = "8h")
     Condition
       Error in `hl_check_interval()`:
-      x Unsupported candle interval "5m"
-      i Allowed: "1d", "1h", "15m", and "4h"
+      x Unsupported candle interval "8h"
+      i Allowed: "1d", "1h", "15m", "4h", "5m", and "1m"
 
 ---
 
     Code
-      hl_parse_candles(.candles, "", "SOL", interval = "1m")
+      hl_parse_candles(.candles, "", "SOL", interval = "3m")
     Condition
       Error in `hl_check_interval()`:
-      x Unsupported candle interval "1m"
-      i Allowed: "1d", "1h", "15m", and "4h"
+      x Unsupported candle interval "3m"
+      i Allowed: "1d", "1h", "15m", "4h", "5m", and "1m"
 
 # an unknown instrument type aborts (snapshot)
 

@@ -61,3 +61,86 @@ test_that("the 4h backfill is an opt-in dispatch input; the weekly fetch include
   # the marker is updated before publishing
   expect_lt(grep("hl_history_guard.R mark", runs)[1], grep("hf_upload_commit.sh", runs)[1])
 })
+
+# ── 5-minute day files, backfill input, trade set (#1103) ────────────────────
+
+.runs_of <- function(job) vapply(.wf()$jobs[[job]]$steps, function(s) paste(s$run %||% "", collapse = "\n"), "")
+.token_steps <- function(job) {
+  steps <- .wf()$jobs[[job]]$steps
+  has <- vapply(steps, function(s) any(grepl("secrets.HF_TOKEN", unlist(s$env), fixed = TRUE)), logical(1))
+  vapply(steps[has], function(s) s$name, "")
+}
+
+test_that("the weekly stage never takes perp_1m / perp_5m as whole-table files (F2)", {
+  runs <- .runs_of("weekly")
+  stage <- runs[grep("hf_stage/hyperliquid", runs)[1]]
+  expect_match(stage, "hl_day_partitions.R stage-tables --from=hl_dist --to=hf_stage/hyperliquid", fixed = TRUE)
+  expect_false(grepl("cp hl_dist/*.parquet", stage, fixed = TRUE))
+  expect_false(any(grepl("perp_5m|perp_1m", runs)))        # the tables job never names them
+})
+
+test_that("the three dispatch inputs are booleans defaulting to false, and two at once fail (exit 2)", {
+  txt <- paste(.wf_lines(), collapse = "\n")
+  for (i in c("backfill_4h", "backfill_5m", "trade_set_only")) {
+    expect_match(txt, sprintf("%s:\\s+description:[^\n]*\n\\s+type: boolean\n\\s+default: false", i))
+  }
+  expect_match(paste(.runs_of("inputs"), collapse = "\n"), "exit 2", fixed = TRUE)
+  for (j in c("weekly", "five-minute", "trade-set")) {
+    expect_match(paste(.wf()$jobs[[j]]$needs, collapse = " "), "inputs")
+  }
+})
+
+test_that("the five-minute job fetches 5m for every perp and stages only perp_5m day files", {
+  runs <- .runs_of("five-minute")
+  fetch <- runs[grep("fetch_hyperliquid.R", runs)[1]]
+  expect_match(fetch, "--intervals=5m", fixed = TRUE)
+  expect_match(fetch, "--funding=false --spot=false", fixed = TRUE)
+  expect_false(grepl("--coins", fetch, fixed = TRUE))                       # every perp, not the trade set
+  expect_match(fetch, "--start=\"$start\"", fixed = TRUE)
+  expect_match(runs[grep("start-date", runs)[1]], "start-date --table=perp_5m", fixed = TRUE)
+  pub <- runs[grep("hl_day_partitions.R publish", runs)[1]]
+  expect_match(pub, "--table=perp_5m", fixed = TRUE)
+  expect_false(any(grepl("cp |hl_dist|perp_1m|perp_15m|hl_history_guard", runs)))
+  expect_lt(grep("fetch_hyperliquid.R", runs)[1], grep("hl_day_partitions.R publish", runs)[1])
+  expect_lt(grep("hl_day_partitions.R publish", runs)[1], grep("hf_upload_commit.sh", runs)[1])
+  expect_lt(.wf()$jobs$`five-minute`$`timeout-minutes`, 360)
+  expect_identical(.wf()$jobs$`five-minute`$`runs-on`, "ubuntu-latest")
+})
+
+test_that("each job's HF_TOKEN reaches only its preflight comparison and its publish step", {
+  for (j in c("weekly", "five-minute", "trade-set")) {
+    expect_setequal(.token_steps(j), c("Preflight, secrets configured", "Publish to Hugging Face (one commit)"))
+  }
+  expect_length(.token_steps("inputs"), 0L)
+})
+
+test_that("job conditions: backfill_5m runs only five-minute, trade_set_only only trade-set, backfill_4h only weekly", {
+  jobs <- .wf()$jobs
+  w <- jobs$weekly$`if`; f <- jobs$`five-minute`$`if`; t <- jobs$`trade-set`$`if`
+  ev <- function(expr, b4, b5, ts, wres = "success") {
+    e <- gsub("^\\$\\{\\{ | \\}\\}$", "", expr)
+    e <- gsub("!cancelled\\(\\)", "TRUE", e)
+    e <- gsub("inputs\\.backfill_4h", b4, e); e <- gsub("inputs\\.backfill_5m", b5, e)
+    e <- gsub("inputs\\.trade_set_only", ts, e)
+    e <- gsub("needs\\.weekly\\.result", sprintf("'%s'", wres), e)
+    eval(parse(text = e))
+  }
+  Tr <- "TRUE"; Fa <- "FALSE"
+  # scheduled run (all inputs empty = false)
+  expect_true(ev(w, Fa, Fa, Fa)); expect_true(ev(f, Fa, Fa, Fa)); expect_true(ev(t, Fa, Fa, Fa))
+  # backfill_4h
+  expect_true(ev(w, Tr, Fa, Fa)); expect_false(ev(f, Tr, Fa, Fa)); expect_false(ev(t, Tr, Fa, Fa))
+  # backfill_5m
+  expect_false(ev(w, Fa, Tr, Fa)); expect_true(ev(f, Fa, Tr, Fa)); expect_false(ev(t, Fa, Tr, Fa, "skipped"))
+  # trade_set_only: weekly skipped, trade-set runs
+  expect_false(ev(w, Fa, Fa, Tr)); expect_false(ev(f, Fa, Fa, Tr)); expect_true(ev(t, Fa, Fa, Tr, "skipped"))
+  # a failed weekly run does not write a trade set
+  expect_false(ev(t, Fa, Fa, Fa, "failure"))
+})
+
+test_that("the trade-set job writes from the published tables, after them, before publishing", {
+  runs <- .runs_of("trade-set")
+  expect_match(runs[grep("hl_trade_set.R write", runs)[1]], "hl_trade_set.R write --dir=hl_in --stage=hf_stage", fixed = TRUE)
+  expect_lt(grep("hl_trade_set.R write", runs)[1], grep("hf_upload_commit.sh", runs)[1])
+  expect_match(paste(.wf()$jobs$`trade-set`$needs, collapse = " "), "weekly")
+})

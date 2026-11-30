@@ -53,6 +53,11 @@
 #                               (UTC open). The API keeps ~5000 bars (~2.3 years,
 #                               back to 2024-08 for BTC): opt-in with
 #                               --intervals=...,4h (#1103).
+#   perp_5m.parquet / perp_1m.parquet
+#                               same columns, 5-minute (~17.4 days kept) and 1-minute
+#                               (~83 hours kept) bars (#1103). Opt-in. They are written
+#                               here, into a scratch --out-dir, and published ONLY as one
+#                               file per UTC day by scripts/hl_day_partitions.R.
 #   spot_daily.parquet / spot_hourly.parquet
 #                               spot pairs with non-zero 24h volume; same shape,
 #                               instrument_type = "spot"
@@ -105,10 +110,13 @@
 #                                            [--funding=true] [--resume]
 #                                            [--batch=10] [--max-markets=N]
 #                                            [--dexes=xyz] [--max-offline-min=180]
+#                                            [--coins=BTC,xyz:GOLD]
 # (`--sleep` was removed: a fixed sleep cannot respect a weight-based limit.
 # `--max-markets` fetches only the first N markets: a bounded smoke test.
 # `--dexes=xyz,flx` limits the run to those exchanges (default: all). "" is the
-# core exchange and spot pairs, so a run with --dexes skips them.)
+# core exchange and spot pairs, so a run with --dexes skips them.
+# `--coins=` limits the run to those markets by exact coin name (the 1-minute job reads the
+# list from trade_set.json); a listed coin that is not a market is INDETERMINATE (exit 3).)
 #
 # Exit status: 0 ok | 1 partial (some markets failed; successes still written)
 #              | 3 INDETERMINATE (source unreachable, also past --max-offline-min /
@@ -157,16 +165,17 @@ HL_PROGRESS_FILE <- "hl_progress.txt"
 # The API keeps the last HL_CANDLE_PAGE_MAX bars per interval, so 15m reaches
 # back only ~52 days and 4h about 2.3 years (#1103): each must be fetched
 # regularly or that history is lost.
-# 5m / 1m are later phases, deliberately not allowed yet.
+# 5m reaches back about 17.4 days and 1m about 83 hours (#1103): both are stored as ONE FILE
+# PER UTC DAY (scripts/hl_day_partitions.R), never as a whole-table parquet.
 HL_INTERVALS <- c("1d" = 86400000, "1h" = 3600000, "15m" = 900000,
-                  "4h" = 14400000)
-# Intervals fetched when --intervals is absent: 15m and 4h are opt-in
+                  "4h" = 14400000, "5m" = 300000, "1m" = 60000)
+# Intervals fetched when --intervals is absent: 15m, 4h, 5m and 1m are opt-in
 # (behaviour of a plain run is unchanged).
 HL_DEFAULT_INTERVALS <- c("1d", "1h")
 # Output-file suffix per interval (hl_bars_path). The historical "daily" and
 # "hourly" names are kept so existing files and consumers do not move.
 HL_BAR_FILE_SUFFIX <- c("1d" = "daily", "1h" = "hourly", "15m" = "15m",
-                        "4h" = "4h")
+                        "4h" = "4h", "5m" = "5m", "1m" = "1m")
 
 # Market classes (one vocabulary). Only the first three are in scope.
 HL_MARKET_CLASSES <- c("main_perp", "builder_perp", "spot_pair",
@@ -993,6 +1002,20 @@ hl_filter_dexes <- function(markets, dexes = NULL) {
   markets[markets$dex %in% dexes, , drop = FALSE]
 }
 
+# Keep only the markets named in `coins` (NULL = all, behaviour unchanged). Returns the
+# filtered table; the names that matched no market are in attr "unmatched" (the caller turns
+# a non-empty list into INDETERMINATE: a market of the trade set that the venue no longer
+# lists must be noticed, never skipped).
+hl_filter_coins <- function(markets, coins = NULL) {
+  if (is.null(coins)) return(markets)
+  if (!is.character(coins) || length(coins) == 0L || anyNA(coins) || any(!nzchar(coins))) {
+    hl_bad_arg("coins", "must be NULL or a character vector of coin names")
+  }
+  out <- markets[markets$coin %in% coins, , drop = FALSE]
+  attr(out, "unmatched") <- setdiff(coins, markets$coin)
+  out
+}
+
 # An EMPTY reply for a listed, non-delisted market inside its retained window is
 # INDETERMINATE (class hl_empty_reply), never a silent zero-row success.
 hl_empty_reply <- function(what, coin) {
@@ -1056,7 +1079,8 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
                    now = format(Sys.time(), tz = "UTC", usetz = TRUE),
                    intervals = HL_DEFAULT_INTERVALS, spot = TRUE,
                    funding = TRUE, resume = FALSE, batch = HL_FLUSH_BATCH,
-                   max_markets = NULL, max_rate_limited = 3L, dexes = NULL) {
+                   max_markets = NULL, max_rate_limited = 3L, dexes = NULL,
+                   coins = NULL) {
   invisible(lapply(intervals, hl_check_interval))
   if (!is.numeric(batch) || length(batch) != 1L || is.na(batch) || batch < 1) {
     hl_bad_arg("batch", "must be a whole number >= 1")
@@ -1081,6 +1105,12 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
   markets <- enum$markets
   if (!spot) markets <- markets[markets$instrument_type == "perp", ]
   markets <- hl_filter_dexes(markets, dexes)
+  markets <- hl_filter_coins(markets, coins)
+  unmatched <- attr(markets, "unmatched")
+  if (length(unmatched) > 0L) {
+    return(indeterminate(sprintf("not in the venue's market list: %s",
+                                 paste(unmatched, collapse = ", "))))
+  }
   # Spot: only pairs with non-zero 24h volume are fetched (issue #1072, Phase 1).
   markets <- markets[markets$instrument_type == "perp" |
                        (!is.na(markets$traded_24h) & markets$traded_24h), ]
@@ -1327,6 +1357,7 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
   }
   mm <- opt("max-markets", NA_character_)
   dx <- opt("dexes", NA_character_)
+  cn <- opt("coins", NA_character_)
   cli_h1("Hyperliquid fetch (perpetual futures and spot pairs, NOT tokenised shares)")
   max_off_raw <- as.character(opt("max-offline-min", HL_MAX_OFFLINE_MIN))
   if (!grepl("^[0-9]+([.][0-9]+)?$", max_off_raw)) {
@@ -1343,6 +1374,7 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
                 spot = !identical(opt("spot", "true"), "false"),
                 funding = !identical(opt("funding", "true"), "false"),
                 dexes = if (is.na(dx)) NULL else strsplit(dx, ",", fixed = TRUE)[[1]],
+                coins = if (is.na(cn)) NULL else strsplit(cn, ",", fixed = TRUE)[[1]],
                 resume = "--resume" %in% args,
                 batch = as.integer(opt("batch", HL_FLUSH_BATCH)),
                 max_markets = if (is.na(mm)) NULL else as.integer(mm))

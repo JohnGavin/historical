@@ -230,15 +230,20 @@ hl_drain_pacer <- function(max_requests = HL_DRAIN_KV_RATE, window_s = HL_DRAIN_
 #                  kv_get(name) -> list(status, body = raw),
 #                  hf_list(path) -> character(repo paths of the files in that folder),
 #                  hf_download(path, dest) -> TRUE, aborts otherwise).
+# The abort carries the HTTP status as a field (`cnd$status`), so a caller can tell a 404 from a
+# 500 without matching message text (#1103).
 .drain_http_abort <- function(what, status, detail = NULL) {
   cli::cli_abort(c("x" = "{what} failed (HTTP {status})", "i" = detail),
-                 class = "hl_drain_http_error")
+                 class = "hl_drain_http_error", status = status)
 }
 
-.drain_retry <- function(req) {
+# `backoff` (NULL = httr2's exponential default) is injectable so a test of a persistent 500 does
+# not sleep (#1103).
+.drain_retry <- function(req, backoff = NULL) {
   req |>
     httr2::req_retry(max_tries = 3,
-                     is_transient = function(r) httr2::resp_status(r) %in% c(429L, 500L, 502L, 503L, 504L)) |>
+                     is_transient = function(r) httr2::resp_status(r) %in% c(429L, 500L, 502L, 503L, 504L),
+                     backoff = backoff) |>
     httr2::req_error(is_error = function(r) FALSE)
 }
 
@@ -281,15 +286,19 @@ hl_drain_kv_client <- function(account, namespace, token, pace = hl_drain_pacer(
   )
 }
 
-hl_drain_hf_client <- function(repo = HL_DRAIN_HF_REPO) {
+# `hf_base` and `backoff` are injectable (#1103): tests point the real listing and download
+# functions at a local fake server and set the back-off to zero. The defaults are the real host
+# and httr2's own back-off.
+hl_drain_hf_client <- function(repo = HL_DRAIN_HF_REPO, hf_base = "https://huggingface.co",
+                               backoff = NULL) {
   enc <- function(path) {
     paste(vapply(strsplit(path, "/", fixed = TRUE)[[1]], utils::URLencode, character(1), reserved = TRUE),
           collapse = "/")
   }
   list(
     hf_list = function(path) {
-      resp <- httr2::request(sprintf("https://huggingface.co/api/datasets/%s/tree/main/%s", repo, enc(path))) |>
-        httr2::req_timeout(60) |> .drain_retry() |> httr2::req_perform()
+      resp <- httr2::request(sprintf("%s/api/datasets/%s/tree/main/%s", hf_base, repo, enc(path))) |>
+        httr2::req_timeout(60) |> .drain_retry(backoff) |> httr2::req_perform()
       st <- httr2::resp_status(resp)
       if (st == 404L) return(character())          # no such folder yet
       if (st != 200L) .drain_http_abort("HF tree listing", st)
@@ -300,8 +309,8 @@ hl_drain_hf_client <- function(repo = HL_DRAIN_HF_REPO) {
     hf_download = function(path, dest) {
       dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
       part <- paste0(dest, ".part")
-      resp <- httr2::request(sprintf("https://huggingface.co/datasets/%s/resolve/main/%s", repo, enc(path))) |>
-        httr2::req_timeout(900) |> .drain_retry() |> httr2::req_perform(path = part)
+      resp <- httr2::request(sprintf("%s/datasets/%s/resolve/main/%s", hf_base, repo, enc(path))) |>
+        httr2::req_timeout(900) |> .drain_retry(backoff) |> httr2::req_perform(path = part)
       st <- httr2::resp_status(resp)
       if (st != 200L) {
         unlink(part)

@@ -1,0 +1,144 @@
+name: Hyperliquid 1-minute candles
+
+# Twice a day: fetch the 1-minute candles of every market in trade_set.json (the liquid set, at
+# most 16 markets) and publish them to the public Hugging Face dataset as one file per UTC day,
+# hyperliquid/perp_1m/date=<D>/part.parquet (#1103). The laptop is never involved.
+#   scripts/hl_trade_set.R coins          the market list, read from hyperliquid/trade_set.json on
+#                                         Hugging Face; exit 3 when it is missing or unreadable
+#   scripts/hl_day_partitions.R start-date  the fetcher's --start (the days the API keeps)
+#   scripts/fetch_hyperliquid.R           1m bars for those markets only (--coins=)
+#   scripts/hl_day_partitions.R publish   merge into the existing day files, guard, stage ONLY the
+#                                         perp_1m day files (no other table is ever staged here)
+#   scripts/hf_upload_commit.sh           the day files in ONE commit, read back identical
+#   scripts/hl_bar_gap_check.R            per market and day: PASS / FAIL / INDETERMINATE
+#
+# Why twice a day. The API keeps the last 5,000 one-minute bars (about 83 hours), and a scheduled
+# start on GitHub can be up to about 11 hours late, so one run a day would lose data after two
+# misses; twice a day leaves room for two. Weight: 16 markets x (20 + 5,000 / 60) = about 1,650
+# per run, paced at 900 of the documented 1,200 a minute: about 2 minutes of fetching.
+# A run that cannot decide stops and publishes nothing (exit 3); it never overwrites a day file
+# it could not read. No secret is read until the publish step.
+#
+# Secret: HF_TOKEN (write access to the dataset; only the publish step sees it).
+# Every action is pinned by full commit SHA (external-code rule); the tag is in the comment.
+
+on:
+  schedule:
+    - cron: '41 5,17 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Two runs must never overlap (both would merge into the same day files).
+concurrency:
+  group: hl-1m
+  cancel-in-progress: false
+
+jobs:
+  one-minute:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      HD_HF_REPO: JohnGavin/finance-data
+      HD_HF_REPO_VISIBILITY: public
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      # Presence only. The comparison with '' yields true/false, so no secret value
+      # enters this step's environment.
+      - name: Preflight, secrets configured
+        env:
+          HAS_HF_TOKEN: ${{ secrets.HF_TOKEN != '' }}
+        run: |
+          if [ "$HAS_HF_TOKEN" != "true" ]; then
+            echo "::error::not configured (exit 3): repository secret HF_TOKEN is missing."
+            exit 3
+          fi
+          echo "HF_TOKEN is configured."
+
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+        with:
+          r-version: '4.4'
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev libuv1-dev
+
+      - name: Install R dependencies
+        shell: Rscript {0}
+        run: |
+          # setup-r exports RSPM: binary packages for this runner (source builds of arrow
+          # take about an hour; see data-poll.yml).
+          repos <- Sys.getenv("RSPM", unset = "")
+          if (!nzchar(repos)) repos <- "https://cloud.r-project.org"
+          need <- c("arrow", "dplyr", "cli", "httr2", "jsonlite", "rlang", "here")
+          install.packages(need, repos = repos)
+          missing <- need[!need %in% rownames(installed.packages())]
+          if (length(missing) > 0L) stop("Failed to install: ", paste(missing, collapse = ", "))
+
+      - name: Install the Hugging Face CLI (pinned)
+        run: |
+          pip install --quiet 'huggingface_hub==2.4.0'
+          hf upload --help > /dev/null
+
+      # Public read: no token. Exit 3 (and the job fails) when trade_set.json is missing or
+      # unreadable: no market list means nothing to fetch, never a silent empty run.
+      - name: Read the trade set from Hugging Face
+        id: set
+        run: |
+          coins="$(Rscript scripts/hl_trade_set.R coins)"
+          if [ -z "$coins" ]; then
+            echo "::error::the trade set is empty (exit 3)"
+            exit 3
+          fi
+          echo "Markets: $coins"
+          echo "coins=$coins" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch the 1-minute bars
+        env:
+          COINS: ${{ steps.set.outputs.coins }}
+        run: |
+          start="$(Rscript scripts/hl_day_partitions.R start-date --table=perp_1m)"
+          case "$start" in
+            [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
+            *) echo "::error::no usable start date (got '$start')"; exit 3 ;;
+          esac
+          echo "Fetching 1m bars from $start for the trade set"
+          Rscript scripts/fetch_hyperliquid.R --out-dir=hl_1m --raw-dir=hl_1m_raw --intervals=1m --funding=false --spot=false --coins="$COINS" --start="$start"
+
+      # Public read: no token. Existence per day by the day-folder listing (404 = new day, any
+      # other error = exit 3); every existing day is downloaded and merged, never replaced.
+      # Stages ONLY hyperliquid/perp_1m/date=*/part.parquet.
+      - name: Merge into the day files and stage them
+        run: Rscript scripts/hl_day_partitions.R publish --table=perp_1m --from=hl_1m --stage=hf_stage --work=hl_1m_old
+
+      # The only step that sees HF_TOKEN.
+      - name: Publish to Hugging Face (one commit)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$(find hf_stage -type f 2>/dev/null)" ]; then
+            echo "Nothing to publish: every day file already holds these bars."
+            exit 0
+          fi
+          find hf_stage -type f | sort
+          bash scripts/hf_upload_commit.sh hf_stage "data: hyperliquid 1-minute candles $(date -u +%Y-%m-%d) (Refs #1103)"
+
+      # Public read: no token. 0 PASS | 1 FAIL (bars missing from a complete day) | 3 cannot decide.
+      # The job fails on 1 or 3. A market's first, partial day is reported INDETERMINATE and does not
+      # fail the job by itself.
+      - name: Gap check
+        if: ${{ !cancelled() }}
+        run: Rscript scripts/hl_bar_gap_check.R
+
+      # A recovery copy of what was staged (public data only), kept 14 days, whatever happened.
+      - name: Keep the staged files as an artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hl-1m-stage-${{ github.run_id }}
+          path: hf_stage
+          retention-days: 14
+          if-no-files-found: ignore
