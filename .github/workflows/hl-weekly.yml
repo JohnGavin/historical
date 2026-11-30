@@ -36,6 +36,23 @@ name: Hyperliquid weekly history
 # No --resume: a fresh runner has no progress file, and a run that does not finish is simply
 # started again next week from the unchanged tables on Hugging Face.
 #
+# Three more jobs' worth of work, kept apart so that one cannot block another (#1103):
+#   weekly      the tables above. perp_1m and perp_5m are NEVER staged here as whole-table files
+#               (scripts/hl_day_partitions.R stage-tables skips them), whatever is in hl_dist.
+#   five-minute the 5-minute candles of every perp, fetched for the last 18 days (the API keeps
+#               5,000 bars, about 17.4 days: scripts/hl_day_partitions.R start-date) and published as
+#               ONE FILE PER UTC DAY, hyperliquid/perp_5m/date=<D>/part.parquet, merged into the
+#               existing day files, never replacing them. Because every run asks for the whole
+#               retained window, the weekly run and the one-off backfill are the same operation:
+#               a week missed is recovered by the next run, two weeks are not (17.4 days kept), so
+#               after a failure re-run it (backfill_5m) within 3 days. Raw replies are NOT published
+#               (about 240 MB a week). Measured fetch time: see the pull request of #1103.
+#   trade-set   writes hyperliquid/trade_set.json (scripts/hl_trade_set.R) AFTER the tables were
+#               published, from the published perp_daily and perp_markets. Its first write is the
+#               dispatch run with trade_set_only=true. A failure there (for example the legs alone
+#               exceeding the cap of 16: exit 3) leaves the tables published.
+# The three dispatch inputs are exclusive; two at once fail the run (exit 2), never a green no-op.
+#
 # Secret: HF_TOKEN (write access to the dataset; only the publish step sees it).
 # Every action is pinned by full commit SHA (external-code rule); the tag is in the comment.
 
@@ -48,6 +65,14 @@ on:
         description: 'One-off: fetch only the 4-hour bars, from 2023-01-01, instead of the weekly increment (#1103)'
         type: boolean
         default: false
+      backfill_5m:
+        description: 'One-off: fetch only the 5-minute bars of every perp (last 18 days) and publish them as day files (#1103)'
+        type: boolean
+        default: false
+      trade_set_only:
+        description: 'One-off: write hyperliquid/trade_set.json only, the first write (#1103)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -58,7 +83,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The dispatch inputs are exclusive: two at once would run nothing and look green.
+  inputs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      B4H: ${{ inputs.backfill_4h }}
+      B5M: ${{ inputs.backfill_5m }}
+      TSO: ${{ inputs.trade_set_only }}
+    steps:
+      - name: At most one dispatch input
+        run: |
+          n=0
+          for v in "$B4H" "$B5M" "$TSO"; do
+            if [ "$v" = "true" ]; then n=$((n + 1)); fi
+          done
+          if [ "$n" -gt 1 ]; then
+            echo "::error::at most one of backfill_4h, backfill_5m, trade_set_only may be true (exit 2)"
+            exit 2
+          fi
+          echo "dispatch inputs ok ($n set)"
+
   weekly:
+    needs: inputs
+    if: ${{ !inputs.backfill_5m && !inputs.trade_set_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
@@ -141,7 +189,8 @@ jobs:
       - name: Stage the tables and pack the raw replies
         run: |
           mkdir -p hf_stage/hyperliquid
-          cp hl_dist/*.parquet hf_stage/hyperliquid/
+          # Every table EXCEPT the partitioned ones, which are published only as day files.
+          Rscript scripts/hl_day_partitions.R stage-tables --from=hl_dist --to=hf_stage/hyperliquid
           # A table added after the seed (perp_4h, spot_4h) is listed in the marker the first
           # time a run has it, so later runs require it. Written only if something was added.
           Rscript scripts/hl_history_guard.R mark --dir=hl_dist --out=hf_stage/hyperliquid/_seeded.json
@@ -161,6 +210,159 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: hl-weekly-stage-${{ github.run_id }}
+          path: hf_stage
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # The 5-minute candles as one file per UTC day (#1103). Its own job: a failure here never
+  # blocks the tables, and the tables' failure never blocks this.
+  five-minute:
+    needs: inputs
+    if: ${{ !inputs.backfill_4h && !inputs.trade_set_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      HD_HF_REPO: JohnGavin/finance-data
+      HD_HF_REPO_VISIBILITY: public
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Preflight, secrets configured
+        env:
+          HAS_HF_TOKEN: ${{ secrets.HF_TOKEN != '' }}
+        run: |
+          if [ "$HAS_HF_TOKEN" != "true" ]; then
+            echo "::error::not configured (exit 3): repository secret HF_TOKEN is missing."
+            exit 3
+          fi
+          echo "HF_TOKEN is configured."
+
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+        with:
+          r-version: '4.4'
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev libuv1-dev
+
+      - name: Install R dependencies
+        shell: Rscript {0}
+        run: |
+          repos <- Sys.getenv("RSPM", unset = "")
+          if (!nzchar(repos)) repos <- "https://cloud.r-project.org"
+          need <- c("arrow", "dplyr", "cli", "httr2", "jsonlite", "rlang", "here")
+          install.packages(need, repos = repos)
+          missing <- need[!need %in% rownames(installed.packages())]
+          if (length(missing) > 0L) stop("Failed to install: ", paste(missing, collapse = ", "))
+
+      - name: Install the Hugging Face CLI (pinned)
+        run: |
+          pip install --quiet 'huggingface_hub==2.4.0'
+          hf upload --help > /dev/null
+
+      # One candle request per perp (weight 20 + 5,000 / 60 = 103), paced at 900 of 1,200 a
+      # minute: at most 6.9 s a market. The start is the whole retained window, so a week
+      # that was missed is recovered.
+      - name: Fetch the 5-minute bars
+        run: |
+          start="$(Rscript scripts/hl_day_partitions.R start-date --table=perp_5m)"
+          case "$start" in
+            [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
+            *) echo "::error::no usable start date (got '$start')"; exit 3 ;;
+          esac
+          echo "Fetching 5m bars from $start for every perp"
+          Rscript scripts/fetch_hyperliquid.R --out-dir=hl_5m --raw-dir=hl_raw_5m --intervals=5m --funding=false --spot=false --start="$start"
+
+      # Existence per day by the day-folder listing (404 = new day, any other error = exit 3);
+      # every existing day is downloaded and merged, never replaced. Stages ONLY
+      # hyperliquid/perp_5m/date=*/part.parquet.
+      - name: Merge into the day files and stage them
+        run: Rscript scripts/hl_day_partitions.R publish --table=perp_5m --from=hl_5m --stage=hf_stage --work=hl_5m_old
+
+      - name: Publish to Hugging Face (one commit)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$(find hf_stage -type f 2>/dev/null)" ]; then
+            echo "Nothing to publish: every day file already holds these bars."
+            exit 0
+          fi
+          find hf_stage -type f | sort
+          bash scripts/hf_upload_commit.sh hf_stage "data: hyperliquid 5-minute candles $(date -u +%Y-%m-%d) (Refs #1103)"
+
+      - name: Keep the staged files as an artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hl-5m-stage-${{ github.run_id }}
+          path: hf_stage
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # trade_set.json (#1103): after the tables are published, from the published perp_daily and
+  # perp_markets. Runs alone for the first write (trade_set_only=true).
+  trade-set:
+    needs: [inputs, weekly]
+    if: ${{ !cancelled() && !inputs.backfill_4h && !inputs.backfill_5m && (needs.weekly.result == 'success' || needs.weekly.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      HD_HF_REPO: JohnGavin/finance-data
+      HD_HF_REPO_VISIBILITY: public
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Preflight, secrets configured
+        env:
+          HAS_HF_TOKEN: ${{ secrets.HF_TOKEN != '' }}
+        run: |
+          if [ "$HAS_HF_TOKEN" != "true" ]; then
+            echo "::error::not configured (exit 3): repository secret HF_TOKEN is missing."
+            exit 3
+          fi
+          echo "HF_TOKEN is configured."
+
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+        with:
+          r-version: '4.4'
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev libuv1-dev
+
+      - name: Install R dependencies
+        shell: Rscript {0}
+        run: |
+          repos <- Sys.getenv("RSPM", unset = "")
+          if (!nzchar(repos)) repos <- "https://cloud.r-project.org"
+          need <- c("arrow", "dplyr", "cli", "httr2", "jsonlite", "rlang", "here")
+          install.packages(need, repos = repos)
+          missing <- need[!need %in% rownames(installed.packages())]
+          if (length(missing) > 0L) stop("Failed to install: ", paste(missing, collapse = ", "))
+
+      - name: Install the Hugging Face CLI (pinned)
+        run: |
+          pip install --quiet 'huggingface_hub==2.4.0'
+          hf upload --help > /dev/null
+
+      # Public read: no token. Exit 3 (the job fails, nothing is written) when the previous
+      # trade_set.json is unreadable, an input is missing, or the legs alone exceed the cap.
+      - name: Write the trade set
+        run: Rscript scripts/hl_trade_set.R write --dir=hl_in --stage=hf_stage
+
+      - name: Publish to Hugging Face (one commit)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          bash scripts/hf_upload_commit.sh hf_stage "data: hyperliquid trade set $(date -u +%Y-%m-%d) (Refs #1103)"
+
+      - name: Keep the staged files as an artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hl-trade-set-stage-${{ github.run_id }}
           path: hf_stage
           retention-days: 14
           if-no-files-found: ignore
