@@ -1,0 +1,61 @@
+# hl-book-collector: Hyperliquid order books on Cloudflare (#1103, Worker 2)
+
+A Cloudflare Worker (a small program that Cloudflare runs for you) with a cron trigger.
+Every minute it fetches the `l2Book` order book (20 levels a side) of every market in the
+liquid set L three times across the minute and stores the raw reply text, unparsed, in one
+Cloudflare D1 row (D1 is Cloudflare's free SQLite database). Nothing runs on the laptop.
+A GitHub Actions job every 3 hours (`.github/workflows/hl-book-drain.yml`, script
+`scripts/drain_hl_l2book_d1.R`) parses the rows into per-day files on Hugging Face and then
+deletes the rows it has published and read back. D1 is only a buffer of about 14 hours.
+
+What it needs from you: [`OWNER_STEPS.md`](OWNER_STEPS.md) (Cloudflare account, D1, deploy).
+
+- `worker.js`: the whole Worker, plain JavaScript, no dependencies.
+- `schema.sql`: two tables, `runs` (one row per run) and `trade_set` (last good copy of L).
+- `wrangler.toml`: the cron trigger and the D1 binding, with a placeholder id and no account.
+- Test: `node --test tests/hl_book_collector/worker.test.mjs` (also run by the R suite,
+  `tests/testthat/test-hl-book-collector.R`). It stubs `fetch` and D1 with recorded replies
+  and counts every subrequest.
+
+## The liquid set L
+
+Read each run from `trade_set.json` on the public Hugging Face dataset (the weekly job
+writes it). Contract the Worker relies on: `{"markets": [{"coin": "BTC", "leg": false,
+"rank": 1}, ...]}`. Only `coin` is required; `leg: true` marks a strategy leg (never
+dropped while any other market is left) and `rank` orders the rest (smaller is more
+liquid). If the read fails, the last good copy in D1 is used, and if there is none, the
+15-market `FALLBACK_SET` in `worker.js` (a 2026-11-30 snapshot). `set_source` in each row
+says which one was used.
+
+## Request budget (free plan: 50 subrequests per invocation)
+
+`requests = 1 list read + 1 D1 write (+ 1 D1 read if the list read failed) + markets x snapshots`.
+A D1 query counts as one subrequest and a `db.batch()` counts as one (D1 limits page, read
+2026-11-30). The constants (`SUBREQUEST_LIMIT`, `SNAPSHOTS`, `MIN_SNAPSHOTS`) are in
+`worker.js` and nowhere else; each stored row records `budget` and the snapshot list.
+
+| Markets | Snapshots a minute | Requests |
+|---|---|---|
+| 15 (today) | 3 (full, full, nSigFigs 4) | 1 + 45 + 1 = 47 |
+| 16 (the cap) | 3 | 1 + 48 + 1 = 50 |
+| 17 to 24 | 2 (the coarse one is dropped) | up to 1 + 48 + 1 = 50 |
+| 25 or more | 2, and markets are dropped: non-legs with the highest `rank` first, a leg last | 50 |
+| list read failed, 16 markets | 2 | 1 + 1 + 32 + 1 = 35 |
+
+Other free-plan limits: 100,000 Worker requests a day (we use 1,440); 5 cron triggers per
+account (this takes 1; the 5-minute ctx collector takes another); 10 ms CPU per run (the
+Worker only moves text); D1 writes about 2,900 to 4,300 a day against 100,000 (a run row, its
+deletion, and a list upsert only when the list changed); a row is about 70 KB against D1's 2 MB limit;
+about 100 MB a day before deletion against 500 MB a database.
+
+## Committed file hash
+
+sha256 of `worker.js`: `61a38c33037ae1623297038abcf2d69fb2fbbd67f5afdb32983d1188e6f32599`
+
+Recompute after any edit (macOS; on Linux use `sha256sum`) and update the line above:
+
+```sh
+shasum -a 256 cloudflare/hl-book-collector/worker.js
+```
+
+The test fails when this line and the file disagree.
