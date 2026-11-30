@@ -120,6 +120,34 @@ hl_part_guard <- function(old, merged, new = old[0, , drop = FALSE]) {
   invisible(path)
 }
 
+# One day file. Existence is decided by the day-folder LISTING (steps 1 and 2 of the header): only
+# a listing without the file means "no such day yet". Returns list(exists, data). Aborts with class
+# hl_part_listing_error (any listing failure other than 404), hl_part_read_error (the download or
+# the read failed, or the key columns are missing); the caller turns both into INDETERMINATE.
+hl_part_read_day <- function(client, table, day, work_dir = tempfile("hl_part_")) {
+  rel <- hl_part_path(table, day)
+  listed <- tryCatch(client$hf_list(dirname(rel)), error = function(e) e)
+  if (inherits(listed, "error")) {
+    msg <- conditionMessage(listed)
+    cli::cli_abort(c("x" = "the listing failed ({msg})"), class = "hl_part_listing_error")
+  }
+  if (!(rel %in% listed)) return(list(exists = FALSE, data = NULL))
+  dest <- file.path(work_dir, rel)
+  got <- tryCatch({
+    client$hf_download(rel, dest)
+    as.data.frame(arrow::read_parquet(dest))
+  }, error = function(e) e)
+  if (inherits(got, "error")) {
+    msg <- conditionMessage(got)
+    cli::cli_abort(c("x" = "the existing day file cannot be read ({msg})"), class = "hl_part_read_error")
+  }
+  if (!all(HL_PART_KEY %in% names(got))) {
+    cli::cli_abort(c("x" = "the existing day file cannot be read (it lacks key columns)"),
+                   class = "hl_part_read_error")
+  }
+  list(exists = TRUE, data = got)
+}
+
 # `new`: bars (time, dex, coin, ...) of one table. Returns list(status, days, why).
 #   status 0 every day passed and the changed day files are in `stage_dir`;
 #   status 1 a guard violation, status 3 undecided: in BOTH, NOTHING was staged.
@@ -141,27 +169,12 @@ hl_part_publish <- function(client, new, table, stage_dir, work_dir = tempfile("
   undecided <- character()
   old <- list()
   for (d in days) {
-    rel <- hl_part_path(table, d)
-    listed <- tryCatch(client$hf_list(dirname(rel)), error = function(e) e)
-    if (inherits(listed, "error")) {
-      undecided <- c(undecided, sprintf("%s: the listing failed (%s)", d, conditionMessage(listed)))
-      next
-    }
-    if (!(rel %in% listed)) next          # no such day file yet (a 404 listing is character())
-    dest <- file.path(work_dir, rel)
-    got <- tryCatch({
-      client$hf_download(rel, dest)
-      as.data.frame(arrow::read_parquet(dest))
-    }, error = function(e) e)
+    got <- tryCatch(hl_part_read_day(client, table, d, work_dir), error = function(e) e)
     if (inherits(got, "error")) {
-      undecided <- c(undecided, sprintf("%s: the existing day file cannot be read (%s)", d, conditionMessage(got)))
-      next
+      undecided <- c(undecided, sprintf("%s: %s", d, conditionMessage(got)))
+    } else if (got$exists) {
+      old[[d]] <- got$data
     }
-    if (!all(need %in% names(got))) {
-      undecided <- c(undecided, sprintf("%s: the existing day file lacks key columns", d))
-      next
-    }
-    old[[d]] <- got
   }
   if (length(undecided) > 0L) return(out(3L, paste(undecided, collapse = "; ")))
 

@@ -53,6 +53,14 @@ test_that("the steps run in the order that makes the trade-set gate and the merg
   expect_lt(at("hl_day_partitions.R publish"), at("hf_upload_commit.sh"))
 })
 
+test_that("the gap check runs after the publish, reads no secret, and fails the job on FAIL or INDETERMINATE", {
+  runs <- .wf1_runs()
+  expect_gt(grep("hl_bar_gap_check.R", runs)[1], grep("hf_upload_commit.sh", runs)[1])
+  step <- .wf1_steps()[[grep("hl_bar_gap_check.R", runs)[1]]]
+  expect_null(step$env)
+  expect_false(grepl("exit 0|\\|\\| true|set \\+e", step$run))        # its exit code is the step's
+})
+
 test_that("a missing or empty trade set stops the job with exit 3 (F6)", {
   step <- .wf1_runs()[grep("hl_trade_set.R coins", .wf1_runs())[1]]
   expect_match(step, "exit 3", fixed = TRUE)

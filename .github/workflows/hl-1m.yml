@@ -126,6 +126,13 @@ jobs:
           find hf_stage -type f | sort
           bash scripts/hf_upload_commit.sh hf_stage "data: hyperliquid 1-minute candles $(date -u +%Y-%m-%d) (Refs #1103)"
 
+      # Public read: no token. 0 PASS | 1 FAIL (bars missing from a complete day) | 3 cannot decide.
+      # The job fails on 1 or 3. A market's first, partial day is reported INDETERMINATE and does not
+      # fail the job by itself.
+      - name: Gap check
+        if: ${{ !cancelled() }}
+        run: Rscript scripts/hl_bar_gap_check.R
+
       # A recovery copy of what was staged (public data only), kept 14 days, whatever happened.
       - name: Keep the staged files as an artifact
         if: always()
