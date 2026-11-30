@@ -26,7 +26,8 @@ hl_cob_windows <- function(set, daily, funding_change, end) {
   first <- traded |>
     dplyr::group_by(.data$dex, .data$coin) |>
     dplyr::summarise(first_traded = min(.data$date), .groups = "drop")
-  m <- dplyr::inner_join(set[c("dex", "coin")], first, by = c("dex", "coin"))
+  m <- dplyr::left_join(set[c("dex", "coin")], first, by = c("dex", "coin"))
+  m <- m[!is.na(m$first_traded), ]
   if (nrow(m) == 0L) {
     cli::cli_abort(c("x" = "No market of the liquid set has a traded bar."))
   }
@@ -36,7 +37,8 @@ hl_cob_windows <- function(set, daily, funding_change, end) {
     tibble::tibble(dex = m$dex, coin = m$coin, window = "since_listing", start = m$first_traded),
     tibble::tibble(dex = m$dex, coin = m$coin, window = "common", start = max(m$first_traded))
   )
-  chg <- dplyr::inner_join(m, fc[c("dex", "change_date")], by = "dex")
+  chg <- dplyr::left_join(m, fc[c("dex", "change_date")], by = "dex")
+  chg <- chg[!is.na(chg$change_date), ]
   if (nrow(chg) > 0L) {
     out[[3L]] <- tibble::tibble(dex = chg$dex, coin = chg$coin, window = "since_multiplier_change",
                                 start = pmax(chg$first_traded, chg$change_date))
@@ -163,11 +165,15 @@ hl_cob_build_table <- function(set, funding_all, vol, params, dex_params, spread
     ifelse(!is_builder, "NA: core perp, another funding formula (not modelled)",
            "NA: funding multiplier not yet published (perp_dex_params)"))
 
-  full <- dplyr::inner_join(base, funding_all[c("dex", "coin", "window", "start", "end", "n_days",
+  full <- dplyr::left_join(base, funding_all[c("dex", "coin", "window", "start", "end", "n_days",
                                                 "mean", "mean_lo", "mean_hi", "median", "median_lo",
                                                 "median_hi", "status")],
                             by = c("dex", "coin"))
   names(full)[names(full) == "status"] <- "funding_status"
+  # A market with no funding rows is kept, with its window and status stated, not dropped.
+  nofund <- is.na(full$window)
+  full$window[nofund] <- "since_listing"
+  full$funding_status[nofund] <- "INDETERMINATE: no funding rows for this market"
   both <- lapply(c("long", "short"), function(side) {
     x <- full
     x$side <- side
