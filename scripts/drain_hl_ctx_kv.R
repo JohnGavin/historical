@@ -237,9 +237,10 @@ hl_drain_pacer <- function(max_requests = HL_DRAIN_KV_RATE, window_s = HL_DRAIN_
                  class = "hl_drain_http_error", status = status)
 }
 
-# `backoff` (NULL = httr2's exponential default) is injectable so a test of a persistent 500 does
-# not sleep (#1103).
-.drain_retry <- function(req, backoff = NULL) {
+# `backoff` (seconds before try i; NULL = httr2's exponential default) is injectable so a test of
+# a persistent 500 does not sleep (#1103). It defaults to the `hl_drain_retry_backoff` option, so
+# callers that do not pass it (the L2-book drain) can be set once.
+.drain_retry <- function(req, backoff = getOption("hl_drain_retry_backoff")) {
   req |>
     httr2::req_retry(max_tries = 3,
                      is_transient = function(r) httr2::resp_status(r) %in% c(429L, 500L, 502L, 503L, 504L),

@@ -1,0 +1,15 @@
+# Config for the order-book collector. No account id, no secret, no host name is kept in
+# this file (public repo): `wrangler login` supplies the account, and the one value you
+# must fill in is database_id (OWNER_STEPS.md step 3).
+name = "hl-book-collector"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+# A cron trigger every minute. The free plan allows 5 cron triggers per account.
+[triggers]
+crons = ["* * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "hl-books"
+database_id = "REPLACE-WITH-THE-ID-PRINTED-BY-wrangler-d1-create"

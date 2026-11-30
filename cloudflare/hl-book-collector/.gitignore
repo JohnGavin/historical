@@ -1,0 +1,6 @@
+# Your copy of wrangler.toml with the real database_id (OWNER_STEPS.md step 3) and
+# wrangler's own working folders never go into git.
+wrangler.local.toml
+.wrangler/
+node_modules/
+.dev.vars
