@@ -44,11 +44,11 @@ suppressPackageStartupMessages({
   cands <- character()
   if (length(from_file) > 0L) {
     here_dir <- dirname(normalizePath(sub("^--file=", "", from_file[1]), mustWork = FALSE))
-    cands <- c(cands, file.path(here_dir, parts[length(parts)]), file.path(here_dir, "..", parts))
+    cands <- c(cands, file.path(here_dir, parts[length(parts)]), do.call(file.path, as.list(c(here_dir, "..", parts))))
   }
   cands <- c(cands, do.call(file.path, as.list(parts)))
   if (requireNamespace("here", quietly = TRUE)) cands <- c(cands, do.call(here::here, as.list(parts)))
-  hit <- cands[file.exists(cands)]
+  hit <- cands[file_test("-f", cands)]
   if (length(hit) == 0L) {
     cli::cli_abort(c("x" = "Cannot locate {.file {paste(parts, collapse = '/')}}", "i" = "tried: {.file {cands}}"))
   }
