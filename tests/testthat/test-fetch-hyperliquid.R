@@ -1133,3 +1133,66 @@ test_that("a market that failed in a previous run is retried by --resume", {
   expect_equal(unique(asked), "xyz:TSLA")   # only the failed market is requested again
   expect_true("xyz:TSLA" %in% arrow::read_parquet(file.path(out, "perp_daily.parquet"))$coin)
 })
+
+# ── 4-hour bars (#1103) ───────────────────────────────────────────
+
+# Three 4-hour bars (same shape as the real reply).
+.m4h <- lapply(0:2, function(i) {
+  t0 <- 1763000000000 - (1763000000000 %% 14400000) + i * 14400000   # 4-hour aligned
+  list(t = t0, T = t0 + 14399999, s = "xyz:NVDA", i = "4h",
+       o = "100.0", h = "101.0", l = "99.5", c = "100.5", v = "12.5", n = 40 + i)
+})
+
+test_that("4h is an allowed interval with a 4-hour bar length; plain runs stay 1d,1h", {
+  expect_equal(HL_INTERVALS[["4h"]], 4 * 3600 * 1000)
+  expect_no_error(hl_check_interval("4h"))
+  expect_equal(HL_DEFAULT_INTERVALS, c("1d", "1h"))     # 4h is opt-in
+  expect_error(hl_check_interval("8h"), class = "hl_bad_interval")
+})
+
+test_that("4h candles parse to UTC `time` keys 4 hours apart", {
+  b <- hl_parse_candles(.m4h, "xyz", "xyz:NVDA", "4h")
+  expect_false("date" %in% names(b))
+  expect_equal(as.numeric(diff(b$time), units = "hours"), c(4, 4))
+  expect_equal(as.numeric(b$close_time - b$time, units = "hours"), rep(4, 3),
+               tolerance = 1e-4)
+})
+
+test_that("4h bars get perp_4h / spot_4h files; the other names are unchanged", {
+  expect_equal(basename(hl_bars_path("o", "perp", "4h")), "perp_4h.parquet")
+  expect_equal(basename(hl_bars_path("o", "spot", "4h")), "spot_4h.parquet")
+  expect_equal(basename(hl_bars_path("o", "perp", "1h")), "perp_hourly.parquet")
+  expect_equal(basename(hl_bars_path("o", "perp", "15m")), "perp_15m.parquet")
+})
+
+test_that("4h is ONE request starting 5000 four-hour bars back", {
+  seen <- list()
+  post <- function(body) { seen[[length(seen) + 1L]] <<- body; list() }
+  end_ms <- 1.8e12
+  hl_fetch_candles("xyz:NVDA", 0, end_ms, post, interval = "4h")
+  expect_length(seen, 1L)
+  expect_equal(seen[[1]]$req$startTime, end_ms - HL_CANDLE_PAGE_MAX * 14400000)
+})
+
+test_that("hl_run --intervals=4h --funding=false writes only perp_4h, keyed (dex, coin, time), idempotently", {
+  out <- withr::local_tempdir()
+  asked <- character()
+  post <- .mock_post(list(candleSnapshot = function(body) {
+    asked <<- c(asked, body$req$interval)
+    if (body$req$interval == "4h") .m4h else stop("only 4h may be requested")
+  }))
+  end <- as.POSIXct(1763100000, tz = "UTC")
+  run <- function() suppressMessages(
+    hl_run(post, out_dir = out, end = end, intervals = "4h",
+           spot = FALSE, funding = FALSE, dexes = "xyz", max_markets = 2L))
+  expect_equal(run()$status, 0L)
+  expect_true(all(asked == "4h"))
+  f <- file.path(out, "perp_4h.parquet")
+  x <- arrow::read_parquet(f)
+  expect_true(all(c("time", "dex", "coin") %in% names(x)))
+  expect_equal(nrow(x), 3L * 2L)               # 3 bars x 2 markets
+  expect_false(file.exists(file.path(out, "perp_daily.parquet")))
+  expect_false(file.exists(file.path(out, "perp_hourly.parquet")))
+  run()
+  expect_equal(nrow(arrow::read_parquet(f)), 6L)  # no duplicates
+})

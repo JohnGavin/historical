@@ -46,3 +46,18 @@ test_that("the steps run in the order that makes the guard and the seed gate mea
   expect_match(runs[at("fetch_hyperliquid.R")], "--start=", fixed = TRUE)    # incremental, not from 2023
   expect_false(any(grepl("--resume", runs, fixed = TRUE)))                    # a fresh runner has no progress file
 })
+
+test_that("the 4h backfill is an opt-in dispatch input; the weekly fetch includes 4h (#1103)", {
+  txt <- paste(.wf_lines(), collapse = "\n")
+  expect_match(txt, "backfill_4h:\\s+description:[^\n]*\n\\s+type: boolean\n\\s+default: false")
+  steps <- .wf()$jobs$weekly$steps
+  runs <- vapply(steps, function(s) paste(s$run %||% "", collapse = "\n"), "")
+  fetch <- runs[grep("fetch_hyperliquid.R", runs)[1]]
+  expect_match(fetch, "--intervals=1d,1h,15m,4h --start=\"$start\"", fixed = TRUE)
+  expect_match(fetch, "--intervals=4h --funding=false --start=2023-01-01", fixed = TRUE)
+  expect_match(fetch, "\"$BACKFILL_4H\" = \"true\"", fixed = TRUE)
+  step <- steps[[grep("fetch_hyperliquid.R", runs)[1]]]
+  expect_match(step$env$BACKFILL_4H, "inputs.backfill_4h", fixed = TRUE)
+  # the marker is updated before publishing
+  expect_lt(grep("hl_history_guard.R mark", runs)[1], grep("hf_upload_commit.sh", runs)[1])
+})

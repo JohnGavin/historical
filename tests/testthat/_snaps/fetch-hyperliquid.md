@@ -5,7 +5,7 @@
     Condition
       Error in `hl_check_interval()`:
       x Unsupported candle interval "5m"
-      i Allowed: "1d", "1h", and "15m"
+      i Allowed: "1d", "1h", "15m", and "4h"
 
 ---
 
@@ -14,7 +14,7 @@
     Condition
       Error in `hl_check_interval()`:
       x Unsupported candle interval "1m"
-      i Allowed: "1d", "1h", and "15m"
+      i Allowed: "1d", "1h", "15m", and "4h"
 
 # an unknown instrument type aborts (snapshot)
 

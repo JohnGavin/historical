@@ -234,3 +234,112 @@ test_that("the guard command prints and returns its status; start-date prints a 
   expect_equal(r2, 0L)
   expect_equal(trimws(out), "2025-12-30")     # the latest bar, 2026-01-02, less 3 days
 })
+
+# ── 4-hour tables (#1103) ───────────────────────────────────────────
+test_that("perp_4h and spot_4h are registered, optional until the marker lists them, and not a start-date input", {
+  for (t in c("perp_4h", "spot_4h")) {
+    s <- hl_hist_spec(t)
+    expect_equal(s$key, c("dex", "coin", "time")); expect_equal(s$when, "time")
+    expect_false(s$required)
+  }
+  expect_false(any(c("perp_4h", "spot_4h") %in% HL_HIST_FRESH))
+  expect_false(any(c("perp_4h", "spot_4h") %in% .required()))
+})
+
+test_that("a stale perp_4h on disk does not move the start date", {
+  d <- withr::local_tempdir()
+  .put_all(d, c("2026-03-01", "2026-03-10"))
+  before <- hl_hist_start_date(d)
+  .put(.mk_table("perp_4h", c("2024-08-18", "2024-08-19")), d, "perp_4h")
+  expect_equal(hl_hist_start_date(d), before)
+  expect_equal(before, as.Date("2026-03-07"))
+})
+
+test_that("the guard allows a new 4h table and checks it for loss once both sides have it", {
+  old <- withr::local_tempdir(); new <- withr::local_tempdir()
+  .put_all(old); .put_all(new)
+  .put(.mk_table("perp_4h", c("2025-01-01", "2025-01-02")), new, "perp_4h")   # new table, not in old
+  g <- hl_hist_guard(old, new)
+  expect_equal(g$status, 0L)
+  expect_false("perp_4h" %in% g$tbl$table)
+  # both sides have it: a rebuild from only the newest rows loses history
+  .put(.mk_table("perp_4h", c("2025-01-01", "2025-01-02")), old, "perp_4h")
+  expect_equal(hl_hist_guard(old, new)$status, 0L)
+  .put(.mk_table("perp_4h", "2025-01-02"), new, "perp_4h")
+  g2 <- hl_hist_guard(old, new)
+  expect_equal(g2$status, 1L)
+  expect_match(g2$tbl$why[g2$tbl$table == "perp_4h"], "rows fell")
+  # gone from the new set
+  unlink(file.path(new, "perp_4h.parquet"))
+  expect_equal(hl_hist_guard(old, new)$status, 1L)
+})
+
+test_that("download requires perp_4h only once the marker lists it", {
+  cl <- .remote_with_seed(tables = c(.required(), "perp_4h"))
+  d <- withr::local_tempdir()
+  expect_equal(suppressMessages(hl_hist_download(cl, d))$status, 0L)
+  expect_true(file.exists(file.path(d, "perp_4h.parquet")))
+  # listed in the marker but absent on HF: exit 3
+  remote <- withr::local_tempdir(); root <- file.path(remote, "hyperliquid"); .put_all(root)
+  writeLines('{"format":"hl-seed-v1","tables":{"perp_4h":{"rows":2}}}', file.path(root, "_seeded.json"))
+  r <- suppressMessages(hl_hist_download(.hl_fake_client(list(), remote), withr::local_tempdir()))
+  expect_equal(r$status, 3L)
+  expect_equal(r$tbl$why[r$tbl$table == "perp_4h"], "not on Hugging Face")
+})
+
+# ── mark: list a new table in the seed marker ───────────────────────
+.marker_remote <- function() {
+  remote <- withr::local_tempdir(.local_envir = parent.frame())
+  root <- file.path(remote, "hyperliquid"); dir.create(root, recursive = TRUE)
+  m <- list(format = "hl-seed-v1", seeded_at = "2026-11-22T00:00:00Z",
+            tables = list(perp_daily = list(rows = 4L, earliest = "2026-01-01", latest = "2026-01-02")),
+            raw_days = list(count = 2L, first = "2026-11-01", last = NULL))
+  jsonlite::write_json(m, file.path(root, "_seeded.json"), auto_unbox = TRUE, null = "null")
+  .hl_fake_client(list(), remote)
+}
+
+test_that("mark lists a table that is on disk but not in the marker, and touches nothing else", {
+  cl <- .marker_remote()
+  d <- withr::local_tempdir(); out <- file.path(withr::local_tempdir(), "m", "_seeded.json")
+  .put(.mk_table("perp_daily"), d, "perp_daily")
+  .put(.mk_table("perp_4h", c("2025-01-01", "2025-01-02", "2025-01-03")), d, "perp_4h")
+  r <- hl_hist_mark(cl, d, out)
+  expect_equal(r$status, 0L); expect_equal(r$added, "perp_4h"); expect_true(r$changed)
+  m <- jsonlite::fromJSON(out, simplifyVector = FALSE)
+  expect_equal(m$tables$perp_4h$rows, 6L)
+  expect_equal(m$tables$perp_4h$earliest, "2025-01-01")
+  expect_equal(m$tables$perp_4h$latest, "2025-01-03")
+  expect_equal(m$tables$perp_daily$rows, 4L)            # a listed table is never rewritten
+  expect_equal(m$format, "hl-seed-v1"); expect_equal(m$raw_days$count, 2L)
+  expect_true("last" %in% names(m$raw_days))
+  # the next run requires it: a download from a set without perp_4h is exit 3
+  remote <- withr::local_tempdir(); root <- file.path(remote, "hyperliquid"); .put_all(root)
+  file.copy(out, file.path(root, "_seeded.json"))
+  r2 <- suppressMessages(hl_hist_download(.hl_fake_client(list(), remote), withr::local_tempdir()))
+  expect_equal(r2$status, 3L)
+  expect_equal(r2$tbl$why[r2$tbl$table == "perp_4h"], "not on Hugging Face")
+})
+
+test_that("mark writes nothing when every table is already listed, and is 3 without a marker", {
+  cl <- .marker_remote()
+  d <- withr::local_tempdir(); out <- file.path(withr::local_tempdir(), "_seeded.json")
+  .put(.mk_table("perp_daily"), d, "perp_daily")
+  r <- hl_hist_mark(cl, d, out)
+  expect_equal(r$status, 0L); expect_false(r$changed); expect_false(file.exists(out))
+  empty <- .hl_fake_client(list(), withr::local_tempdir())
+  expect_equal(hl_hist_mark(empty, d, out)$status, 3L)
+  expect_false(file.exists(out))
+})
+
+test_that("the mark command: prints what it added, usage errors are 2, an empty new table is 3", {
+  cl <- .marker_remote()
+  d <- withr::local_tempdir(); out <- file.path(withr::local_tempdir(), "_seeded.json")
+  .put(.mk_table("spot_4h", "2025-01-01"), d, "spot_4h")
+  shown <- capture.output(r <- .hist_main(c("mark", paste0("--dir=", d), paste0("--out=", out)), client = cl))
+  expect_equal(r, 0L); expect_match(shown, "added spot_4h"); expect_true(file.exists(out))
+  expect_equal(suppressMessages(.hist_main(c("mark", paste0("--dir=", d)), client = cl)), 2L)
+  .put(.mk_table("perp_4h", "2025-01-01")[0, ], d, "perp_4h")
+  out2 <- file.path(withr::local_tempdir(), "_seeded.json")
+  expect_equal(suppressMessages(.hist_main(c("mark", paste0("--dir=", d), paste0("--out=", out2)), client = cl)), 3L)
+  expect_false(file.exists(out2))
+})
