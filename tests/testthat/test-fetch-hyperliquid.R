@@ -225,9 +225,9 @@ test_that("per-market failure is isolated: others written, status 1", {
 # ── Phase 1 (#1072): interval ──────────────────────────────────────
 
 test_that("an unknown interval aborts (snapshot)", {
-  expect_snapshot(error = TRUE, hl_fetch_candles("BTC", 0, 1e12, interval = "5m"))
-  expect_snapshot(error = TRUE, hl_parse_candles(.candles, "", "SOL", interval = "1m"))
-  expect_error(hl_fetch_candles("BTC", 0, 1e12, interval = "5m"),
+  expect_snapshot(error = TRUE, hl_fetch_candles("BTC", 0, 1e12, interval = "8h"))
+  expect_snapshot(error = TRUE, hl_parse_candles(.candles, "", "SOL", interval = "3m"))
+  expect_error(hl_fetch_candles("BTC", 0, 1e12, interval = "8h"),
                class = "hl_bad_interval")
   # Red/green: the allowed intervals do not abort.
   post <- function(body) list()
@@ -810,7 +810,7 @@ test_that("15m candles parse to UTC `time` keys 15 minutes apart", {
                tolerance = 1e-4)
   expect_equal(b$n_trades, c(40, 41, 42))
   # Falsifiable: an unlisted interval still aborts
-  expect_error(hl_parse_candles(.m15, "xyz", "xyz:NVDA", "5m"), class = "hl_bad_interval")
+  expect_error(hl_parse_candles(.m15, "xyz", "xyz:NVDA", "3m"), class = "hl_bad_interval")
 })
 
 test_that("15m bars get their own file; daily and hourly names are unchanged", {
@@ -818,7 +818,7 @@ test_that("15m bars get their own file; daily and hourly names are unchanged", {
   expect_equal(basename(hl_bars_path("o", "spot", "15m")), "spot_15m.parquet")
   expect_equal(basename(hl_bars_path("o", "perp", "1h")), "perp_hourly.parquet")
   expect_equal(basename(hl_bars_path("o", "perp", "1d")), "perp_daily.parquet")
-  expect_error(hl_bars_path("o", "perp", "5m"), class = "hl_bad_interval")
+  expect_error(hl_bars_path("o", "perp", "3m"), class = "hl_bad_interval")
 })
 
 test_that("15m is ONE request starting 5000 bars back; plain runs stay 1d,1h", {
@@ -1266,4 +1266,62 @@ test_that("hl_run --intervals=4h --funding=false writes only perp_4h, keyed (dex
   expect_false(file.exists(file.path(out, "perp_hourly.parquet")))
   run()
   expect_equal(nrow(arrow::read_parquet(f)), 6L)  # no duplicates
+})
+
+# ── 5-minute and 1-minute bars, --coins (#1103) ───────────────────────────
+
+test_that("1m and 5m are allowed intervals (opt-in) with their own bar lengths and files", {
+  expect_equal(HL_INTERVALS[["5m"]], 5 * 60 * 1000)
+  expect_equal(HL_INTERVALS[["1m"]], 60 * 1000)
+  expect_no_error(hl_check_interval("5m"))
+  expect_no_error(hl_check_interval("1m"))
+  expect_equal(HL_DEFAULT_INTERVALS, c("1d", "1h"))
+  expect_equal(basename(hl_bars_path("o", "perp", "5m")), "perp_5m.parquet")
+  expect_equal(basename(hl_bars_path("o", "perp", "1m")), "perp_1m.parquet")
+})
+
+test_that("1m is ONE request starting 5000 one-minute bars back (about 83 hours)", {
+  seen <- list()
+  post <- function(body) { seen[[length(seen) + 1L]] <<- body; list() }
+  end_ms <- 1.8e12
+  hl_fetch_candles("xyz:GOLD", 0, end_ms, post, interval = "1m")
+  expect_length(seen, 1L)
+  expect_equal(seen[[1]]$req$startTime, end_ms - HL_CANDLE_PAGE_MAX * 60000)
+})
+
+.m1 <- lapply(0:2, function(i) {
+  t0 <- 1763000000000 - (1763000000000 %% 60000) + i * 60000
+  list(t = t0, T = t0 + 59999, s = "xyz:NVDA", i = "1m",
+       o = "100.0", h = "101.0", l = "99.5", c = "100.5", v = "12.5", n = 4 + i)
+})
+
+test_that("1m candles parse to UTC `time` keys one minute apart", {
+  b <- hl_parse_candles(.m1, "xyz", "xyz:NVDA", "1m")
+  expect_false("date" %in% names(b))
+  expect_equal(as.numeric(diff(b$time), units = "mins"), c(1, 1))
+  expect_equal(as.numeric(b$close_time - b$time, units = "secs"), rep(60, 3), tolerance = 1e-3)
+})
+
+test_that("--coins keeps exactly the named markets; an unlisted name is INDETERMINATE, never skipped", {
+  out <- withr::local_tempdir()
+  asked <- character()
+  post <- .mock_post(list(candleSnapshot = function(body) {
+    asked <<- c(asked, body$req$coin)
+    .m1
+  }))
+  end <- as.POSIXct(1763100000, tz = "UTC")
+  run <- function(coins) suppressMessages(
+    hl_run(post, out_dir = out, end = end, intervals = "1m", spot = FALSE, funding = FALSE, coins = coins))
+  res <- run(c("xyz:TSLA", "BTC"))
+  expect_equal(res$status, 0L)
+  expect_setequal(asked, c("xyz:TSLA", "BTC"))
+  x <- arrow::read_parquet(file.path(out, "perp_1m.parquet"))
+  expect_setequal(unique(x$coin), c("xyz:TSLA", "BTC"))
+  asked <- character()
+  res2 <- run(c("BTC", "xyz:NOSUCH"))
+  expect_equal(res2$status, 3L)
+  expect_match(res2$reason, "xyz:NOSUCH")
+  expect_length(asked, 0L)                                  # nothing was fetched
+  expect_error(hl_filter_coins(data.frame(coin = "BTC"), c("BTC", NA)), class = "hl_bad_arg")
+  expect_identical(hl_filter_coins(data.frame(coin = "BTC"), NULL), data.frame(coin = "BTC"))
 })
