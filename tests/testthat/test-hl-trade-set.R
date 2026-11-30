@@ -294,3 +294,15 @@ test_that("the file's shape is pinned for the other collectors: markets[] with c
   expect_false(any(coins[!legs] %in% .legs))
   expect_equal(x$markets[[which(coins == "A01")]]$rank, 1)
 })
+
+test_that("run by Rscript, the script finds the two files it sources (#1103)", {
+  script <- normalizePath(here::here("scripts", "hl_trade_set.R"), mustWork = TRUE)
+  wd <- withr::local_tempdir()
+  withr::local_dir(wd)   # NOT the repo root, as in the workflow's runner
+  out <- suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), c(shQuote(script), "bogus"),
+                                  stdout = TRUE, stderr = TRUE))
+  txt <- paste(out, collapse = "\n")
+  expect_false(grepl("it is a directory|Cannot locate", txt))
+  expect_match(txt, "usage: hl_trade_set.R")
+  expect_identical(attr(out, "status"), 2L)
+})
