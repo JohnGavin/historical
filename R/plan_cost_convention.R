@@ -618,10 +618,15 @@ build_strategy_realised_turnover <- function(entries, strategy_names_tbl) {
 #' w_i = pos_i / 4, so the book is w_i on each asset plus CASH = 1 - sum(w).
 #'
 #' @param mf The `mf_portfolios` target (date, SPY, TLT, GLD, DBC, RF, pos_*).
+#' @param source Character: where the series came from.
+#' @param legs Leg columns in `mf`; each leg's weight is `pos_ / length(legs)`.
+#'   The default is mf_tsm's four legs; the two-leg T0 variant (#1105) passes
+#'   its own legs so its turnover is measured exactly as mf_tsm's is.
 #' @return A .rt_entry().
 #' @noRd
-.rt_entry_managed_futures <- function(mf, source = "weights: mf_portfolios (pos_* / 4 + CASH)") {
-  assets <- c("SPY", "TLT", "GLD", "DBC")
+.rt_entry_managed_futures <- function(mf, source = "weights: mf_portfolios (pos_* / 4 + CASH)",
+                                      legs = c("SPY", "TLT", "GLD", "DBC")) {
+  assets <- legs
   mf <- mf[order(mf$date), ]
   pos <- as.matrix(mf[paste0("pos_", assets)])
   # Drop the warm-up months before the first signal: all-cash with no trade.
@@ -631,15 +636,16 @@ build_strategy_realised_turnover <- function(entries, strategy_names_tbl) {
   }
   keep <- seq(first_live, nrow(mf))
   mf <- mf[keep, ]
-  w <- pos[keep, , drop = FALSE] / 4
+  w <- pos[keep, , drop = FALSE] / length(assets)
   n <- nrow(mf)
+  nn <- length(assets) + 1L
   weights <- data.frame(
-    date = rep(mf$date, each = 5L),
+    date = rep(mf$date, each = nn),
     name = rep(c(assets, "CASH"), times = n),
     weight = as.vector(t(cbind(w, 1 - rowSums(w))))
   )
   rets <- data.frame(
-    date = rep(mf$date, each = 5L),
+    date = rep(mf$date, each = nn),
     name = rep(c(assets, "CASH"), times = n),
     ret = as.vector(t(cbind(as.matrix(mf[assets]), mf$RF)))
   )
