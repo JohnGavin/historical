@@ -430,7 +430,8 @@ plan_managed_futures <- function() {
     }),
 
     targets::tar_target(mf_tsm_2leg_t0, {
-      .hl_t0_two_leg(mf_tsm_2leg, .HL_T0_LEGS, k_trials = strat_k_trials_logged)
+      .hl_t0_two_leg(mf_tsm_2leg, .HL_T0_LEGS, k_trials = strat_k_trials_logged,
+                     mf_params = mf_params, strategy_names_tbl = strategy_names)
     }),
 
     # ── Registry sentinel (#587 Phase 1) ────────────────────────────────────
@@ -512,6 +513,20 @@ plan_managed_futures <- function() {
   "both legs' full-sample ETF returns were known when chosen"
 )
 
+#' mf_tsm's gross monthly return: its own internal cost added back
+#'
+#' Single home of "gross = ret_ls + cost_monthly", used by
+#' `build_strat_returns_gross_wide()` (the leaderboard's cost pass) and by the
+#' T0 leaderboard-basis evaluation (#1105), so both start from the same series.
+#'
+#' @param ret_ls Numeric vector of net (own-cost) monthly returns.
+#' @param mf_params List from the `mf_params` target (`cost_monthly`).
+#' @return Numeric vector, gross of mf_tsm's own cost.
+#' @noRd
+.mf_gross_ret <- function(ret_ls, mf_params) {
+  ret_ls + mf_params$cost_monthly
+}
+
 #' Long-short TS-momentum portfolio for any subset of mf_tsm's legs
 #'
 #' Same arithmetic as `mf_signals` + `mf_portfolios$ret_ls`, but over `legs`
@@ -574,19 +589,82 @@ plan_managed_futures <- function() {
   "CONTINUE"
 }
 
+#' Leaderboard-basis cost for a variant of mf_tsm (#1105)
+#'
+#' The leaderboard REPLACES a strategy's own internal cost with its own
+#' turnover-based cost (R/plan_leaderboard.R, #567). This applies that same
+#' machinery to a variant: turnover is MEASURED from the variant's own
+#' positions with `.rt_entry_managed_futures()` + `build_strategy_realised_turnover()`
+#' (as for mf_tsm), then costed with `.strategy_turnover_cost_basis()` (which
+#' calls `.choose_cost_turnover()` and `.period_cost()`), on the gross series
+#' `.mf_gross_ret()`. Nothing of the formula is re-implemented here. Run on
+#' mf_tsm's own four legs it must reproduce the leaderboard's Managed Futures
+#' `net_cagr` and `cost_monthly` (the calibration check).
+#'
+#' @param sc Scored months of `.mf_variant_portfolio()` (every leg's signal
+#'   present): date, RF, leg columns, `pos_<leg>`, `ret_ls`.
+#' @param legs Character vector of the variant's legs.
+#' @param mf_params List from the `mf_params` target.
+#' @param strategy_names_tbl The `strategy_names` target; its `mf_tsm` row
+#'   supplies directionality and frequency, as for the leaderboard row.
+#' @return List: `net_ret` (monthly total return on the leaderboard cost
+#'   basis), `net_cagr`, `cost_monthly`, `cost_turnover`, `turnover_basis`,
+#'   `cost_basis`.
+#' @noRd
+.hl_t0_cost_basis <- function(sc, legs, mf_params, strategy_names_tbl) {
+  sn <- strategy_names_tbl[strategy_names_tbl$code_name == "mf_tsm", , drop = FALSE]
+  if (nrow(sn) != 1L) {
+    cli::cli_abort(c(
+      "x" = "{.arg strategy_names_tbl} needs exactly one {.val mf_tsm} row; found {nrow(sn)}.",
+      "i" = "The leaderboard cost basis is defined by that row (directionality)."
+    ))
+  }
+  entry <- .rt_entry_managed_futures(
+    sc, legs = legs,
+    source = paste0("weights: variant positions (pos_* / ", length(legs), " + CASH)")
+  )
+  realised <- build_strategy_realised_turnover(list(mf_tsm = entry), sn)
+  basis <- .strategy_turnover_cost_basis(sn, realised, internal_only = character(0))
+  if (!identical(basis$cost_basis, "leaderboard") ||
+      !identical(basis$turnover_basis, "measured")) {
+    cli::cli_abort(c(
+      "x" = "Leaderboard cost basis is not a measured-turnover cost for the variant.",
+      "i" = "cost_basis {.val {basis$cost_basis}}, turnover_basis {.val {basis$turnover_basis}}.",
+      "i" = "T0 must not fall back to a hand-typed turnover."
+    ))
+  }
+  gross <- .mf_gross_ret(sc$ret_ls, mf_params)
+  list(
+    net_ret        = gross - basis$monthly_cost,
+    net_cagr       = .calc_cost_metrics(gross, cost_per_month = basis$monthly_cost)$net_cagr,
+    cost_monthly   = basis$monthly_cost,
+    cost_turnover  = basis$turnover,
+    turnover_basis = basis$turnover_basis,
+    cost_basis     = basis$cost_basis
+  )
+}
+
 #' T0: the two-leg variant's net result, per-leg position profile and verdict
 #'
 #' Evaluates only months in which every leg has a signal (after warm-up), so
-#' flat warm-up months do not dilute the result.
+#' flat warm-up months do not dilute the result. Two cost bases (#1105):
+#' the variant's OWN cost (10 bps/month, `mf_params$cost_monthly`; verdict
+#' reported only) and the LEADERBOARD cost (`.hl_t0_cost_basis()`), which is the
+#' basis of the plan's reference figure and so gives the BINDING verdict. The
+#' same drop rule is applied to both; the basis was fixed by the reference
+#' figure, not by either result.
 #'
 #' @param port Tibble from `.mf_variant_portfolio()`.
 #' @param legs Character vector of the variant's legs.
 #' @param k_trials Trial count for the deflated Sharpe (logged specification
 #'   count, including this variant's own registered trial).
-#' @return List: `summary` (one row), `legs` (one row per leg), `verdict`,
-#'   `record`, `note`.
+#' @param mf_params List from the `mf_params` target.
+#' @param strategy_names_tbl The `strategy_names` target.
+#' @return List: `summary` (one row), `legs` (one row per leg), `verdict`
+#'   (the binding, leaderboard-basis verdict), `verdict_own_cost`, `record`
+#'   (set when the binding verdict is DROP), `note`.
 #' @noRd
-.hl_t0_two_leg <- function(port, legs, k_trials) {
+.hl_t0_two_leg <- function(port, legs, k_trials, mf_params, strategy_names_tbl) {
   if (!is.numeric(k_trials) || length(k_trials) != 1L || is.na(k_trials) ||
       k_trials < 1) {
     cli::cli_abort(c(
@@ -608,7 +686,14 @@ plan_managed_futures <- function() {
   excess <- sc$ret_ls - sc$RF
   E      <- (sr$ann_ret - sr$ann_rf) * 100
   d      <- hd_deflated_sharpe(excess, K_trials = k_trials, ann_factor = 12L)
-  verdict <- .hl_t0_verdict(E, d$dsr_pvalue)
+  verdict_own <- .hl_t0_verdict(E, d$dsr_pvalue)
+
+  # Leaderboard cost basis (binding): same statistic, same rule.
+  cb     <- .hl_t0_cost_basis(sc, legs, mf_params, strategy_names_tbl)
+  sr_lb  <- sharpe_ratio_rf(cb$net_ret, sc$RF, periods_per_year = 12L)  # basis: total (Managed Futures)
+  E_lb   <- (sr_lb$ann_ret - sr_lb$ann_rf) * 100
+  d_lb   <- hd_deflated_sharpe(cb$net_ret - sc$RF, K_trials = k_trials, ann_factor = 12L)
+  verdict <- .hl_t0_verdict(E_lb, d_lb$dsr_pvalue)
 
   ctr <- as.matrix(sc[, paste0("ctr_", legs), drop = FALSE])
   cv  <- stats::cov(ctr)
@@ -638,20 +723,31 @@ plan_managed_futures <- function() {
     n_months     = n,
     window_start = min(sc$date),
     window_end   = max(sc$date),
-    E_pct        = E,
-    E_arith_pct  = mean(excess) * 12 * 100,
-    net_sharpe   = sr$sharpe,
-    ann_vol_pct  = sr$ann_vol * 100,
+    # own-cost basis (mf_params$cost_monthly); verdict reported only
+    E_own_cost_pct     = E,
+    E_arith_pct        = mean(excess) * 12 * 100,
+    net_sharpe         = sr$sharpe,
+    ann_vol_pct        = sr$ann_vol * 100,
     naive_sharpe_arith = d$naive_sharpe,
-    dsr_pvalue   = d$dsr_pvalue,
-    k_trials     = as.numeric(k_trials),
-    verdict      = verdict
+    dsr_pvalue_own_cost = d$dsr_pvalue,
+    verdict_own_cost   = verdict_own,
+    # leaderboard-cost basis; verdict_binding is the pre-registered decision
+    E_leaderboard_pct        = E_lb,
+    net_cagr_leaderboard     = cb$net_cagr,
+    cost_monthly_leaderboard = cb$cost_monthly,
+    cost_turnover            = cb$cost_turnover,
+    turnover_basis           = cb$turnover_basis,
+    net_sharpe_leaderboard   = sr_lb$sharpe,
+    dsr_pvalue_leaderboard   = d_lb$dsr_pvalue,
+    k_trials           = as.numeric(k_trials),
+    verdict_binding    = verdict
   )
 
   list(
     summary = summary,
     legs    = leg_tbl,
     verdict = verdict,
+    verdict_own_cost = verdict_own,
     record  = if (identical(verdict, "DROP")) .HL_T0_DROP_RECORD else NA_character_,
     note    = .HL_T0_NOTE
   )
