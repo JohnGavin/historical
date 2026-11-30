@@ -1,0 +1,154 @@
+---
+title: "Hyperliquid: what holding beta costs"
+format:
+  html:
+    toc: true
+    theme:
+      dark: darkly
+      light: cosmo
+    embed-resources: false
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+library(targets)
+library(DT)
+library(dplyr)
+
+store_path <- if (dir.exists("_targets")) "_targets" else
+  file.path(here::here(), "docs/_targets")
+tar_config_set(store = store_path)
+
+utils_path <- if (file.exists("vignette_utils.R")) "vignette_utils.R" else
+  file.path(here::here(), "docs/vignette_utils.R")
+source(utils_path)
+
+tbl_path <- if (file.exists("../R/hl_cob_table.R")) "../R/hl_cob_table.R" else
+  file.path(here::here(), "R/hl_cob_table.R")
+source(tbl_path)
+
+cob   <- safe_tar_read("hl_cost_of_beta")
+notes <- safe_tar_read("hl_cob_notes")
+cmr   <- safe_tar_read("cmr_cost_sensitivity")
+pct   <- function(v) ifelse(is.na(v), "n/a", sprintf("%.1f%%", 100 * v))
+
+cob_table <- function(side, window, caption) {
+  d <- hl_cob_page_table(cob, side, window)
+  DT::datatable(d, rownames = FALSE, caption = caption,
+                options = list(pageLength = 20, scrollX = TRUE, dom = "t"))
+}
+```
+
+This page reports what it costs to hold each liquid Hyperliquid perpetual market, by side,
+next to what the matching ETF costs. It reports and does not trade: no strategy reads it.
+Every number is read from the `hl_cost_of_beta` target, built from the venue's published data
+(Hugging Face `JohnGavin/finance-data`, `hyperliquid/`). A cell that cannot be known shows
+why, never a zero. This is issue [#1105](https://github.com/JohnGavin/historical/issues/1105).
+
+```{r}
+#| results: asis
+cat(sprintf(
+  "Funding runs to %s; daily bars to %s; market parameters (fee scale, growth mode, size step) are from the venue's published reply of %s. The liquid set is a snapshot of the top %d markets by 30-day median traded value plus the strategy legs, with no hysteresis (a market near the cut can drop out next week).\n",
+  format(notes$funding_end), format(notes$daily_end), notes$ctx_params_date, notes$top_n))
+```
+
+## What each column means
+
+- **Funding** is the rate a long pays a short, summed over a year of hourly payments (8,760 of them),
+  as a mean over the window with a 90% interval from resampling whole weeks. A short receives it, so
+  its cost is the same figure with the opposite sign.
+- **Funding per volatility** divides funding by the market's 365-day close-to-close volatility, so
+  markets of different risk compare on one scale.
+- **Above interest baseline** is funding minus the interest term of the funding formula
+  (multiplier times 0.01% per 8 hours). It needs the multiplier from the weekly `perp_dex_params`
+  table; until that is published the cell says so.
+- **Round-trip taker** is two taker fees in basis points (1 bp is 0.01%), from the base rate and each
+  market's published deployer fee scale and growth mode.
+- **Spread** is the width of the impact quote in basis points, split weekday and weekend. It needs 20
+  weekday days of 5-minute snapshots; fewer shows INDETERMINATE.
+- **Impact notional** is the size the quote is taken at. It is stated for the core markets only.
+- **Min order** is the larger of $10 and one size step at the latest price.
+
+```{r}
+#| results: asis
+cat(sprintf(
+  "A rebalance trade of 10%% of a leg's capital is at least $%d only if capital is at least $%s, with half the capital in the leg.\n",
+  notes$min_order_usd, format(notes$min_capital_usd, big.mark = ",")))
+```
+
+## Long side, since each market listed
+
+```{r}
+cob_table("long", "since_listing", "Cost of holding a long, funding since each market's first traded bar")
+```
+
+## Short side, since each market listed
+
+```{r}
+cob_table("short", "since_listing", "Cost of holding a short, funding since each market's first traded bar")
+```
+
+## Builder markets since the funding multiplier change
+
+Before 2025-12-19 the `xyz` exchange computed funding with a different multiplier, so earlier
+hours are not comparable; this window starts at the later of the listing and that change.
+
+```{r}
+cob_table("long", "since_multiplier_change", "Long side, builder markets since the funding multiplier change")
+```
+
+## One common window
+
+Every market over the same days, from the latest listing in the set. A window under 30 days is
+INDETERMINATE.
+
+```{r}
+cob_table("long", "common", "Long side, one window common to every market")
+```
+
+## The ETF comparison
+
+The ETF route cost is the risk-free rate not earned, less the distributions received, plus the
+expense ratio, per year of notional held. Short-side ETF costs need a borrow rate, for which there is
+no source here, so they are n/a. USO, BNO, UNG and CPER hold futures, so their price embeds the roll
+and their carry is not comparable to a spot ETF's.
+
+```{r}
+#| results: asis
+cat(sprintf("Risk-free rate used: %s (DTB3, read for %s).\n",
+            pct(notes$rf), format(notes$rf_date)))
+if (!is.na(notes$rf_reason)) cat(sprintf("\nRisk-free rate unavailable: %s\n", notes$rf_reason))
+```
+
+## CMR: how much of its sign is the cost model
+
+CMR (commodity mean reversion) earns Watch. Its leaderboard net CAGR is negative while its
+own-cost series is positive. This is the same gross series on four cost bases, with the monthly cost
+at which its net CAGR is zero. The leaderboard row reproduces the leaderboard's own figure, or the
+target stops.
+
+```{r}
+cmr_show <- cmr |>
+  transmute(basis = label,
+            monthly_cost = ifelse(is.na(cost_monthly), "n/a", sprintf("%.3f%%", 100 * cost_monthly)),
+            turnover = ifelse(is.na(cost_turnover), "n/a", sprintf("%.2f", cost_turnover)),
+            net_cagr = ifelse(basis == "Break-even monthly cost" & !is.na(note), note, pct(net_cagr)))
+DT::datatable(cmr_show, rownames = FALSE,
+              caption = sprintf("CMR net CAGR on four cost bases over %d months", cmr$n_months[1]),
+              options = list(dom = "t"))
+```
+
+The measured-turnover row uses turnover that understates real trading (exits are not counted,
+issue [#567](https://github.com/JohnGavin/historical/issues/567)), so it is a lower bound on cost.
+
+## Where the hand-entered inputs come from
+
+The base fee rate, the funding impact notionals, the multiplier-change date, the ETF expense ratios
+and the perp-to-ETF map are typed by hand from the venue's and issuers' pages, each with its source
+URL and read date in `data/hl_cob/`, tracked in issue
+[#1109](https://github.com/JohnGavin/historical/issues/1109).

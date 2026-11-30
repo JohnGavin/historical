@@ -1,0 +1,7 @@
+# MANUAL: no source (see #1109). Hyperliquid publishes its fee schedule as prose and tables only (no machine-readable schedule).
+# source_url: https://hyperliquid.gitbook.io/hyperliquid-docs/trading/fees.md (also https://docs.trade.xyz/perpetuals/mechanics/fees.md)
+# read_on: 2026-11-30
+# What this is: the tier-0 "Base rate" row of the perps fee table, as decimals of notional (0.045% is 0.00045). Builder-venue (HIP-3) and growth-mode
+# scaling is NOT stored: it is derived from each market's deployerFeeScale and growthMode by hl_fee_multiplier() in R/hl_cob_inputs.R.
+tier,taker_rate,maker_rate
+0,0.00045,0.00015

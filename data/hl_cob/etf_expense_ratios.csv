@@ -1,0 +1,7 @@
+# MANUAL: no source (see #1109). Read by hand from each issuer's fund page, which has no machine-readable feed we parse.
+# read_on: 2026-11-30 (the date in each row)
+# What this is: the fund's published expense ratio, in percent a year. Only ETFs whose distribution yield is also available (SPY and GLD, from the
+# B0 Yahoo parser) have a row; every other ETF's route cost is NA with that reason.
+etf,expense_ratio_pct,source_url,read_on
+SPY,0.0945,https://www.ssga.com/us/en/intermediary/etfs/spdr-sp-500-etf-trust-spy,2026-11-30
+GLD,0.40,https://www.ssga.com/us/en/intermediary/etfs/spdr-gold-shares-gld,2026-11-30

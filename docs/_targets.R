@@ -267,6 +267,11 @@ source(here::here("R/plan_weight_stability_vignette.R"))
 # #482 Slice 1: strategy digest (leaderboard deltas + blastula email-to-file)
 source(here::here("R/plan_strategy_digest.R"))
 source(here::here("R/plan_strategy_verdict.R"))
+# #1105 part A: CMR net CAGR on four cost bases + break-even cost (reuses the leaderboard's
+# own cost functions; aborts unless it reproduces the leaderboard's CMR net_cagr).
+source(here::here("R/plan_cmr_cost_sensitivity.R"))
+# #1105 part B: cost-of-beta table of the Hyperliquid markets (reported, no strategy).
+source(here::here("R/plan_hl_cost_of_beta.R"))
 
 # Combine: strategy_names FIRST, then partitions, strategies, portfolio, ETF replication, leaderboard, QA
 c(plan_strategy_names(),
@@ -297,6 +302,8 @@ c(plan_strategy_names(),
   plan_cost_convention(),
   plan_leaderboard(), plan_strategy_digest(), plan_qa_vignette(),
   plan_strategy_verdict(),
+  plan_cmr_cost_sensitivity(),
+  plan_hl_cost_of_beta(),
   plan_leverage(),
   plan_falsification(),
   plan_falsification_vignette(),

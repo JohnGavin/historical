@@ -1,0 +1,14 @@
+# MANUAL: no source (see #1109). A judgement of which ETF is the matching comparator of each perp (the plan's mapping, #1105); B1 of #1105 (data/hl_perp_map.csv) will replace it.
+# read_on: 2026-11-30
+# etf_kind: spot (holds the asset) or futures_fund (holds futures: its price embeds the roll, so its carry is not comparable to a spot ETF's).
+coin,etf,etf_kind
+xyz:SP500,SPY,spot
+xyz:GOLD,GLD,spot
+xyz:SILVER,SLV,spot
+xyz:PLATINUM,PPLT,spot
+xyz:PALLADIUM,PALL,spot
+xyz:TLT,TLT,spot
+xyz:CL,USO,futures_fund
+xyz:BRENTOIL,BNO,futures_fund
+xyz:NATGAS,UNG,futures_fund
+xyz:COPPER,CPER,futures_fund

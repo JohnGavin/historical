@@ -1,0 +1,7 @@
+# MANUAL: no source (see #1109). No API field records when a deployer changed a funding multiplier.
+# source_url: https://docs.trade.xyz/perpetuals/changelog/funding-rate-formula-updates.md
+# read_on: 2026-11-30
+# What this is: the date xyz applied a scaling factor of 0.5 to its funding formula ("December 19, 2025"). The weekly perp_dex_params table records the
+# multiplier from its first fetch onward; this date is for the history before that. Used only to label a funding window.
+dex,change_date,multiplier_after
+xyz,2025-12-19,0.5
