@@ -8,11 +8,13 @@ A GitHub Actions job every 3 hours (`.github/workflows/hl-book-drain.yml`, scrip
 `scripts/drain_hl_l2book_d1.R`) parses the rows into per-day files on Hugging Face and then
 deletes the rows it has published and read back. D1 is only a buffer of about 14 hours.
 
-What it needs from you: [`OWNER_STEPS.md`](OWNER_STEPS.md) (Cloudflare account, D1, deploy).
+What it needs from you: [`OWNER_STEPS.md`](OWNER_STEPS.md) (Cloudflare account, D1, deploy;
+all in the Cloudflare web dashboard, nothing to install).
 
 - `worker.js`: the whole Worker, plain JavaScript, no dependencies.
 - `schema.sql`: two tables, `runs` (one row per run) and `trade_set` (last good copy of L).
 - `wrangler.toml`: the cron trigger and the D1 binding, with a placeholder id and no account.
+  Only for the optional command-line route; the dashboard route does not use it.
 - Test: `node --test tests/hl_book_collector/worker.test.mjs` (also run by the R suite,
   `tests/testthat/test-hl-book-collector.R`). It stubs `fetch` and D1 with recorded replies
   and counts every subrequest.

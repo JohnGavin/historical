@@ -4,70 +4,93 @@ Nothing here costs money. Everything below uses the free plans of Cloudflare, Gi
 Hugging Face. Names in `<angle brackets>` are values you get along the way; they are never
 committed (the repo is public).
 
+Part A uses only the Cloudflare web dashboard. Nothing is installed on your laptop. This is
+the same way the 5-minute ctx collector was set up (see `cloudflare/hl-ctx-collector/README.md`).
+
 ## A. Cloudflare account and the Worker
 
-1. **Account.** Use the free Cloudflare account that already hosts the 5-minute ctx
-   collector, or create one used for nothing else. No card is needed for Workers or D1 on
-   the free plan (confirm at sign-up). The free plan allows 5 cron triggers per account;
-   the ctx collector uses 1 and this Worker uses 1.
-2. **Wrangler (Cloudflare's command-line tool).** Needs Node 18 or newer. From the repo root:
-   `npx wrangler login` (opens a browser; the login stays on your machine).
-3. **Create the database.** `npx wrangler d1 create hl-books`. It prints a `database_id`.
-   Copy `cloudflare/hl-book-collector/wrangler.toml` to
-   `cloudflare/hl-book-collector/wrangler.local.toml` (git-ignored) and put the
-   `database_id` into the copy only. Do not edit or commit the original.
-4. **Create the tables.**
-   `npx wrangler d1 execute hl-books --remote --file=cloudflare/hl-book-collector/schema.sql`
-5. **Dry run (uploads nothing).**
-   `npx wrangler deploy --dry-run --config cloudflare/hl-book-collector/wrangler.local.toml`
-6. **Deploy.**
-   `npx wrangler deploy --config cloudflare/hl-book-collector/wrangler.local.toml`
-   The cron trigger `* * * * *` and the D1 binding `DB` come from the file. Confirm in the
-   dashboard (Workers & Pages, `hl-book-collector`, Settings, Triggers) that the cron is
-   listed once.
+Docs for the dashboard route: <https://developers.cloudflare.com/workers/get-started/dashboard/>
+
+1. **Account.** Use the same Cloudflare account as the ctx collector. Both GitHub drain
+   workflows read one repository secret, `CF_ACCOUNT_ID`, so one account must hold both
+   Workers. The free plan allows 5 cron triggers per account; the ctx collector uses 1 and
+   this Worker uses 1.
+2. **Create the database.** D1 is Cloudflare's free SQLite database service. Dashboard,
+   Storage & Databases, D1, Create database. Name it `hl-books`. Note its database ID
+   (shown on the database page); you need it in step 9.
+3. **Create the tables.** Open the database, then its Console tab. Paste the contents of
+   `cloudflare/hl-book-collector/schema.sql` and run it. If the console rejects several
+   statements at once, run them one at a time. Docs: <https://developers.cloudflare.com/d1/>
+4. **Create the Worker.** Dashboard, Workers & Pages, Create, Worker. Name it
+   `hl-book-collector` and use the Hello World template. Open its code editor, replace all
+   the code with the contents of `cloudflare/hl-book-collector/worker.js`, and Deploy.
+5. **Add the database binding.** Worker, Settings, Bindings, Add, D1 database. The variable
+   name must be exactly `DB`. Pick `hl-books`. Save and deploy.
+6. **Add the cron trigger.** Worker, Settings, Triggers, Add Cron Trigger: `* * * * *`
+   (every minute). Confirm it is listed once.
 7. **Confirm the deployed code is the committed code.** Compare
    `shasum -a 256 cloudflare/hl-book-collector/worker.js` with the hash in `README.md`
-   (a test keeps the README line equal to the file).
+   (a test keeps the README line equal to the file). Then check that the code in the
+   dashboard editor is the same file, with no edits.
+
+### Optional: command line via Nix
+
+You do not need this. If you prefer a command line, Wrangler (Cloudflare's command-line
+tool) is in nixpkgs: run `nix shell nixpkgs#wrangler`, then `wrangler login`. Copy
+`cloudflare/hl-book-collector/wrangler.toml` to `cloudflare/hl-book-collector/wrangler.local.toml`
+(git-ignored), put your database ID into the copy only, and use:
+
+- `wrangler d1 create hl-books` (replaces step 2)
+- `wrangler d1 execute hl-books --remote --file=cloudflare/hl-book-collector/schema.sql` (step 3)
+- `wrangler deploy --dry-run --config cloudflare/hl-book-collector/wrangler.local.toml` (uploads nothing)
+- `wrangler deploy --config cloudflare/hl-book-collector/wrangler.local.toml` (steps 4 to 6; the
+  cron and the `DB` binding come from the file)
 
 ## B. Let the GitHub job read and clean D1
 
 8. **API token.** Cloudflare dashboard, My Profile, API Tokens, Create Token, custom token
    with ONE permission: Account, D1, Edit (the drain must delete the rows it has published).
-   Note your account ID (dashboard, Workers & Pages, right-hand side).
 9. **Repository secrets** on the GitHub repository (Settings, Secrets and variables,
-   Actions): `CF_ACCOUNT_ID` (probably there already for the ctx drain), `CF_D1_DATABASE_ID`
-   (from step 3) and `CF_D1_API_TOKEN` (step 8). `HF_TOKEN` already exists. Only names are
-   listed here; paste the values into GitHub, never into a file or a chat.
-10. **Merge the pull request** that adds `.github/workflows/hl-book-drain.yml` (it is a
-    scheduled collector, so it needs your explicit "merge").
+   Actions). `CF_ACCOUNT_ID` already exists (shared with the ctx drain) and so does
+   `HF_TOKEN`. Add only `CF_D1_DATABASE_ID` (from step 2) and `CF_D1_API_TOKEN` (step 8).
+   Only names are listed here; paste the values into GitHub, never into a file or a chat.
+   If you keep the values in a password manager, you can pipe them into GitHub without
+   showing them: `gh secret set CF_D1_API_TOKEN --repo JohnGavin/historical` reads the value
+   from standard input.
 
 ## C. Verify the first snapshots
 
-11. **After 3 to 5 minutes** (rows exist):
-    `npx wrangler d1 execute hl-books --remote --config cloudflare/hl-book-collector/wrangler.local.toml --command "SELECT count(*) AS runs, min(run_time) AS first, max(run_time) AS last, sum(length(body)) AS bytes FROM runs"`
+Dashboard first; the Wrangler command (inside `nix shell nixpkgs#wrangler`) is optional.
+
+10. **After 3 to 5 minutes** (rows exist). Dashboard, D1, `hl-books`, Console, run:
+    `SELECT count(*) AS runs, min(run_time) AS first, max(run_time) AS last, sum(length(body)) AS bytes FROM runs`
     Expect `runs` growing by one a minute and `bytes` near 70,000 a run.
-12. **Read one header.** `... --command "SELECT substr(body, 1, 700) FROM runs ORDER BY run_time DESC LIMIT 1"`.
+    Optional: `wrangler d1 execute hl-books --remote --config cloudflare/hl-book-collector/wrangler.local.toml --command "<the same SELECT>"`.
+11. **Read one header.** In the Console run
+    `SELECT substr(body, 1, 700) FROM runs ORDER BY run_time DESC LIMIT 1`.
     Expect `"format":"hl-l2book-v1"`, `"set_source":"fallback"` until `trade_set.json` exists
     (then `"hf"`), `"snapshots":[0,0,4]`, `"budget":{"limit":50,"overhead":3,"requests":45}`,
     and replies with `"ok":true`. The three `fetched_at_us` values per market should be
     about 20 seconds apart.
-13. **Worker health.** Dashboard, `hl-book-collector`, Metrics: errors 0, CPU time under
+12. **Worker health.** Dashboard, `hl-book-collector`, Metrics: errors 0, CPU time under
     10 ms, and no "Too many subrequests" message in the logs. If errors appear, the most
     likely cause is a subrequest limit hit; the header's `budget` shows what was planned.
     (Not yet verified: whether Hugging Face's redirect on the list read counts as a second
     subrequest. If it does, 16 markets would be 51; the first runs with 15 markets, 48,
     still fit.)
-14. **First drain.** GitHub, Actions, "Hyperliquid order-book drain", Run workflow. Expect all
+13. **First drain.** GitHub, Actions, "Hyperliquid order-book drain", Run workflow. Expect all
     steps green, then on Hugging Face (dataset `JohnGavin/finance-data`):
     `hyperliquid/perp_l2_book/date=<today>/cf-2.parquet` and
     `hyperliquid/perp_l2_book_runs/date=<today>/cf-2.parquet`. The drain's table in the job log
     shows runs, snapshots and failed replies per day.
-15. **Day-1 size check.** `npx wrangler d1 info hl-books --config cloudflare/hl-book-collector/wrangler.local.toml`
-    should stay far below 300 MB after the drains have run (rows are deleted after each
-    publish). If it passes 300 MB the job log says so; the fallback is gzip in the Worker.
+14. **Day-1 size check.** Dashboard, D1, `hl-books`: the database size should stay far below
+    300 MB after the drains have run (rows are deleted after each publish).
+    Optional: `wrangler d1 info hl-books --config cloudflare/hl-book-collector/wrangler.local.toml`.
+    If it passes 300 MB the job log says so; the fallback is gzip in the Worker.
 
 ## D. Stopping it
 
-Comment out the `crons` line in your local copy and run the deploy command again, or run
-`npx wrangler delete --config cloudflare/hl-book-collector/wrangler.local.toml`. Rows already
-in D1 and files already on Hugging Face stay.
+Dashboard, `hl-book-collector`, Settings, Triggers: delete the cron trigger. Rows already in
+D1 and files already on Hugging Face stay. Optional with Wrangler: comment out the `crons`
+line in your local copy and run the deploy command again, or run
+`wrangler delete --config cloudflare/hl-book-collector/wrangler.local.toml`.
