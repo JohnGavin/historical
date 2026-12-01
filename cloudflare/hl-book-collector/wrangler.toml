@@ -1,6 +1,7 @@
-# Config for the order-book collector. No account id, no secret, no host name is kept in
-# this file (public repo): `wrangler login` supplies the account, and the one value you
-# must fill in is database_id (OWNER_STEPS.md step 3).
+# Config for the order-book collector. Only needed for the optional command-line route
+# (OWNER_STEPS.md, "Optional: command line via Nix"); the dashboard route does not use it.
+# No account id, no secret, no host name is kept in this file (public repo). The one value
+# you must fill in, in a git-ignored copy, is database_id (shown on the D1 database page).
 name = "hl-book-collector"
 main = "worker.js"
 compatibility_date = "2026-11-01"
@@ -12,4 +13,4 @@ crons = ["* * * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "hl-books"
-database_id = "REPLACE-WITH-THE-ID-PRINTED-BY-wrangler-d1-create"
+database_id = "REPLACE-WITH-THE-ID-OF-THE-D1-DATABASE"

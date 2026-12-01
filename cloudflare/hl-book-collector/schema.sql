@@ -1,6 +1,7 @@
 -- D1 schema for the order-book collector (cloudflare/hl-book-collector/worker.js).
--- Apply once, to the remote database (see OWNER_STEPS.md step 4):
---   npx wrangler d1 execute hl-books --remote --file=cloudflare/hl-book-collector/schema.sql
+-- Apply once, to the remote database (OWNER_STEPS.md step 3: paste this file into the D1
+-- Console in the Cloudflare dashboard). Command-line alternative, inside `nix shell nixpkgs#wrangler`:
+--   wrangler d1 execute hl-books --remote --file=cloudflare/hl-book-collector/schema.sql
 
 -- One row per cron run. TEXT, not BLOB: the drain reads rows through the REST API, which
 -- returns a BLOB as an array of integers (about 4 times the size). Replies are JSON text.
