@@ -28,9 +28,12 @@
 #   covers what the ledger counts as failed or refused, the whole row text is kept instead and
 #   ack accepts it (so a run is never stuck for ever on parser drift).
 #   Ack deletes such a run only after reading a record for it back from Hugging Face whose
-#   `preserved` equals the extraction of the current D1 row. Stage also writes records for
-#   runs whose ledger row is already published but that have no matching record (published
-#   before this existed, or kept by an earlier ack).
+#   `preserved` equals the extraction of the current D1 row (or the whole row). Stage also
+#   writes records for runs whose ledger row is already published but that have no matching
+#   record (published before this existed, or kept by an earlier ack). For a run too old for
+#   the 14-day raw search window, stage skips the search and writes the record anyway (a
+#   duplicate is harmless). Whole-row fallback records stop at 50 MB per drain: the rest stay in
+#   D1 (exit 3).
 #
 # TWO MODES (the workflow runs them around the upload)
 #   --mode=stage (default)  D1 -> staging folder. Reads D1 only; deletes nothing.
@@ -95,7 +98,8 @@ HL_BOOK_FORMAT <- "hl-l2book-v1"
 HL_BOOK_DIR <- "perp_l2_book"
 HL_BOOK_RUNS_DIR <- "perp_l2_book_runs"
 HL_BOOK_RAW_DIR <- "books_raw"           # preserved text of runs that lost evidence (#1121)
-HL_BOOK_RAW_MAX_DAYS <- 14L              # the longest raw search window; longer aborts (exit 3)
+HL_BOOK_RAW_MAX_DAYS <- 14L              # the raw search window: today - 13 .. today, never longer
+HL_BOOK_RAW_WHOLE_MAX_BYTES <- 50e6      # whole-row fallback records stop at this total per drain
 HL_BOOK_D1_CHUNK <- 20L                # run rows per read (about 75 KB each)
 HL_BOOK_D1_DELETE_CHUNK <- 50L          # bound parameters per delete (D1 allows 100)
 HL_BOOK_D1_ALERT_BYTES <- 300e6         # the buffer alert (a free database holds 500 MB)
@@ -270,7 +274,8 @@ hl_book_doc <- function(header, bodies) {
 
 # The text to preserve for one D1 row, or NULL when the row is fully clean (nothing to keep).
 # Deterministic: the stage step writes it and the ack step recomputes it from the current D1
-# row and compares, so it must depend on the row text and the parser only.
+# row and compares, so it must depend on the row text and the parser only. Ack accepts a record
+# equal to this extraction OR equal to the whole row text (which holds more; see .book_raw_ok).
 #   * a corrupt row (see .book_row_check): the whole row text, byte for byte;
 #   * a run with failed or refused replies: the header line verbatim, then for each such
 #     reply "@<position> <body bytes>\n<body>\n" (the bodies of the unclean replies only, so
@@ -315,24 +320,30 @@ hl_book_doc <- function(header, bodies) {
 # Whether a day key is a real calendar date (the key regex alone lets 2026-13-45 through).
 .book_valid_day <- function(day) !is.na(as.Date(day, format = "%Y-%m-%d"))
 
-# One search rule for stage and ack, for the days of the runs that NEED a raw record (a
-# lossy or stuck run, never every day in D1): every date folder under books_raw/ from the day
-# before the oldest such day up to today (UTC) or the newest such day, whichever is later.
-# An invalid date is not part of the window (the caller treats that run as corrupt-keyed). A
-# window longer than HL_BOOK_RAW_MAX_DAYS aborts, naming the oldest day: a run that old is for
-# the owner, and a huge listing loop is not.
+# One search rule for ack, for the days of the runs that NEED a raw record (a lossy or stuck
+# run, never every day in D1): every date folder under books_raw/ from the day before the
+# oldest such day up to today (UTC) or the newest such day, whichever is later, BOUNDED to the
+# last HL_BOOK_RAW_MAX_DAYS days (today - 13 .. today). The bound is sound because stage always
+# writes a run's record into the drain day's folder, so a freshly re-staged record is inside it;
+# a run older than the bound simply waits for a fresh record and never blocks the day's other
+# runs. An invalid date is not part of the window (the caller treats that run as corrupt-keyed).
 .book_raw_days <- function(run_days, now) {
   d <- as.Date(run_days[.book_valid_day(run_days)], format = "%Y-%m-%d")
   if (length(d) == 0L) return(character())
-  from <- min(d) - 1L
-  to <- max(as.Date(format(now, "%Y-%m-%d", tz = "UTC")), max(d))
-  n <- as.integer(to - from) + 1L
-  if (n > HL_BOOK_RAW_MAX_DAYS) {
-    .book_raw_unreadable(sprintf("the raw search window for runs from %s is %d days, over the limit of %d",
-                                 format(min(d)), n, HL_BOOK_RAW_MAX_DAYS))
-  }
+  today <- as.Date(format(now, "%Y-%m-%d", tz = "UTC"))
+  from <- max(min(d) - 1L, today - (HL_BOOK_RAW_MAX_DAYS - 1L))
+  to <- max(today, max(d))
   format(seq(from, to, by = "day"))
 }
+
+# Whether the search window of a run day is cut by the bound (the day before it is older than
+# the bound). Stage then skips the search and writes the run's record anyway.
+.book_raw_window_capped <- function(day, now) {
+  today <- as.Date(format(now, "%Y-%m-%d", tz = "UTC"))
+  as.Date(day, format = "%Y-%m-%d") - 1L < today - (HL_BOOK_RAW_MAX_DAYS - 1L)
+}
+
+.book_no_raw_lines <- function() data.frame(run_time = character(), preserved = character(), stringsAsFactors = FALSE)
 
 .book_raw_unreadable <- function(why) {
   cli::cli_abort(c("x" = "preserved raw lines cannot be read: {why}"), class = "hl_book_raw_unreadable")
@@ -392,7 +403,7 @@ hl_book_doc <- function(header, bodies) {
 
 # Whether a raw line for this run is on file: the extraction (or, for a run the ledger calls
 # lossy that the current parser sees as clean, the whole row) or the whole row text, which
-# holds more than any extraction.
+# holds more than any extraction. (Ack accepts the extraction OR the whole row.)
 .book_raw_ok <- function(lines, run_time, row_text, keep) {
   (!is.null(keep) && .book_raw_has(lines, run_time, keep)) || .book_raw_has(lines, run_time, row_text)
 }
@@ -617,7 +628,8 @@ hl_book_client <- function(account, database, token, repo = HL_DRAIN_HF_REPO) {
 # test can fix them.
 hl_book_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_book_"),
                               merge_fn = hl_book_merge, alert_bytes = HL_BOOK_D1_ALERT_BYTES,
-                              now = Sys.time(), run_id = .book_run_id()) {
+                              now = Sys.time(), run_id = .book_run_id(),
+                              whole_row_max_bytes = HL_BOOK_RAW_WHOLE_MAX_BYTES) {
   stage_root <- file.path(stage_dir, HL_DRAIN_HF_ROOT)
   # a leftover from an earlier run in the same folder would be uploaded with this one's files
   unlink(stage_root, recursive = TRUE)
@@ -628,6 +640,22 @@ hl_book_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_book_")
   raw_rel <- .book_raw_path(now, run_id)
   raw_reader <- .book_raw_reader(client, work_dir, now)
   raw_new <- list()                      # records for this drain's raw file
+  whole_bytes <- 0
+  whole_skipped <- 0L
+  # Adds one record; returns whether it was added. A record that holds the whole row text
+  # counts against the size ceiling, and past it the run is left in D1 (no record, so ack keeps it).
+  add_raw <- function(run_time, preserved, reason, body) {
+    if (identical(preserved, enc2utf8(body))) {
+      size <- nchar(preserved, type = "bytes")
+      if (whole_bytes + size > whole_row_max_bytes) {
+        whole_skipped <<- whole_skipped + 1L
+        return(FALSE)
+      }
+      whole_bytes <<- whole_bytes + size
+    }
+    raw_new[[length(raw_new) + 1L]] <<- list(run_time = run_time, preserved = preserved, reason = reason)
+    TRUE
+  }
 
   rows <- list()
   n_fail <- 0L
@@ -662,8 +690,15 @@ hl_book_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_book_")
     expect <- .book_ledger_expect(old$runs$df)
     stuck <- intersect(day_runs, expect$run_time[expect$lossy])
     if (length(stuck) > 0L) {
-      have <- if (.book_valid_day(d)) tryCatch(raw_reader(d), error = function(e) e) else
+      # a day older than the search window: no search, the record is written anyway (a
+      # duplicate is harmless) into this drain's file, which ack's bounded window covers
+      capped <- .book_valid_day(d) && .book_raw_window_capped(d, now)
+      have <- if (capped) .book_no_raw_lines() else if (.book_valid_day(d)) {
+        tryCatch(raw_reader(d), error = function(e) e)
+      } else {
         simpleError(sprintf("the run key's date %s is not a real date; its raw record cannot be searched", d))
+      }
+      n_capped <- 0L
       if (inherits(have, "error")) {
         undecided <- c(undecided, sprintf("%s: %s", d, conditionMessage(have)))
         cli::cli_alert_danger("{d}: {conditionMessage(have)}")
@@ -680,11 +715,17 @@ hl_book_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_book_")
           for (i in seq_len(nrow(got))) {
             keep <- .book_raw_extract(got$body[i], got$run_time[i], .book_expect_of(expect, got$run_time[i]))
             if (is.null(keep) || .book_raw_ok(have, got$run_time[i], got$body[i], keep)) next
-            raw_new[[length(raw_new) + 1L]] <- list(
-              run_time = got$run_time[i], preserved = keep,
-              reason = if (identical(unname(reason_of[got$run_time[i]]), "corrupt")) "corrupt" else "unclean")
-            r$preserved <- r$preserved + 1L
+            added <- add_raw(got$run_time[i], keep,
+                             if (identical(unname(reason_of[got$run_time[i]]), "corrupt")) "corrupt" else "unclean",
+                             got$body[i])
+            if (added) {
+              r$preserved <- r$preserved + 1L
+              if (capped) n_capped <- n_capped + 1L
+            }
           }
+        }
+        if (n_capped > 0L) {
+          cli::cli_alert_info("{d}: {n_capped} run{?s} older than the {HL_BOOK_RAW_MAX_DAYS}-day raw search window: record{?s} written without a search")
         }
       }
     }
@@ -707,10 +748,9 @@ hl_book_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_book_")
           r$corrupt <- r$corrupt + 1L
           cli::cli_alert_danger("{got$run_time[i]}: {chk$bad}")
           new_runs[[length(new_runs) + 1L]] <- .book_corrupt_run(got$run_time[i])
-          raw_new[[length(raw_new) + 1L]] <- list(
-            run_time = got$run_time[i], preserved = .book_raw_extract(got$body[i], got$run_time[i]),
-            reason = "corrupt")
-          r$preserved <- r$preserved + 1L
+          if (add_raw(got$run_time[i], .book_raw_extract(got$body[i], got$run_time[i]), "corrupt", got$body[i])) {
+            r$preserved <- r$preserved + 1L
+          }
           next
         }
         doc <- hl_book_doc(chk$un$header, chk$un$bodies)
@@ -720,10 +760,9 @@ hl_book_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_book_")
         r$http_failed <- r$http_failed + doc$run$n_http_failed
         r$unparsed <- r$unparsed + doc$run$n_unparsed
         if (length(doc$unclean) > 0L) {
-          raw_new[[length(raw_new) + 1L]] <- list(
-            run_time = got$run_time[i], preserved = .book_raw_extract(got$body[i], got$run_time[i]),
-            reason = "unclean")
-          r$preserved <- r$preserved + 1L
+          if (add_raw(got$run_time[i], .book_raw_extract(got$body[i], got$run_time[i]), "unclean", got$body[i])) {
+            r$preserved <- r$preserved + 1L
+          }
         }
       }
     }
@@ -772,6 +811,15 @@ hl_book_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_book_")
     }
   }
 
+  # Whole-row records past the size ceiling were not written: those runs have no record, so ack
+  # keeps them in D1, and a later drain tries again.
+  if (whole_skipped > 0L) {
+    why <- sprintf("%d run(s) need a whole-row raw record but the %g MB ceiling for one drain is reached; they stay in D1",
+                   whole_skipped, whole_row_max_bytes / 1e6)
+    undecided <- c(undecided, why)
+    cli::cli_alert_danger("{why}")
+  }
+
   # The buffer alert: the rows are deleted only after publication, so a stuck drain shows here.
   bytes <- tryCatch(client$d1_bytes(), error = function(e) NA_real_)
   if (!is.na(bytes) && bytes > alert_bytes) {
@@ -789,7 +837,9 @@ hl_book_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_book_")
 # deletes only runs whose ledger row is there and whose snapshot rows are all there. A run
 # that lost evidence (a failed or refused reply, a corrupt row: the ledger says so) is also
 # kept unless a raw line for it has been read back from Hugging Face with `preserved`
-# identical to what the current D1 row extracts to (#1121).
+# identical to what the current D1 row extracts to, or to the whole row text (#1121). Ack looks
+# for it in the last 14 days of raw folders only; an older run waits for a fresh record, which
+# stage writes into the drain day's folder, and never holds the day's other runs.
 hl_book_ack_run <- function(client, work_dir = tempfile("hl_book_ack_"), now = Sys.time()) {
   rd <- .book_run_days(client$d1_list())
   raw_reader <- .book_raw_reader(client, work_dir, now)
@@ -860,6 +910,27 @@ hl_book_ack_run <- function(client, work_dir = tempfile("hl_book_ack_"), now = S
 }
 
 # ── Command line ────────────────────────────────────────────────────
+HL_BOOK_STAGE_MARKER <- ".hl_book_stage"
+
+# Stage deletes <out-dir>/hyperliquid before it writes, so a user-given folder is only accepted
+# when it is plainly a staging folder: under tempdir(), a name starting with hf_stage (the
+# default is hf_stage_books), or holding a marker file the operator put there on purpose.
+.book_stage_dir_ok <- function(out_dir) {
+  # resolve symlinks through the nearest existing folder (a not-yet-made folder cannot be resolved itself)
+  resolve <- function(x) {
+    rest <- character()
+    while (!file.exists(x) && dirname(x) != x) {
+      rest <- c(basename(x), rest)
+      x <- dirname(x)
+    }
+    do.call(file.path, c(list(normalizePath(x, mustWork = FALSE)), as.list(rest)))
+  }
+  p <- resolve(out_dir)
+  tmp <- resolve(tempdir())
+  startsWith(p, paste0(tmp, .Platform$file.sep)) || startsWith(basename(p), "hf_stage") ||
+    file.exists(file.path(p, HL_BOOK_STAGE_MARKER))
+}
+
 .book_main <- function(args = commandArgs(trailingOnly = TRUE), client = NULL, env = Sys.getenv) {
   ok <- grepl("^--out-dir=.+$", args) | grepl("^--mode=(stage|ack)$", args)
   if (any(!ok)) {
@@ -869,6 +940,11 @@ hl_book_ack_run <- function(client, work_dir = tempfile("hl_book_ack_"), now = S
   }
   mode <- if (any(args == "--mode=ack")) "ack" else "stage"
   out_dir <- if (any(grepl("^--out-dir=", args))) sub("^--out-dir=", "", args[grepl("^--out-dir=", args)][1]) else "hf_stage_books"
+  if (mode == "stage" && !.book_stage_dir_ok(out_dir)) {
+    message("usage: --out-dir=", out_dir, " is refused: stage clears <out-dir>/", HL_DRAIN_HF_ROOT, " first, so the folder must be ",
+            "under the temp folder, have a name starting with hf_stage, or hold a file named ", HL_BOOK_STAGE_MARKER)
+    return(2L)
+  }
   if (is.null(client)) {
     vars <- c("CF_ACCOUNT_ID", "CF_D1_DATABASE_ID", "CF_D1_API_TOKEN")
     val <- vapply(vars, function(v) env(v, unset = ""), character(1))

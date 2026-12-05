@@ -440,16 +440,16 @@ test_that("the raw window uses only valid dates, and one impossible date key doe
   expect_equal(d1_keys(s$cl), "2026-13-45T00:00:00.000Z")          # only the unmatched key is left
 })
 
-test_that("a raw window over 14 days exits 3 naming the oldest day; a clean old day does not widen it", {
+test_that("the raw window is bounded to 14 days: an old lossy run waits for a record and never holds the clean run of its day", {
   s <- setup_unclean()
   .bk_publish(s$stage, s$remote)
   late <- as.POSIXct("2026-12-20 09:00:00", tz = "UTC")
+  expect_equal(.book_raw_days(DAY, late), format(seq(as.Date("2026-12-07"), as.Date("2026-12-20"), by = "day")))
   a <- ack(s$cl, now = late)
-  expect_equal(a$status, 3L)
-  expect_match(paste(a$undecided, collapse = ";"), "2026-11-22", fixed = TRUE)
-  expect_match(paste(a$undecided, collapse = ";"), "limit of 14", fixed = TRUE)
-  expect_true(.bk_time(DAY, 1) %in% d1_keys(s$cl))
-  # control: inside the limit the same run goes
+  expect_equal(a$status, 3L)                                           # the lossy run's record is outside the window
+  expect_match(paste(a$undecided, collapse = ";"), "no raw line", fixed = TRUE)
+  expect_equal(d1_keys(s$cl), .bk_time(DAY, 1))                        # only the lossy run is kept
+  # control: inside the window the same run goes
   inside <- as.POSIXct("2026-12-03 09:00:00", tz = "UTC")
   expect_equal(ack(s$cl, now = inside)$status, 0L)
   expect_length(d1_keys(s$cl), 0L)
@@ -494,4 +494,106 @@ test_that("stage clears what an earlier run left in its staging folder", {
   expect_equal(r$status, 0L)
   expect_false(file.exists(stale))
   expect_false(any(grepl("books_raw", r$staged, fixed = TRUE)))
+})
+
+# ── Review round 2 (#1140) ──────────────────────────────────────────
+T20 <- as.POSIXct("2026-12-12 09:00:00", tz = "UTC")      # 20 days after DAY: past the 14-day raw window
+
+test_that("N2a. a lossy run 20 days old with no record: stage writes one into today's folder, the next ack deletes it", {
+  s <- setup_unclean()
+  publish_parquet_only(s$stage, s$remote)                                          # the ledger only, no raw file
+  stage2 <- withr::local_tempdir()
+  expect_message(r2 <- hl_book_drain_run(s$cl, stage2, work_dir = withr::local_tempdir(), now = T20, run_id = "222"),
+                 "1 run older than the 14-day raw search window")                  # one line per day, with the count
+  expect_equal(r2$status, 0L)                                                      # no abort for the old window
+  expect_equal(r2$staged, "hyperliquid/books_raw/date=2026-12-12/20261212T090000Z_222.jsonl")
+  recs <- raw_records(stage2)
+  expect_length(recs, 1L)
+  expect_equal(recs[[1]]$run_time, .bk_time(DAY, 1))
+  .bk_publish(stage2, s$remote)
+  a <- ack(s$cl, now = T20)
+  expect_equal(c(a$status, a$deleted, a$kept), c(0L, 2L, 0L))                      # the read-back record was found
+  expect_length(d1_keys(s$cl), 0L)
+})
+
+test_that("N2b. the only record is 19 days old, outside the window: ack keeps the run, a re-stage writes a new one, the next ack deletes it", {
+  s <- setup_unclean()
+  publish_parquet_only(s$stage, s$remote)
+  old <- file.path(s$remote, "hyperliquid/books_raw/date=2026-11-23")
+  dir.create(old, recursive = TRUE)
+  file.copy(raw_files(s$stage), file.path(old, "20261123T000000Z_1.jsonl"))
+  a <- ack(s$cl, now = T20)
+  expect_equal(a$status, 3L)
+  expect_equal(d1_keys(s$cl), .bk_time(DAY, 1))                                    # the lossy run waits
+  expect_equal(attr(s$cl, "state")$deleted, .bk_time(DAY, 0))                      # N2c: the clean run is acked in the same call
+  stage2 <- withr::local_tempdir()
+  r2 <- .bk_run(s$cl, stage2, now = T20, run_id = "222")
+  expect_equal(r2$status, 0L)
+  expect_length(raw_records(stage2), 1L)
+  .bk_publish(stage2, s$remote)
+  a2 <- ack(s$cl, now = T20)
+  expect_equal(c(a2$status, a2$deleted), c(0L, 1L))
+  expect_length(d1_keys(s$cl), 0L)
+})
+
+test_that("N2d. nothing old is deleted without a matching record read back", {
+  s <- setup_unclean()
+  publish_parquet_only(s$stage, s$remote)
+  a <- ack(s$cl, now = T20)                                                        # no record anywhere
+  expect_equal(a$status, 3L)
+  expect_false(.bk_time(DAY, 1) %in% attr(s$cl, "state")$deleted)
+  expect_equal(d1_keys(s$cl), .bk_time(DAY, 1))
+  # a record that differs from the row is not a match either, even inside today's window
+  stage2 <- withr::local_tempdir()
+  .bk_run(s$cl, stage2, now = T20, run_id = "222")
+  .bk_publish(stage2, s$remote)
+  f <- raw_files(s$remote)
+  bad <- raw_records(s$remote)
+  bad[[1]]$preserved <- substr(bad[[1]]$preserved, 1, 40)
+  write_records(bad, f)
+  expect_equal(ack(s$cl, now = T20)$status, 3L)
+  expect_equal(d1_keys(s$cl), .bk_time(DAY, 1))
+})
+
+test_that("N4. --out-dir=. exits 2 and deletes nothing; a temp folder, hf_stage* and a marked folder are accepted", {
+  outside <- tempfile("n4_", tmpdir = dirname(tempdir()))                          # not under tempdir()
+  dir.create(file.path(outside, "hyperliquid"), recursive = TRUE)
+  keep <- file.path(outside, "hyperliquid", "keep.txt")
+  writeLines("precious", keep)
+  withr::defer(unlink(outside, recursive = TRUE))
+  withr::local_dir(outside)
+  cl <- .bk_client(.bk_rows_d1(DAY, 0:1), withr::local_tempdir())
+  expect_equal(suppressMessages(.book_main("--out-dir=.", client = cl)), 2L)
+  expect_equal(suppressMessages(.book_main(paste0("--out-dir=", outside), client = cl)), 2L)
+  expect_true(file.exists(keep))
+  expect_equal(length(attr(cl, "state")$gets), 0L)                                 # it never got as far as D1
+  expect_false(.book_stage_dir_ok("."))
+  expect_true(.book_stage_dir_ok(file.path(tempdir(), "x")))
+  expect_true(.book_stage_dir_ok("hf_stage_books"))
+  expect_true(.book_stage_dir_ok(file.path(outside, "hf_stage_other")))
+  file.create(file.path(outside, ".hl_book_stage"))
+  expect_true(.book_stage_dir_ok("."))
+  # a temp folder still runs
+  expect_equal(suppressMessages(.book_main(paste0("--out-dir=", withr::local_tempdir()), client = cl)), 0L)
+})
+
+test_that("N3. whole-row fallback records stop at the size ceiling: the runs stay in D1 and the drain exits 3 naming the count", {
+  s <- setup_unclean()
+  .bk_publish(s$stage, s$remote)
+  local_parser(accepts_all)                              # drift: the whole row is the record
+  k <- .bk_time(DAY, 1)
+  stage2 <- withr::local_tempdir()
+  r2 <- .bk_run(s$cl, stage2, now = T2, run_id = "222", whole_row_max_bytes = 10)
+  expect_equal(r2$status, 3L)
+  expect_match(paste(r2$undecided, collapse = ";"), "1 run(s) need a whole-row raw record", fixed = TRUE)
+  expect_length(raw_records(stage2), 0L)
+  .bk_publish(stage2, s$remote)
+  a <- ack(s$cl)                                         # no record: kept
+  expect_equal(a$status, 3L)
+  expect_true(k %in% d1_keys(s$cl))
+  # control: under the default ceiling the same drain writes it
+  stage3 <- withr::local_tempdir()
+  r3 <- .bk_run(s$cl, stage3, now = T2, run_id = "333")
+  expect_equal(r3$status, 0L)
+  expect_length(raw_records(stage3), 1L)
 })
