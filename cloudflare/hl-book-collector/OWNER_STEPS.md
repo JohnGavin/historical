@@ -11,23 +11,25 @@ the same way the 5-minute ctx collector was set up (see `cloudflare/hl-ctx-colle
 
 Docs for the dashboard route: <https://developers.cloudflare.com/workers/get-started/dashboard/>
 
-1. **Account.** Use the same Cloudflare account as the ctx collector. Both GitHub drain
-   workflows read one repository secret, `CF_ACCOUNT_ID`, so one account must hold both
-   Workers. The free plan allows 5 cron triggers per account; the ctx collector uses 1 and
-   this Worker uses 1.
+1. **Account.** The book collector may live in its own Cloudflare account, separate from the
+   ctx collector. Its drain workflow reads its own repository secret, `CF_D1_ACCOUNT_ID`
+   (the ctx drain keeps using `CF_ACCOUNT_ID`), so the account ID you note here is the one
+   for the account that holds the `hl-books` database and this Worker. The free plan allows
+   5 cron triggers per account; this Worker uses 1.
 2. **Create the database.** D1 is Cloudflare's free SQLite database service. Dashboard,
    Storage & Databases, D1, Create database. Name it `hl-books`. Note its database ID
    (shown on the database page); you need it in step 9.
-3. **Create the tables.** Open the database, then its Console tab. Paste the contents of
-   `cloudflare/hl-book-collector/schema.sql` and run it. If the console rejects several
-   statements at once, run them one at a time. Docs: <https://developers.cloudflare.com/d1/>
+3. **Create the tables.** Open the database, then its Console tab. Paste the whole of
+   `cloudflare/hl-book-collector/schema.sql` and run it. The console accepts the whole file
+   at once (it uses block comments only, because the console joins pasted lines into one
+   line). Docs: <https://developers.cloudflare.com/d1/>
 4. **Create the Worker.** Dashboard, Workers & Pages, Create, Worker. Name it
    `hl-book-collector` and use the Hello World template. Open its code editor, replace all
    the code with the contents of `cloudflare/hl-book-collector/worker.js`, and Deploy.
 5. **Add the database binding.** Worker, Settings, Bindings, Add, D1 database. The variable
    name must be exactly `DB`. Pick `hl-books`. Save and deploy.
-6. **Add the cron trigger.** Worker, Settings, Triggers, Add Cron Trigger: `* * * * *`
-   (every minute). Confirm it is listed once.
+6. **Add the cron trigger.** Worker, Settings, Triggers, Add Cron Trigger: `*/5 * * * *`
+   (every 5 minutes). Confirm it is listed once.
 7. **Confirm the deployed code is the committed code.** Compare
    `shasum -a 256 cloudflare/hl-book-collector/worker.js` with the hash in `README.md`
    (a test keeps the README line equal to the file). Then check that the code in the
@@ -48,11 +50,15 @@ tool) is in nixpkgs: run `nix shell nixpkgs#wrangler`, then `wrangler login`. Co
 
 ## B. Let the GitHub job read and clean D1
 
-8. **API token.** Cloudflare dashboard, My Profile, API Tokens, Create Token, custom token
-   with ONE permission: Account, D1, Edit (the drain must delete the rows it has published).
+8. **API token.** Create an API token on the account that holds `hl-books`, with ONE
+   permission: Account, D1, Edit (the drain must delete the rows it has published). Direct
+   URL: <https://dash.cloudflare.com/profile/api-tokens>. Dashboard menu labels change, so
+   this file names the target, not the clicks.
 9. **Repository secrets** on the GitHub repository (Settings, Secrets and variables,
-   Actions). `CF_ACCOUNT_ID` already exists (shared with the ctx drain) and so does
-   `HF_TOKEN`. Add only `CF_D1_DATABASE_ID` (from step 2) and `CF_D1_API_TOKEN` (step 8).
+   Actions). `HF_TOKEN` already exists (shared with the other drains). `CF_ACCOUNT_ID`
+   belongs to the ctx collector's account and is not used here. Add three secrets:
+   `CF_D1_ACCOUNT_ID` (the account ID from step 1), `CF_D1_DATABASE_ID` (from step 2) and
+   `CF_D1_API_TOKEN` (step 8).
    Only names are listed here; paste the values into GitHub, never into a file or a chat.
    If you keep the values in a password manager, you can pipe them into GitHub without
    showing them: `gh secret set CF_D1_API_TOKEN --repo JohnGavin/historical` reads the value
@@ -62,9 +68,9 @@ tool) is in nixpkgs: run `nix shell nixpkgs#wrangler`, then `wrangler login`. Co
 
 Dashboard first; the Wrangler command (inside `nix shell nixpkgs#wrangler`) is optional.
 
-10. **After 3 to 5 minutes** (rows exist). Dashboard, D1, `hl-books`, Console, run:
+10. **After 5 to 10 minutes** (rows exist). Cloudflare dashboard, the D1 database `hl-books`, its Console, run:
     `SELECT count(*) AS runs, min(run_time) AS first, max(run_time) AS last, sum(length(body)) AS bytes FROM runs`
-    Expect `runs` growing by one a minute and `bytes` near 70,000 a run.
+    Expect `runs` growing by one every 5 minutes and `bytes` near 70,000 a run.
     Optional: `wrangler d1 execute hl-books --remote --config cloudflare/hl-book-collector/wrangler.local.toml --command "<the same SELECT>"`.
 11. **Read one header.** In the Console run
     `SELECT substr(body, 1, 700) FROM runs ORDER BY run_time DESC LIMIT 1`.

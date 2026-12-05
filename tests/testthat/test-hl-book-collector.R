@@ -17,3 +17,14 @@ test_that("the order-book Worker's node tests pass (budget arithmetic, cap, fall
   expect_match(paste(out, collapse = "\n"), "pass 13", fixed = TRUE)   # all 13 ran, none cancelled
   expect_match(paste(out, collapse = "\n"), "fail 0", fixed = TRUE)
 })
+
+# The Cloudflare D1 web console joins pasted lines into one line, so a `--` comment swallows
+# the SQL after it ("No SQL statements detected"). schema.sql must use /* ... */ comments only.
+test_that("the order-book schema.sql can be pasted whole into the D1 console (no -- comments)", {
+  f <- here::here("cloudflare", "hl-book-collector", "schema.sql")
+  expect_true(file.exists(f))
+  sql <- paste(readLines(f, warn = FALSE), collapse = "\n")
+  expect_false(grepl("--", sql, fixed = TRUE))
+  expect_match(sql, "CREATE TABLE IF NOT EXISTS runs", fixed = TRUE)
+  expect_match(sql, "CREATE TABLE IF NOT EXISTS trade_set", fixed = TRUE)
+})
