@@ -311,3 +311,30 @@ test_that("the upload output never carries the staging or data folders", {
   expect_false(any(grepl("/", up_msgs, fixed = TRUE) & grepl(w$stage, up_msgs, fixed = TRUE)))
   expect_match(up_msgs, "^data: hyperliquid 5-minute snapshots of the laptop collector, 2026-11-2[23] \\(#1088\\)$")
 })
+
+test_that("a closed day with no raw files is not uploaded: skipped, exit 3, named; good day still goes (#1121)", {
+  w <- .lt_world()
+  # 11-23 keeps its parquet rows but loses every raw run file (a day with missing raw input).
+  unlink(file.path(w$raw, HL_CTX_RAW_SUBDIR, "2026-11-23"), recursive = TRUE)
+  up <- .lt_uploader(w$remote)
+  r <- .lt_run(w, uploader = up)
+  expect_equal(r$status, 3L)
+  expect_equal(attr(up, "state")$dirs, "2026-11-22")             # only the good day was sent
+  expect_equal(r$uploaded, "2026-11-22")
+  expect_true(any(grepl("2026-11-23", r$messages, fixed = TRUE)))
+  expect_false(any(grepl("2026-11-22", r$messages, fixed = TRUE)))
+  expect_false(any(grepl("2026-11-23", attr(up, "state")$files, fixed = TRUE)))
+  expect_false(file.exists(file.path(w$remote, "hyperliquid", "raw", "ctx_poll", "date=2026-11-23")))
+})
+
+test_that("after the raw files are restored, the skipped day uploads on the re-run (#1121)", {
+  w <- .lt_world()
+  keep <- withr::local_tempdir()
+  file.copy(file.path(w$raw, HL_CTX_RAW_SUBDIR, "2026-11-23"), keep, recursive = TRUE)
+  unlink(file.path(w$raw, HL_CTX_RAW_SUBDIR, "2026-11-23"), recursive = TRUE)
+  expect_equal(.lt_run(w)$status, 3L)
+  file.copy(file.path(keep, "2026-11-23"), file.path(w$raw, HL_CTX_RAW_SUBDIR), recursive = TRUE)
+  r2 <- .lt_run(w)
+  expect_equal(r2$status, 0L)
+  expect_equal(r2$uploaded, "2026-11-23")
+})
