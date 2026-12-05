@@ -48,9 +48,29 @@ function stubFetch(routes) {
   return state;
 }
 
-function stubKv() {
+// A KV stub. `puts` holds only the slot documents (keys under ctx/); `ops` counts every KV
+// call (each is a subrequest); `store` holds the other keys (the stored exchange list).
+// `seed` pre-loads the stored list; the retry wait is 0 so tests do not sleep 2 seconds.
+function stubKv(seed) {
   const puts = [];
-  return { puts, env: { HL_CTX: { put: async (key, value, opts) => puts.push({ key, value, opts }) } } };
+  const store = new Map();
+  const state = { puts, store, ops: 0 };
+  if (seed !== undefined) store.set("meta/perpdexs", seed);
+  state.env = {
+    HL_RETRY_WAIT_MS: 0,
+    HL_CTX: {
+      put: async (key, value, opts) => {
+        state.ops += 1;
+        if (key.startsWith("ctx/")) puts.push({ key, value, opts });
+        else store.set(key, value);
+      },
+      get: async (key) => {
+        state.ops += 1;
+        return store.has(key) ? store.get(key) : null;
+      },
+    },
+  };
+  return state;
 }
 
 // Read a stored value back: header, then bodies by their declared lengths.
@@ -161,7 +181,7 @@ test("a request that throws is status 0, ok:false, and the others still arrive",
   ]);
 });
 
-test("a perpDexs failure writes a header-only marker and polls nothing else", async () => {
+test("a perpDexs failure with no stored list writes a header-only marker after one retry and polls nothing else", async () => {
   for (const routes of [
     () => ({ status: 500, body: Buffer.from("oops") }),
     () => {
@@ -173,7 +193,8 @@ test("a perpDexs failure writes a header-only marker and polls nothing else", as
     const f = stubFetch(routes);
     const kv = stubKv();
     await worker.scheduled(event, kv.env, {});
-    assert.equal(f.calls.length, 1);
+    assert.equal(f.calls.length, 2, "perpDexs, then one retry, nothing else");
+    assert.ok(f.calls.every((c) => c.type === "perpDexs"));
     assert.equal(kv.puts.length, 1);
     assert.equal(kv.puts[0].key, "ctx/2026-11-22/1205");
     const { header } = unframe(kv.puts[0].value);
@@ -184,20 +205,82 @@ test("a perpDexs failure writes a header-only marker and polls nothing else", as
   }
 });
 
-test("more than 48 exchanges: the first 48 are polled, truncated is recorded, at most 6 at once", async () => {
+test("more than 45 exchanges: the first 45 are polled, truncated is recorded, at most 6 at once, 50 subrequests held", async () => {
   const names = Array.from({ length: 60 }, (_, i) => (i === 0 ? null : { name: "d" + i }));
   const f = stubFetch((b) =>
     b.type === "perpDexs" ? { status: 200, body: Buffer.from(JSON.stringify(names)) } : { status: 200, body: XYZ },
   );
   const kv = stubKv();
   await worker.scheduled(event, kv.env, {});
-  assert.equal(f.calls.length, 1 + 48); // inside the 50-subrequest limit
+  assert.equal(f.calls.length, 1 + 45);
+  assert.ok(f.calls.length + kv.ops <= 50, `subrequests ${f.calls.length + kv.ops} (fetches + KV calls)`);
   assert.ok(f.peak <= 6, "peak concurrency " + f.peak);
   const { header } = unframe(kv.puts[0].value);
-  assert.equal(header.replies.length, 48);
+  assert.equal(header.replies.length, 45);
   assert.equal(header.truncated, true);
   assert.equal(header.replies[0].dex, "");
-  assert.equal(header.replies[47].dex, "d47");
+  assert.equal(header.replies[44].dex, "d44");
+});
+
+test("a successful perpDexs is marked live, and its names are stored for later", async () => {
+  stubFetch(standard);
+  const kv = stubKv();
+  await worker.scheduled(event, kv.env, {});
+  const { header } = unframe(kv.puts[0].value);
+  assert.equal(header.perp_dexs.source, "live");
+  assert.deepEqual(JSON.parse(kv.store.get("meta/perpdexs")), ["", "xyz", "flx"]);
+});
+
+test("perpDexs fails once then succeeds: the retry is used, the slot is live with parsed replies", async () => {
+  let n = 0;
+  const f = stubFetch((b) => {
+    if (b.type === "perpDexs" && (n += 1) === 1) return { status: 429, body: Buffer.from("slow down") };
+    return standard(b);
+  });
+  const kv = stubKv();
+  await worker.scheduled(event, kv.env, {});
+  assert.equal(f.calls.filter((c) => c.type === "perpDexs").length, 2);
+  const { header } = unframe(kv.puts[0].value);
+  assert.equal(header.perp_dexs.source, "live");
+  assert.equal(header.perp_dexs.status, 200);
+  assert.equal(header.replies.length, 3);
+});
+
+test("perpDexs fails twice: the stored list is used, marked cached, the failed status is kept", async () => {
+  const f = stubFetch((b) =>
+    b.type === "perpDexs" ? { status: 429, body: Buffer.from("slow down") } : standard(b),
+  );
+  const kv = stubKv(JSON.stringify(["", "xyz", "flx"]));
+  await worker.scheduled(event, kv.env, {});
+  assert.equal(f.calls.filter((c) => c.type === "perpDexs").length, 2, "one retry only");
+  const { header, bodies } = unframe(kv.puts[0].value);
+  assert.equal(header.perp_dexs.source, "cached");
+  assert.equal(header.perp_dexs.status, 429);
+  assert.equal(header.perp_dexs.ok, false);
+  assert.deepEqual(header.replies.map((r) => [r.dex, r.ok]), [["", true], ["xyz", true], ["flx", true]]);
+  assert.ok(bodies[1].equals(XYZ));
+  assert.equal(kv.store.get("meta/perpdexs"), JSON.stringify(["", "xyz", "flx"]), "a failure does not overwrite the list");
+});
+
+test("the fallback run with 60 stored names stays inside 50 subrequests", async () => {
+  const names = Array.from({ length: 60 }, (_, i) => (i === 0 ? "" : "d" + i));
+  const f = stubFetch((b) => (b.type === "perpDexs" ? { status: 500, body: Buffer.from("x") } : { status: 200, body: XYZ }));
+  const kv = stubKv(JSON.stringify(names));
+  await worker.scheduled(event, kv.env, {});
+  const total = f.calls.length + kv.ops;
+  assert.equal(f.calls.length, 2 + 45);
+  assert.ok(total <= 50, `subrequests ${total} (fetches + KV calls)`);
+});
+
+test("an unusable stored list is ignored: the slot stays header-only", async () => {
+  for (const seed of ["not json", "[]", '[1,2]', '{"a":1}']) {
+    stubFetch(() => ({ status: 500, body: Buffer.from("x") }));
+    const kv = stubKv(seed);
+    await worker.scheduled(event, kv.env, {});
+    const { header } = unframe(kv.puts[0].value);
+    assert.deepEqual(header.replies, []);
+    assert.equal(header.perp_dexs.source, undefined);
+  }
 });
 
 test("the sha256 recorded in the README is the hash of worker.js", async () => {

@@ -7,6 +7,7 @@ name: Hyperliquid ctx drain
 #                                 still in KV against what HF holds; no progress marker)
 #   scripts/hf_upload_commit.sh   staging folder -> ONE HF commit, fail-closed, read back
 #   scripts/hl_ctx_gap_report.R   slots due vs on HF vs in KV; kv_not_hf always fails
+#   scripts/check_hl_ctx_coverage.R  7 full days to D-2, >= 99% of slots with parsed rows (#1113)
 # A late start loses nothing (KV keeps 10 days); a missed day is caught up by the next run.
 # Not configured (a secret missing) is exit 3 and the job FAILS: silence is never green.
 #
@@ -131,6 +132,19 @@ jobs:
           echo "gap report exit code: $code"
           exit 0
 
+      # 7 full days ending at D-2, at least 99% of 288 slots with parsed rows, read from the
+      # public dataset (no secret). After the publish step, so a FAIL never holds back
+      # publication; it fails the job through the Verdict step below (#1113).
+      - name: Coverage check (7 days)
+        id: coverage
+        run: |
+          set +e
+          Rscript scripts/check_hl_ctx_coverage.R --days=7
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "coverage check exit code: $code"
+          exit 0
+
       # A recovery copy of what was staged (public data only), kept 14 days, whatever happened.
       - name: Keep the staged days as an artifact
         if: always()
@@ -147,10 +161,11 @@ jobs:
           DRAIN: ${{ steps.drain.outputs.code }}
           UPLOAD: ${{ steps.upload.outputs.code }}
           GAP: ${{ steps.gap.outputs.code }}
+          COVERAGE: ${{ steps.coverage.outputs.code }}
         run: |
-          echo "drain=${DRAIN:-unknown} upload=${UPLOAD:-unknown} gap=${GAP:-unknown}"
+          echo "drain=${DRAIN:-unknown} upload=${UPLOAD:-unknown} gap=${GAP:-unknown} coverage=${COVERAGE:-unknown}"
           worst=0
-          for c in "${DRAIN:-3}" "${UPLOAD:-3}" "${GAP:-3}"; do
+          for c in "${DRAIN:-3}" "${UPLOAD:-3}" "${GAP:-3}" "${COVERAGE:-3}"; do
             if [ "$c" = "1" ]; then worst=1; fi
             if [ "$c" != "0" ] && [ "$c" != "1" ] && [ "$worst" -eq 0 ]; then worst=3; fi
           done

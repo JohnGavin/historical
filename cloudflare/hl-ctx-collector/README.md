@@ -12,8 +12,11 @@ on Hugging Face (prefix `hyperliquid/`). KV is only a 10-day buffer.
   header line (`format`, `collector` = `cf-1`, `slot`, one entry per reply with
   `dex`, `fetched_at_us`, `status`, `ok`, `bytes`), a newline, then the reply bodies
   as raw bytes in header order. A failed reply is `ok:false` with no body. If
-  `perpDexs` fails the value is the header alone, so a failed fetch is told apart from
-  a missing run.
+  `perpDexs` fails it is retried once after 2 seconds; if it fails again the Worker uses
+  the last good exchange list (key `meta/perpdexs`, written on every success, kept 30
+  days) and the header says `perp_dexs.source: "cached"` with the failed status. With no
+  stored list the value is the header alone, so a failed fetch is told apart from a
+  missing run (#1113).
 - Expiry: 10 days (`expirationTtl` 864000), so there is no delete job.
 - Test: `node --test tests/hl_ctx_collector/worker.test.mjs` (also run by the R test
   suite, `tests/testthat/test-hl-ctx-collector.R`). It stubs `fetch` and the KV binding
@@ -22,9 +25,10 @@ on Hugging Face (prefix `hyperliquid/`). KV is only a 10-day buffer.
 ## Free-plan limits this stays inside
 
 Cloudflare docs, read 2026-11-22: 100,000 Worker requests a day (we use 288); 50
-subrequests per run (we use at most 49: `perpDexs` plus 48 exchanges; more than 48
-exchanges are cut off and `truncated:true` is recorded); 1,000 KV writes a day to
-different keys (we use 288); 1 GB KV storage (10 days is about 0.7 GB); 10 ms CPU per
+subrequests per run, where KV calls count as well as fetches (we use at most 49, in
+the fallback run: `perpDexs`, one retry, one KV read, one KV write, plus 45 exchanges;
+more than 45 exchanges are cut off and `truncated:true` is recorded); 1,000 KV writes a
+day (we use 576: the slot value and the stored exchange list, 288 each); 1 GB KV storage (10 days is about 0.7 GB); 10 ms CPU per
 cron run (the Worker only moves bytes). Reading values through the REST API is limited
 to 1,200 requests per 5 minutes; the drain paces itself under that.
 
@@ -50,7 +54,7 @@ to 1,200 requests per 5 minutes; the drain paces itself under that.
 
 ## Committed file hash
 
-sha256 of `worker.js`: `83cac43d9b7e818daad1798987a1ab2df613eaa0b73563973ef38d0ebd6e710a`
+sha256 of `worker.js`: `344b8099000826ee3dac5442b2b85ab47edd890ca35693ab8a3fa980aaea2b2a`
 
 Recompute after any edit (macOS; on Linux use `sha256sum`) and update the line above:
 
