@@ -337,9 +337,7 @@ test_that(".hd_tree_status_cmd end-to-end: untracked junk is excluded, tracked m
   # "Source tree" status, while a genuinely modified TRACKED file must
   # still flip the field to dirty.
   repo <- withr::local_tempdir()
-  system2("git", c("-C", repo, "init", "-q"))
-  system2("git", c("-C", repo, "config", "user.email", "test@example.com"))
-  system2("git", c("-C", repo, "config", "user.name", "Test"))
+  .init_scratch_git_repo(repo)
   writeLines("content", file.path(repo, "tracked.R"))
   system2("git", c("-C", repo, "add", "tracked.R"))
   system2("git", c("-C", repo, "commit", "-q", "-m", "add tracked.R"))
