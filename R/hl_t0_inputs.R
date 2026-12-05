@@ -16,6 +16,29 @@
 # (percent, discount basis). The bond-equivalent yield is derived from it by
 # hl_discount_to_bey() whenever it is needed, never stored beside it.
 
+#' Resolve the output directory of scripts/fetch_t0_inputs.R (#1121)
+#'
+#' The directory is REQUIRED. A default under tempdir() would report OK and
+#' then be deleted when R exits, so the data would be lost silently.
+#'
+#' @param args Character: the trailing command-line arguments.
+#' @return List: `status` (0 usable, 2 usage), `out_dir` (the created
+#'   directory, or NULL) and `usage` (the usage line).
+#' @noRd
+hl_t0_resolve_out_dir <- function(args) {
+  usage <- "Usage: Rscript scripts/fetch_t0_inputs.R OUT_DIR"
+  if (length(args) != 1L || is.na(args[[1L]]) || !nzchar(args[[1L]]) ||
+        args[[1L]] %in% c("-h", "--help")) {
+    return(list(status = 2L, out_dir = NULL, usage = usage))
+  }
+  out_dir <- args[[1L]]
+  dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+  if (!dir.exists(out_dir)) {
+    return(list(status = 2L, out_dir = NULL, usage = usage))
+  }
+  list(status = 0L, out_dir = out_dir, usage = usage)
+}
+
 # A browser-like user agent with a generic client name (no personal details).
 .HL_T0_USER_AGENT <- paste(
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
