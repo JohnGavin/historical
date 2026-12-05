@@ -28,7 +28,7 @@
   for (p in seq_along(sf)) {
     for (cn in coins) {
       r <- if (is.null(reply)) list(status = 200L, text = .bk_reply(cn, sf[p])) else reply(cn, p - 1L, sf[p])
-      text <- if (r$status == 200L) r$text else ""
+      text <- r$text   # a non-200 reply may carry its error body (the Worker keeps 512 bytes, #1121)
       entries[[length(entries) + 1L]] <- list(
         coin = cn, pass = p - 1L, n_sig_figs = sf[p],
         fetched_at_us = sprintf("%.0f", (t0 + 1 + (p - 1L) * 20) * 1e6),
@@ -95,6 +95,31 @@
 
 .bk_run <- function(client, stage, ...) {
   suppressMessages(hl_book_drain_run(client, stage, work_dir = withr::local_tempdir(.local_envir = parent.frame()), ...))
+}
+
+# The real HTTP functions' stub: a Hugging Face tree listing and file download served from the
+# `remote` folder; `state$list_status` maps a listed path to a non-200 status to return.
+.bk_mock <- function(remote, state) {
+  function(req) {
+    url <- req$url
+    if (grepl("/api/datasets/.+/tree/main/", url)) {
+      path <- utils::URLdecode(sub("^.*/tree/main/", "", url))
+      st <- state$list_status[[path]] %||% NULL
+      if (!is.null(st) && st != 200L) return(httr2::response(status_code = st, body = charToRaw("{}")))
+      d <- file.path(remote, path)
+      if (!dir.exists(d)) return(httr2::response(status_code = 404L, body = charToRaw("{}")))
+      items <- lapply(list.files(d), function(f) list(type = "file", path = paste0(path, "/", f)))
+      return(httr2::response(status_code = 200L, headers = list(`content-type` = "application/json"),
+                             body = charToRaw(as.character(jsonlite::toJSON(items, auto_unbox = TRUE)))))
+    }
+    if (grepl("/resolve/main/", url)) {
+      path <- utils::URLdecode(sub("^.*/resolve/main/", "", url))
+      f <- file.path(remote, path)
+      if (!file.exists(f)) return(httr2::response(status_code = 404L, body = charToRaw("missing")))
+      return(httr2::response(status_code = 200L, body = readBin(f, "raw", file.size(f))))
+    }
+    stop("unexpected request: ", url)
+  }
 }
 
 .bk_read <- function(stage, dir, day) {

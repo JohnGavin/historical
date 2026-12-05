@@ -12,8 +12,22 @@
 #     <out-dir>/hyperliquid/perp_l2_book_runs/date=<d>/cf-2.parquet   one row per run: the
 #       ledger (what was planned, what parsed, what failed). A run whose replies all
 #       failed is still a ledger row, so it is not re-read for ever.
-#   Raw reply text is NOT kept on Hugging Face (about 100 MB a day); the parquet holds every
-#   price, size and order count of every level, as numbers.
+#   Raw reply text is NOT kept on Hugging Face for clean runs (about 100 MB a day); the parquet
+#   holds every price, size and order count of every level, as numbers.
+#
+# WHAT IS PRESERVED BEFORE A D1 ROW IS DELETED (#1121)
+#   A run with a failed or refused reply, or a row that cannot be read at all, would lose its
+#   evidence when ack deletes it (the parquet holds only what parsed). Such a run's text is
+#   kept in ONE immutable file per drain:
+#     <out-dir>/hyperliquid/books_raw/date=<UTC day of the drain>/<drain start>_<run id>.jsonl
+#   one JSON record per run: {run_time, reason ("unclean" | "corrupt"), preserved}. For a
+#   corrupt row `preserved` is the whole row text; for a run with failed or refused replies
+#   it is the header line plus the bodies of those replies only (.book_raw_extract). A corrupt
+#   row also gets a ledger row (zero counts, reason "corrupt"), so it is not re-read for ever.
+#   Ack deletes such a run only after reading a record for it back from Hugging Face whose
+#   `preserved` equals the extraction of the current D1 row. Stage also writes records for
+#   runs whose ledger row is already published but that have no matching record (published
+#   before this existed, or kept by an earlier ack).
 #
 # TWO MODES (the workflow runs them around the upload)
 #   --mode=stage (default)  D1 -> staging folder. Reads D1 only; deletes nothing.
@@ -44,8 +58,9 @@
 #
 # Exit status: 0 PASS | 1 FAIL (a run could not be read, was corrupt, a merge guard failed,
 #   a day's files disagree, or the D1 buffer passed 300 MB) | 2 usage | 3 INDETERMINATE
-#   (not configured, or D1/HF could not be read, so a day could not be decided).
-#   1 outranks 3. 3 is never 0.
+#   (not configured, or D1/HF could not be read, so a day could not be decided; the raw file's
+#   path already exists on Hugging Face; a raw record is missing or differs at ack, or the raw
+#   files cannot be read). 1 outranks 3. 3 is never 0.
 
 suppressPackageStartupMessages({
   library(dplyr)
@@ -76,6 +91,7 @@ HL_BOOK_COLLECTOR <- "cf-2"
 HL_BOOK_FORMAT <- "hl-l2book-v1"
 HL_BOOK_DIR <- "perp_l2_book"
 HL_BOOK_RUNS_DIR <- "perp_l2_book_runs"
+HL_BOOK_RAW_DIR <- "books_raw"           # preserved text of runs that lost evidence (#1121)
 HL_BOOK_D1_CHUNK <- 20L                 # run rows per read (about 75 KB each)
 HL_BOOK_D1_DELETE_CHUNK <- 50L          # bound parameters per delete (D1 allows 100)
 HL_BOOK_D1_ALERT_BYTES <- 300e6         # the buffer alert (a free database holds 500 MB)
@@ -182,23 +198,32 @@ hl_book_parse <- function(txt, coin, n_sig_figs, run_time, fetched_at, pass) {
 
 .book_iso_time <- function(iso) as.POSIXct(sub("Z$", "", iso), format = "%Y-%m-%dT%H:%M:%OS", tz = "UTC")
 
-# One framed row -> list(rows, run). `rows` has one row per reply that parsed; `run` is the
-# ledger row (counts of what was planned, answered, parsed and refused).
+# One framed row -> list(rows, run, unclean). `rows` has one row per reply that parsed; `run`
+# is the ledger row (counts of what was planned, answered, parsed and refused; `reason` is ""
+# for an ordinary run); `unclean` holds the positions (1-based, header order) of the replies
+# that failed over HTTP or were refused by the parser.
 hl_book_doc <- function(header, bodies) {
   run_time <- .book_iso_time(header$slot)
   frames <- list()
   n_http <- 0L
   n_unparsed <- 0L
+  unclean <- integer()
   for (i in seq_along(header$replies)) {
     r <- header$replies[[i]]
     if (!isTRUE(r$ok) || !nzchar(bodies[i])) {
       n_http <- n_http + 1L
+      unclean <- c(unclean, i)
       next
     }
     at <- as.POSIXct(as.numeric(r$fetched_at_us) / 1e6, origin = "1970-01-01", tz = "UTC")
     parsed <- tryCatch(hl_book_parse(bodies[i], r$coin, r$n_sig_figs, run_time, at, r$pass),
                        hl_book_parse_error = function(e) NULL)
-    if (is.null(parsed)) n_unparsed <- n_unparsed + 1L else frames[[length(frames) + 1L]] <- parsed
+    if (is.null(parsed)) {
+      n_unparsed <- n_unparsed + 1L
+      unclean <- c(unclean, i)
+    } else {
+      frames[[length(frames) + 1L]] <- parsed
+    }
   }
   rows <- if (length(frames) > 0L) dplyr::bind_rows(frames) else NULL
   run <- dplyr::tibble(
@@ -208,8 +233,152 @@ hl_book_doc <- function(header, bodies) {
     n_replies = length(header$replies), n_ok = length(frames),
     n_http_failed = n_http, n_unparsed = n_unparsed,
     n_requests_planned = as.integer(header$budget$requests %||% NA_integer_),
-    overhead = as.integer(header$budget$overhead %||% NA_integer_))
-  list(rows = rows, run = run)
+    overhead = as.integer(header$budget$overhead %||% NA_integer_),
+    reason = "")
+  list(rows = rows, run = run, unclean = unclean)
+}
+
+# The ledger row of a row that could not be read as a run (#1121). It has zero counts, never
+# NA, so the day's consistency check (every run has exactly `n_ok` snapshot rows) holds, and
+# `reason` says why. The key is the D1 key, as the header may be what is wrong.
+.book_corrupt_run <- function(run_time_iso) {
+  dplyr::tibble(
+    run_time = .book_iso_time(run_time_iso), collector = "", set_source = "",
+    n_coins = 0L, n_skipped = 0L, n_replies = 0L, n_ok = 0L,
+    n_http_failed = 0L, n_unparsed = 0L, n_requests_planned = 0L, overhead = 0L,
+    reason = "corrupt")
+}
+
+# ── Preserving what the parquet cannot hold (#1121) ─────────────────
+# Clean runs live in the parquet. A run with a failed or refused reply, or a row that cannot
+# be read at all, would lose its evidence when the drain deletes the D1 row, so its raw text
+# is kept on Hugging Face (hyperliquid/books_raw/, bounded: see .book_raw_extract).
+
+# Unframes one row and applies the drain's own checks. list(un, bad): `bad` is NULL for a row
+# that is a readable run of this collector filed under its own slot, else the reason.
+.book_row_check <- function(row_text, run_time = NULL) {
+  un <- tryCatch(hl_book_unframe(row_text), error = function(e) e)
+  if (inherits(un, "error")) return(list(un = NULL, bad = conditionMessage(un)))
+  bad <- if (!identical(un$header$collector, HL_BOOK_COLLECTOR)) "collector label differs" else if (
+    !is.null(run_time) && !identical(un$header$slot, run_time)) "slot differs from the key" else NULL
+  list(un = un, bad = bad)
+}
+
+# The text to preserve for one D1 row, or NULL when the row is fully clean (nothing to keep).
+# Deterministic: the stage step writes it and the ack step recomputes it from the current D1
+# row and compares, so it must depend on the row text and the parser only.
+#   * a corrupt row (see .book_row_check): the whole row text, byte for byte;
+#   * a run with failed or refused replies: the header line verbatim, then for each such
+#     reply "@<position> <body bytes>\n<body>\n" (the bodies of the unclean replies only, so
+#     the volume is bounded; clean replies are in the parquet).
+.book_raw_extract <- function(row_text, run_time = NULL) {
+  row_text <- enc2utf8(row_text)
+  chk <- .book_row_check(row_text, run_time)
+  if (!is.null(chk$bad)) return(row_text)
+  idx <- hl_book_doc(chk$un$header, chk$un$bodies)$unclean
+  if (length(idx) == 0L) return(NULL)
+  header_line <- substr(row_text, 1L, regexpr("\n", row_text, fixed = TRUE) - 1L)
+  parts <- vapply(idx, function(i) {
+    b <- chk$un$bodies[i]
+    sprintf("@%d %d\n%s\n", i, nchar(b, type = "bytes"), b)
+  }, character(1))
+  enc2utf8(paste0(header_line, "\n", paste(parts, collapse = "")))
+}
+
+# Where this drain's raw lines go. The file name carries the drain's start time and the
+# workflow run id, so every drain writes a path no earlier drain used.
+.book_run_id <- function(env = Sys.getenv) {
+  id <- env("GITHUB_RUN_ID", unset = "")
+  if (grepl("^[0-9A-Za-z_-]{1,40}$", id)) id else paste0("local", Sys.getpid())
+}
+
+.book_raw_path <- function(now, run_id) {
+  sprintf("%s/%s/date=%s/%s_%s.jsonl", HL_DRAIN_HF_ROOT, HL_BOOK_RAW_DIR,
+          format(now, "%Y-%m-%d", tz = "UTC"), format(now, "%Y%m%dT%H%M%SZ", tz = "UTC"), run_id)
+}
+
+# One search rule for stage and ack: every date folder under books_raw/ from the day before
+# the oldest run_time in D1 up to today (UTC) or the newest run's day, whichever is later.
+.book_raw_days <- function(run_days, now) {
+  if (length(run_days) == 0L) return(character())
+  from <- as.Date(min(run_days)) - 1L
+  to <- max(as.Date(format(now, "%Y-%m-%d", tz = "UTC")), as.Date(max(run_days)))
+  format(seq(from, to, by = "day"))
+}
+
+.book_raw_unreadable <- function(why) {
+  cli::cli_abort(c("x" = "preserved raw lines cannot be read: {why}"), class = "hl_book_raw_unreadable")
+}
+
+# Every raw line in the search window, read back from Hugging Face: a data.frame(run_time,
+# preserved). A listing error other than 404 (the client turns 404 into an empty listing), a
+# download error or a line that does not parse aborts with class hl_book_raw_unreadable.
+.book_raw_read <- function(client, run_days, now, work_dir) {
+  out <- list()
+  for (day in .book_raw_days(run_days, now)) {
+    folder <- sprintf("%s/%s/date=%s", HL_DRAIN_HF_ROOT, HL_BOOK_RAW_DIR, day)
+    files <- tryCatch(client$hf_list(folder), error = function(e) .book_raw_unreadable(
+      sprintf("listing %s failed (%s)", folder, conditionMessage(e))))
+    for (rel in files[grepl("\\.jsonl$", files)]) {
+      dest <- file.path(work_dir, rel)
+      tryCatch(client$hf_download(rel, dest), error = function(e) .book_raw_unreadable(
+        sprintf("download of %s failed (%s)", rel, conditionMessage(e))))
+      lines <- tryCatch(readLines(dest, warn = FALSE, encoding = "UTF-8"), error = function(e) .book_raw_unreadable(
+        sprintf("%s cannot be read (%s)", rel, conditionMessage(e))))
+      for (ln in lines[nzchar(lines)]) {
+        doc <- tryCatch(jsonlite::fromJSON(ln, simplifyVector = FALSE), error = function(e) NULL)
+        if (!is.list(doc) || !is.character(doc$run_time) || length(doc$run_time) != 1L ||
+            !is.character(doc$preserved) || length(doc$preserved) != 1L) {
+          .book_raw_unreadable(sprintf("%s has a line that is not a raw record", rel))
+        }
+        out[[length(out) + 1L]] <- data.frame(run_time = doc$run_time, preserved = enc2utf8(doc$preserved),
+                                              stringsAsFactors = FALSE)
+      }
+    }
+  }
+  if (length(out) == 0L) data.frame(run_time = character(), preserved = character(), stringsAsFactors = FALSE)
+  else do.call(rbind, out)
+}
+
+# A reader that fetches the window once and re-signals a failure on every call.
+.book_raw_reader <- function(client, run_days, now, work_dir) {
+  cache <- new.env()
+  function() {
+    if (is.null(cache$value) && is.null(cache$error)) {
+      res <- tryCatch(.book_raw_read(client, run_days, now, work_dir), error = function(e) e)
+      if (inherits(res, "error")) cache$error <- res else cache$value <- res
+    }
+    if (!is.null(cache$error)) stop(cache$error)
+    cache$value
+  }
+}
+
+.book_raw_has <- function(lines, run_time, preserved) {
+  any(lines$run_time == run_time & lines$preserved == enc2utf8(preserved))
+}
+
+.book_write_raw <- function(records, path) {
+  dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+  json <- vapply(records, function(x) {
+    as.character(jsonlite::toJSON(list(run_time = x$run_time, reason = x$reason, preserved = x$preserved),
+                                  auto_unbox = TRUE))
+  }, character(1))
+  tmp <- paste0(path, ".tmp")
+  writeLines(json, tmp, useBytes = TRUE)
+  file.rename(tmp, path)
+  invisible(path)
+}
+
+# The run_times of a ledger whose runs lost evidence: a failed or refused reply, or a corrupt
+# row. A ledger that predates the `reason` column has none corrupt; an unknown count counts
+# as unclean.
+.book_unclean_times <- function(ledger) {
+  if (is.null(ledger) || nrow(ledger) == 0L) return(character())
+  reason <- if ("reason" %in% names(ledger)) ledger$reason else rep("", nrow(ledger))
+  reason[is.na(reason)] <- ""
+  bad <- ledger$n_http_failed > 0L | ledger$n_unparsed > 0L | reason == "corrupt"
+  bad[is.na(bad)] <- TRUE
+  .book_ledger_times(ledger[bad, , drop = FALSE])
 }
 
 # ── Merge and guard ─────────────────────────────────────────────────
@@ -235,6 +404,8 @@ hl_book_merge <- function(old, new, key_cols) {
   new <- .book_norm(new)
   both <- dplyr::bind_rows(old, new)
   if (is.null(both) || nrow(both) == 0L) return(both)
+  # a ledger published before the `reason` column existed gets "" for its rows, never NA
+  if ("reason" %in% names(both)) both$reason[is.na(both$reason)] <- ""
   both <- both[!duplicated(.book_key(both, key_cols)), , drop = FALSE]
   both[do.call(order, lapply(key_cols, function(cl) both[[cl]])), , drop = FALSE]
 }
@@ -383,20 +554,26 @@ hl_book_client <- function(account, database, token, repo = HL_DRAIN_HF_REPO) {
 }
 
 # Returns list(status, days (data.frame), staged (files), undecided (messages)).
+# `now` and `run_id` name this drain's raw file (see .book_raw_path); they are arguments so a
+# test can fix them.
 hl_book_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_book_"),
-                              merge_fn = hl_book_merge, alert_bytes = HL_BOOK_D1_ALERT_BYTES) {
+                              merge_fn = hl_book_merge, alert_bytes = HL_BOOK_D1_ALERT_BYTES,
+                              now = Sys.time(), run_id = .book_run_id()) {
   dir.create(stage_dir, recursive = TRUE, showWarnings = FALSE)
   all_runs <- client$d1_list()
   rd <- .book_run_days(all_runs)
   if (nrow(rd) < length(all_runs)) cli::cli_alert_warning("{length(all_runs) - nrow(rd)} D1 row{?s} with a key that is not an ISO time: ignored")
   stage_root <- file.path(stage_dir, HL_DRAIN_HF_ROOT)
+  raw_rel <- .book_raw_path(now, run_id)
+  raw_reader <- .book_raw_reader(client, rd$day, now, work_dir)
+  raw_new <- list()                      # records for this drain's raw file
 
   rows <- list()
   n_fail <- 0L
   undecided <- character()
   for (d in sort(unique(rd$day))) {
     r <- list(day = d, in_d1 = sum(rd$day == d), on_hf = NA_integer_, built = 0L, snapshots = 0L,
-              unreadable = 0L, corrupt = 0L, http_failed = 0L, unparsed = 0L, guard = 0L)
+              unreadable = 0L, corrupt = 0L, http_failed = 0L, unparsed = 0L, guard = 0L, preserved = 0L)
     old <- tryCatch(list(runs = hl_book_hf_read(client, HL_BOOK_RUNS_DIR, d, work_dir),
                          book = hl_book_hf_read(client, HL_BOOK_DIR, d, work_dir)),
                     error = function(e) e)
@@ -415,7 +592,40 @@ hl_book_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_book_")
       next
     }
     r$on_hf <- if (is.null(old$runs$df)) 0L else nrow(old$runs$df)
-    todo <- setdiff(rd$run_time[rd$day == d], .book_ledger_times(old$runs$df))
+    day_runs <- rd$run_time[rd$day == d]
+    todo <- setdiff(day_runs, .book_ledger_times(old$runs$df))
+
+    # Runs already on the ledger that lost evidence but have no matching raw line on Hugging
+    # Face (published before the raw lines existed, or an earlier ack kept them): they get a
+    # raw line in this drain's file. The ledger is not rewritten.
+    stuck <- intersect(day_runs, .book_unclean_times(old$runs$df))
+    if (length(stuck) > 0L) {
+      have <- tryCatch(raw_reader(), error = function(e) e)
+      if (inherits(have, "error")) {
+        undecided <- c(undecided, sprintf("%s: %s", d, conditionMessage(have)))
+        cli::cli_alert_danger("{d}: {conditionMessage(have)}")
+      } else {
+        reasons <- if ("reason" %in% names(old$runs$df)) old$runs$df$reason else rep("", nrow(old$runs$df))
+        reason_of <- stats::setNames(ifelse(is.na(reasons), "", reasons), .book_ledger_times(old$runs$df))
+        for (chunk in split(stuck, ceiling(seq_along(stuck) / HL_BOOK_D1_CHUNK))) {
+          got <- tryCatch(client$d1_get(chunk), error = function(e) e)
+          if (inherits(got, "error")) {
+            r$unreadable <- r$unreadable + length(chunk)
+            cli::cli_alert_danger("{length(chunk)} run(s) of {d} could not be read ({conditionMessage(got)})")
+            next
+          }
+          for (i in seq_len(nrow(got))) {
+            keep <- .book_raw_extract(got$body[i], got$run_time[i])
+            if (is.null(keep) || .book_raw_has(have, got$run_time[i], keep)) next
+            raw_new[[length(raw_new) + 1L]] <- list(
+              run_time = got$run_time[i], preserved = keep,
+              reason = if (identical(unname(reason_of[got$run_time[i]]), "corrupt")) "corrupt" else "unclean")
+            r$preserved <- r$preserved + 1L
+          }
+        }
+      }
+    }
+
     new_book <- list()
     new_runs <- list()
     for (chunk in split(todo, ceiling(seq_along(todo) / HL_BOOK_D1_CHUNK))) {
@@ -427,21 +637,31 @@ hl_book_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_book_")
       }
       r$unreadable <- r$unreadable + length(setdiff(chunk, got$run_time))
       for (i in seq_len(nrow(got))) {
-        un <- tryCatch(hl_book_unframe(got$body[i]), error = function(e) e)
-        bad <- if (inherits(un, "error")) conditionMessage(un) else if (
-          !identical(un$header$collector, HL_BOOK_COLLECTOR)) "collector label differs" else if (
-          !identical(un$header$slot, got$run_time[i])) "slot differs from the key" else NULL
-        if (!is.null(bad)) {
+        chk <- .book_row_check(got$body[i], got$run_time[i])
+        if (!is.null(chk$bad)) {
+          # still named and counted as a failure here, once: the row gets a ledger row and its
+          # whole text is preserved, so after the ack it is not in D1 to be seen again
           r$corrupt <- r$corrupt + 1L
-          cli::cli_alert_danger("{got$run_time[i]}: {bad}")
+          cli::cli_alert_danger("{got$run_time[i]}: {chk$bad}")
+          new_runs[[length(new_runs) + 1L]] <- .book_corrupt_run(got$run_time[i])
+          raw_new[[length(raw_new) + 1L]] <- list(
+            run_time = got$run_time[i], preserved = .book_raw_extract(got$body[i], got$run_time[i]),
+            reason = "corrupt")
+          r$preserved <- r$preserved + 1L
           next
         }
-        doc <- hl_book_doc(un$header, un$bodies)
+        doc <- hl_book_doc(chk$un$header, chk$un$bodies)
         new_runs[[length(new_runs) + 1L]] <- doc$run
         if (!is.null(doc$rows)) new_book[[length(new_book) + 1L]] <- doc$rows
         r$built <- r$built + 1L
         r$http_failed <- r$http_failed + doc$run$n_http_failed
         r$unparsed <- r$unparsed + doc$run$n_unparsed
+        if (length(doc$unclean) > 0L) {
+          raw_new[[length(raw_new) + 1L]] <- list(
+            run_time = got$run_time[i], preserved = .book_raw_extract(got$body[i], got$run_time[i]),
+            reason = "unclean")
+          r$preserved <- r$preserved + 1L
+        }
       }
     }
     n_fail <- n_fail + r$unreadable + r$corrupt
@@ -472,6 +692,23 @@ hl_book_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_book_")
     rows[[d]] <- as.data.frame(r)
   }
 
+  # This drain's raw file: new every drain and never overwritten (the upload overwrites a path
+  # it is given). Whether the path is already on Hugging Face is decided by listing its
+  # folder; if it is, or that cannot be decided, nothing at all is staged (exit 3, so the
+  # workflow has nothing to upload) and the runs stay in D1 for the next drain.
+  if (length(raw_new) > 0L) {
+    taken <- tryCatch(raw_rel %in% client$hf_list(dirname(raw_rel)), error = function(e) e)
+    if (inherits(taken, "error") || isTRUE(taken)) {
+      why <- if (inherits(taken, "error")) sprintf("cannot list %s (%s)", dirname(raw_rel), conditionMessage(taken)) else
+        sprintf("%s already exists on Hugging Face and is never overwritten", raw_rel)
+      undecided <- c(undecided, why)
+      cli::cli_alert_danger("{why}; nothing staged")
+      unlink(stage_root, recursive = TRUE)
+    } else {
+      .book_write_raw(raw_new, file.path(stage_dir, raw_rel))
+    }
+  }
+
   # The buffer alert: the rows are deleted only after publication, so a stuck drain shows here.
   bytes <- tryCatch(client$d1_bytes(), error = function(e) NA_real_)
   if (!is.na(bytes) && bytes > alert_bytes) {
@@ -486,9 +723,13 @@ hl_book_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_book_")
 
 # ── Acknowledge: delete from D1 what Hugging Face provably holds ─────
 # Run AFTER the upload. For every day in D1 it re-reads both files from Hugging Face and
-# deletes only runs whose ledger row is there and whose snapshot rows are all there.
-hl_book_ack_run <- function(client, work_dir = tempfile("hl_book_ack_")) {
+# deletes only runs whose ledger row is there and whose snapshot rows are all there. A run
+# that lost evidence (a failed or refused reply, a corrupt row: the ledger says so) is also
+# kept unless a raw line for it has been read back from Hugging Face with `preserved`
+# identical to what the current D1 row extracts to (#1121).
+hl_book_ack_run <- function(client, work_dir = tempfile("hl_book_ack_"), now = Sys.time()) {
   rd <- .book_run_days(client$d1_list())
+  raw_reader <- .book_raw_reader(client, rd$day, now, work_dir)
   undecided <- character()
   deleted <- 0L
   kept <- 0L
@@ -511,6 +752,33 @@ hl_book_ack_run <- function(client, work_dir = tempfile("hl_book_ack_")) {
       next
     }
     safe <- intersect(here, .book_ledger_times(hf$runs$df))
+    lossy <- intersect(safe, .book_unclean_times(hf$runs$df))
+    if (length(lossy) > 0L) {
+      have <- tryCatch(raw_reader(), error = function(e) e)
+      if (inherits(have, "error")) {
+        undecided <- c(undecided, sprintf("%s: %s; nothing deleted for this day", d, conditionMessage(have)))
+        kept <- kept + length(here)
+        next
+      }
+      hold <- character()
+      for (chunk in split(lossy, ceiling(seq_along(lossy) / HL_BOOK_D1_CHUNK))) {
+        got <- tryCatch(client$d1_get(chunk), error = function(e) e)
+        if (inherits(got, "error")) {
+          undecided <- c(undecided, sprintf("%s: could not read %d run(s) to compare with their raw lines (%s); kept",
+                                            d, length(chunk), conditionMessage(got)))
+          hold <- c(hold, chunk)
+          next
+        }
+        for (i in seq_len(nrow(got))) {
+          keep <- .book_raw_extract(got$body[i], got$run_time[i])
+          if (is.null(keep) || !.book_raw_has(have, got$run_time[i], keep)) {
+            undecided <- c(undecided, sprintf("%s: no raw line identical to the D1 row is on Hugging Face; run kept", got$run_time[i]))
+            hold <- c(hold, got$run_time[i])
+          }
+        }
+      }
+      safe <- setdiff(safe, hold)
+    }
     kept <- kept + length(here) - length(safe)
     if (length(safe) > 0L) {
       done <- tryCatch(client$d1_delete(safe), error = function(e) e)
@@ -553,6 +821,7 @@ hl_book_ack_run <- function(client, work_dir = tempfile("hl_book_ack_")) {
     if (is.null(res)) return(3L)
     cli::cli_alert_info("{res$deleted} run{?s} deleted from D1, {res$kept} kept")
     if (res$status == 1L) message("FAIL: a published day is inconsistent; nothing was deleted for it")
+    if (res$status == 1L && length(res$undecided) > 0L) message("INDETERMINATE as well: ", paste(res$undecided, collapse = "; "))
     if (res$status == 3L) message("INDETERMINATE: ", paste(res$undecided, collapse = "; "))
     return(res$status)
   }
@@ -564,6 +833,7 @@ hl_book_ack_run <- function(client, work_dir = tempfile("hl_book_ack_")) {
   if (nrow(res$days) > 0L) print(res$days, row.names = FALSE)
   cli::cli_alert_info("{length(res$staged)} file{?s} staged under {.file {out_dir}}")
   if (res$status == 1L) message("FAIL: a run could not be read or was corrupt, a day's files disagree, a merge guard failed, or the D1 buffer is over its alert size")
+  if (res$status == 1L && length(res$undecided) > 0L) message("INDETERMINATE as well: ", paste(res$undecided, collapse = "; "))
   if (res$status == 3L) message("INDETERMINATE: ", paste(res$undecided, collapse = "; "))
   res$status
 }
