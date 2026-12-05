@@ -16,8 +16,16 @@ name: Hyperliquid 1-minute candles
 # start on GitHub can be up to about 11 hours late, so one run a day would lose data after two
 # misses; twice a day leaves room for two. Weight: 16 markets x (20 + 5,000 / 60) = about 1,650
 # per run, paced at 900 of the documented 1,200 a minute: about 2 minutes of fetching.
-# A run that cannot decide stops and publishes nothing (exit 3); it never overwrites a day file
-# it could not read. No secret is read until the publish step.
+# One market must never block the others (#1121 item 3). A market whose fetch still fails after
+# its back-offs (HTTP 429, three tries a minute apart) is SKIPPED for this run: its existing rows
+# in every day file are unchanged (the merge is a union), the other markets' new rows are merged
+# in under the same merge and guard rules, and the fetch step still exits 3 naming each skipped
+# market. Each step records its exit code and the last step fails the job with the worst one, so
+# a rate-limited run still shows as failed. The market order is shuffled with the run id as the
+# seed, so the same market is not always the last one fetched.
+# What still publishes nothing (exit 3): no usable market list or start date, nothing fetched at
+# all, a day file that could not be read (the guard stops it); a day file is never overwritten
+# by anything it could not read. No secret is read until the publish step.
 #
 # Secret: HF_TOKEN (write access to the dataset; only the publish step sees it).
 # Every action is pinned by full commit SHA (external-code rule); the tag is in the comment.
@@ -96,35 +104,70 @@ jobs:
           echo "Markets: $coins"
           echo "coins=$coins" >> "$GITHUB_OUTPUT"
 
+      # Records its exit code and exits 0: the markets that were fetched are still staged and
+      # published; the verdict step fails the job with the worst code.
       - name: Fetch the 1-minute bars
+        id: fetch
         env:
           COINS: ${{ steps.set.outputs.coins }}
         run: |
+          set +e
           start="$(Rscript scripts/hl_day_partitions.R start-date --table=perp_1m)"
           case "$start" in
             [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
-            *) echo "::error::no usable start date (got '$start')"; exit 3 ;;
+            *)
+              echo "::error::no usable start date (got '$start')"
+              echo "code=3" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
           esac
           echo "Fetching 1m bars from $start for the trade set"
-          Rscript scripts/fetch_hyperliquid.R --out-dir=hl_1m --raw-dir=hl_1m_raw --intervals=1m --funding=false --spot=false --coins="$COINS" --start="$start"
+          Rscript scripts/fetch_hyperliquid.R --out-dir=hl_1m --raw-dir=hl_1m_raw --intervals=1m --funding=false --spot=false --coins="$COINS" --start="$start" --seed="$GITHUB_RUN_ID"
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "fetch exit code: $code"
+          if [ "$code" != "0" ]; then
+            echo "::warning::the fetch exit code was $code: the markets that were fetched are still published; see the skipped markets above."
+          fi
+          exit 0
 
       # Public read: no token. Existence per day by the day-folder listing (404 = new day, any
       # other error = exit 3); every existing day is downloaded and merged, never replaced.
       # Stages ONLY hyperliquid/perp_1m/date=*/part.parquet.
       - name: Merge into the day files and stage them
-        run: Rscript scripts/hl_day_partitions.R publish --table=perp_1m --from=hl_1m --stage=hf_stage --work=hl_1m_old
+        id: stage
+        run: |
+          set +e
+          Rscript scripts/hl_day_partitions.R publish --table=perp_1m --from=hl_1m --stage=hf_stage --work=hl_1m_old
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "stage exit code: $code"
+          exit 0
 
       # The only step that sees HF_TOKEN.
       - name: Publish to Hugging Face (one commit)
+        id: upload
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          STAGE: ${{ steps.stage.outputs.code }}
         run: |
+          set +e
+          if [ "$STAGE" != "0" ]; then
+            echo "The merge step did not pass (code ${STAGE:-unknown}): nothing is published."
+            echo "code=3" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ -z "$(find hf_stage -type f 2>/dev/null)" ]; then
             echo "Nothing to publish: every day file already holds these bars."
+            echo "code=0" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           find hf_stage -type f | sort
           bash scripts/hf_upload_commit.sh hf_stage "data: hyperliquid 1-minute candles $(date -u +%Y-%m-%d) (Refs #1103)"
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "upload exit code: $code"
+          exit 0
 
       # Public read: no token. 0 PASS | 1 FAIL (bars missing from a complete day) | 3 cannot decide.
       # The job fails on 1 or 3. A market's first, partial day is reported INDETERMINATE and does not
@@ -142,3 +185,23 @@ jobs:
           path: hf_stage
           retention-days: 14
           if-no-files-found: ignore
+
+      # The last step: fails the job with the worst code (1 FAIL outranks 3 INDETERMINATE), so a
+      # run that skipped a market still shows as failed although the other markets were published.
+      - name: Verdict
+        if: always()
+        env:
+          FETCH: ${{ steps.fetch.outputs.code }}
+          STAGE: ${{ steps.stage.outputs.code }}
+          UPLOAD: ${{ steps.upload.outputs.code }}
+        run: |
+          echo "fetch=${FETCH:-unknown} stage=${STAGE:-unknown} upload=${UPLOAD:-unknown}"
+          worst=0
+          for c in "${FETCH:-3}" "${STAGE:-3}" "${UPLOAD:-3}"; do
+            if [ "$c" = "1" ]; then worst=1; fi
+            if [ "$c" != "0" ] && [ "$c" != "1" ] && [ "$worst" -eq 0 ]; then worst=3; fi
+          done
+          if [ "$worst" -ne 0 ]; then
+            echo "::error::hl-1m did not pass (worst exit code $worst: 1 = FAIL, 3 = INDETERMINATE). See the steps above."
+          fi
+          exit "$worst"

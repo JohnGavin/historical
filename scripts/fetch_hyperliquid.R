@@ -15,8 +15,10 @@
 # are strictly sequential and PACED BY WEIGHT (hl_make_post): after each request
 # the script sleeps so the running rate stays at or under pace x 1200/min
 # (default pace 0.75). HTTP 429 is handled explicitly: back off (60 s, 3 attempts,
-# logged); still limited -> that market is reported failed and the run is
-# INDETERMINATE (exit 3), never silently skipped.
+# logged); still limited -> that market is reported failed, SKIPPED for this run (the
+# markets that succeeded are still written) and the run is INDETERMINATE (exit 3), which
+# names every skipped market. A skipped market is never silent and never marked done.
+# `--seed=N` shuffles the market order (so the same market is not always last).
 #
 # Laptop runs: sleep and outages (#1088). A request that gets NO HTTP response (DNS,
 # connect, timeout, reset) means the machine is offline, not that the market is bad.
@@ -110,7 +112,7 @@
 #                                            [--funding=true] [--resume]
 #                                            [--batch=10] [--max-markets=N]
 #                                            [--dexes=xyz] [--max-offline-min=180]
-#                                            [--coins=BTC,xyz:GOLD]
+#                                            [--coins=BTC,xyz:GOLD] [--seed=N]
 # (`--sleep` was removed: a fixed sleep cannot respect a weight-based limit.
 # `--max-markets` fetches only the first N markets: a bounded smoke test.
 # `--dexes=xyz,flx` limits the run to those exchanges (default: all). "" is the
@@ -1016,6 +1018,28 @@ hl_filter_coins <- function(markets, coins = NULL) {
   out
 }
 
+# Reorder the markets with a seed (NULL = keep the order: behaviour unchanged). The same seed
+# gives the same order; the caller passes the CI run id, so the market that is fetched last (and
+# so most often meets the rate limit) changes from run to run. The session's random state is
+# restored afterwards.
+hl_shuffle_markets <- function(markets, seed = NULL) {
+  if (is.null(seed)) return(markets)
+  if (!is.numeric(seed) || length(seed) != 1L || is.na(seed) || seed < 0 || seed != floor(seed)) {
+    hl_bad_arg("seed", "must be NULL or a whole number >= 0")
+  }
+  if (nrow(markets) < 2L) return(markets)
+  had <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
+  if (had) old <- get(".Random.seed", envir = globalenv())
+  on.exit({
+    if (had) assign(".Random.seed", old, envir = globalenv())
+    else if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) {
+      rm(".Random.seed", envir = globalenv())
+    }
+  }, add = TRUE)
+  set.seed(as.integer(seed %% .Machine$integer.max))
+  markets[sample.int(nrow(markets)), , drop = FALSE]
+}
+
 # An EMPTY reply for a listed, non-delisted market inside its retained window is
 # INDETERMINATE (class hl_empty_reply), never a silent zero-row success.
 hl_empty_reply <- function(what, coin) {
@@ -1080,7 +1104,7 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
                    intervals = HL_DEFAULT_INTERVALS, spot = TRUE,
                    funding = TRUE, resume = FALSE, batch = HL_FLUSH_BATCH,
                    max_markets = NULL, max_rate_limited = 3L, dexes = NULL,
-                   coins = NULL) {
+                   coins = NULL, seed = NULL) {
   invisible(lapply(intervals, hl_check_interval))
   if (!is.numeric(batch) || length(batch) != 1L || is.na(batch) || batch < 1) {
     hl_bad_arg("batch", "must be a whole number >= 1")
@@ -1116,6 +1140,7 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
                        (!is.na(markets$traded_24h) & markets$traded_24h), ]
   if (!is.null(max_markets)) markets <- utils::head(markets, max_markets)
   if (nrow(markets) == 0L) return(indeterminate("empty market list"))
+  markets <- hl_shuffle_markets(markets, seed)
   failed <- list()
 
   fp <- hl_run_fingerprint(start, intervals, spot, funding)
@@ -1163,6 +1188,7 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
   n_ok <- 0L; n_dropped <- 0L; cap_rows <- list()
   n_rl_streak <- 0L; aborted_rl <- FALSE; n_premium_nan <- 0L
   aborted_offline <- FALSE
+  attempted <- character()
   for (j in seq_along(todo)) {
     i <- todo[j]
     dex <- markets$dex[i]; coin <- markets$coin[i]
@@ -1210,6 +1236,7 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
       cli::cli_alert_danger("{key}: not fetched, network unreachable ({conditionMessage(r)})")
       break
     }
+    attempted <- c(attempted, key)
     if (inherits(r, "error")) {
       rl <- inherits(r, "hl_rate_limited")
       failed[[key]] <- list(reason = conditionMessage(r),
@@ -1312,6 +1339,9 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
     }
   }
 
+  # Markets left out of this run: failed ones and, after a stop, the ones never tried. Their
+  # rows in any published file are not touched by this run.
+  skipped <- c(intersect(names(failed), mk_keys), setdiff(mk_keys[todo], attempted))
   failed_df <- data.frame(
     item = names(failed),
     reason = vapply(failed, `[[`, character(1), "reason"),
@@ -1321,8 +1351,8 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
     all(vapply(failed, `[[`, logical(1), "unavailable"))
   if (all_unavailable) {
     ind <- indeterminate("every request failed: source unavailable")
-    ind[c("failed", "n_markets", "n_done", "n_skipped", "n_failed", "n_not_attempted")] <-
-      list(failed_df, nrow(markets), n_ok, n_skipped, n_failed, n_not_attempted)
+    ind[c("failed", "n_markets", "n_done", "n_skipped", "n_failed", "n_not_attempted", "skipped")] <-
+      list(failed_df, nrow(markets), n_ok, n_skipped, n_failed, n_not_attempted, skipped)
     return(ind)
   }
   any_indeterminate <- aborted_rl || aborted_offline ||
@@ -1340,7 +1370,7 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
   list(status = status,
        failed = failed_df, n_markets = nrow(markets),
        n_done = n_ok, n_skipped = n_skipped, n_failed = n_failed,
-       n_not_attempted = n_not_attempted,
+       n_not_attempted = n_not_attempted, skipped = skipped,
        n_in_progress_dropped = n_dropped, out_of_scope = enum$out_of_scope,
        n_premium_nan = n_premium_nan, n_funding_capped = n_capped, n_funding_no_traded_bar = n_no_traded,
        funding_cap = funding_cap)
@@ -1365,6 +1395,11 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
     quit(save = "no", status = 2L)
   }
   max_off <- as.numeric(max_off_raw)
+  seed_raw <- opt("seed", NA_character_)
+  if (!is.na(seed_raw) && !grepl("^[0-9]+$", seed_raw)) {
+    cli_alert_danger("--seed must be a whole number >= 0")
+    quit(save = "no", status = 2L)
+  }
   res <- hl_run(post_fn = hl_make_post(opt("raw-dir", "data/raw/hyperliquid"),
                                        pace = as.numeric(opt("pace", HL_PACE_FRACTION)),
                                        max_offline_min = max_off),
@@ -1375,20 +1410,35 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
                 funding = !identical(opt("funding", "true"), "false"),
                 dexes = if (is.na(dx)) NULL else strsplit(dx, ",", fixed = TRUE)[[1]],
                 coins = if (is.na(cn)) NULL else strsplit(cn, ",", fixed = TRUE)[[1]],
+                seed = if (is.na(seed_raw)) NULL else as.numeric(seed_raw),
                 resume = "--resume" %in% args,
                 batch = as.integer(opt("batch", HL_FLUSH_BATCH)),
                 max_markets = if (is.na(mm)) NULL else as.integer(mm))
+  code <- hl_exit_report(res)
+  if (code != 0L) quit(save = "no", status = code)
+  invisible(TRUE)
+}
+
+# Print the outcome of hl_run() and return the exit status (0, 1 or 3). A run that skipped
+# markets (a failed fetch, or a stop after repeated limits) names every one of them: the
+# rows of the markets that succeeded are already written, and a skipped market's existing
+# rows in any published file are not touched by this run.
+hl_exit_report <- function(res) {
+  skipped <- res$skipped
+  if (length(skipped) > 0L) {
+    cli_alert_danger("{length(skipped)} market{?s} SKIPPED in this run (existing rows left unchanged): {paste(skipped, collapse = ', ')}")
+  }
   if (res$status == 3L) {
     if (nrow(res$failed) > 0L) print(res$failed, row.names = FALSE)
-    quit(save = "no", status = 3L)
+    return(3L)
   }
   if (res$status == 1L) {
     cli_alert_danger("{nrow(res$failed)} item(s) failed")
     print(res$failed, row.names = FALSE)
-    quit(save = "no", status = 1L)
+    return(1L)
   }
   cli_alert_success("{res$n_done} markets written, {res$n_skipped} skipped as already done")
-  invisible(TRUE)
+  0L
 }
 
 if (sys.nframe() == 0L) {
