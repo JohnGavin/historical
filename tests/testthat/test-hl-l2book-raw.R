@@ -80,7 +80,11 @@ test_that(".book_raw_extract keeps only what the parquet cannot hold, and is det
 test_that("the raw path is new every drain, under hyperliquid/, and one search rule serves stage and ack", {
   expect_identical(.book_raw_path(as.POSIXct("2026-12-05 19:20:53", tz = "UTC"), "47525942019"),
                    "hyperliquid/books_raw/date=2026-12-05/20261205T192053Z_47525942019.jsonl")
-  expect_identical(.book_run_id(function(n, unset) "47525942019"), "47525942019")
+  both <- function(vars) function(n, unset) if (n %in% names(vars)) vars[[n]] else unset
+  expect_identical(.book_run_id(both(c(GITHUB_RUN_ID = "47525942019"))), "47525942019")
+  # a re-run keeps the run id, so the attempt number is part of the file name
+  expect_identical(.book_run_id(both(c(GITHUB_RUN_ID = "47525942019", GITHUB_RUN_ATTEMPT = "2"))), "47525942019-2")
+  expect_identical(.book_run_id(both(c(GITHUB_RUN_ID = "47525942019", GITHUB_RUN_ATTEMPT = "x/y"))), "47525942019")
   expect_match(.book_run_id(function(n, unset) ""), "^local[0-9]+$")
   expect_match(.book_run_id(function(n, unset) "a b/../c"), "^local[0-9]+$")
   expect_equal(.book_raw_days(c("2026-11-22", "2026-11-22"), as.POSIXct("2026-11-24 01:00:00", tz = "UTC")),
@@ -361,4 +365,133 @@ test_that("the raw search window starts the day before the oldest run", {
   file.copy(raw_files(s$stage), file.path(early, "20261120T230000Z_1.jsonl"))
   expect_equal(ack(s$cl)$status, 3L)
   expect_true(.bk_time(DAY, 1) %in% d1_keys(s$cl))
+})
+
+# ── Review round 1 (#1140) ──────────────────────────────────────────
+# A parser stub that accepts every reply: the parser "drifted" after the ledger was published.
+accepts_all <- function(txt, coin, n_sig_figs, run_time, fetched_at, pass) dplyr::tibble(x = 1L)
+# One that refuses every reply.
+refuses_all <- function(txt, coin, n_sig_figs, run_time, fetched_at, pass) {
+  rlang::abort("refused", class = "hl_book_parse_error")
+}
+
+# Swap the parser the drain calls (the script is sourced into the global environment) until the
+# calling test ends.
+local_parser <- function(fn, env = parent.frame()) {
+  orig <- get("hl_book_parse", envir = globalenv())
+  assign("hl_book_parse", fn, envir = globalenv())
+  withr::defer(assign("hl_book_parse", orig, envir = globalenv()), envir = env)
+}
+
+test_that("9. parser drift: the ledger says lossy but the parser now accepts the reply; the whole row is kept and the run is acked, never stuck", {
+  s <- setup_unclean()                                   # drain 1: the refused reply is in the ledger as unparsed
+  .bk_publish(s$stage, s$remote)
+  k <- .bk_time(DAY, 1)
+  body <- attr(s$cl, "state")$d1[[k]]
+  local_parser(accepts_all)
+  expect_null(.book_raw_extract(body, k))                # the current parser sees nothing wrong
+  ex <- .book_expect_of(.book_ledger_expect(.bk_read(s$stage, "perp_l2_book_runs", DAY)), k)
+  expect_true(ex$lossy)
+  expect_identical(.book_raw_extract(body, k, ex), body) # but the ledger says lossy: the whole row
+  a <- ack(s$cl)                                         # the record on file is the old extraction: kept, exit 3
+  expect_equal(a$status, 3L)
+  expect_true(k %in% d1_keys(s$cl))
+  stage2 <- withr::local_tempdir()
+  r2 <- .bk_run(s$cl, stage2, now = T2, run_id = "222")  # drain 2 writes the whole row
+  expect_equal(r2$status, 0L)
+  recs <- raw_records(stage2)
+  expect_length(recs, 1L)
+  expect_identical(recs[[1]]$preserved, body)
+  .bk_publish(stage2, s$remote)
+  a2 <- ack(s$cl)
+  expect_equal(a2$status, 0L)
+  expect_length(d1_keys(s$cl), 0L)
+})
+
+test_that("9b. parser drift the other way (it now refuses more than the ledger counts): the run is acked after one more drain", {
+  s <- setup_unclean()
+  .bk_publish(s$stage, s$remote)
+  local_parser(refuses_all)
+  expect_equal(ack(s$cl)$status, 3L)
+  stage2 <- withr::local_tempdir()
+  expect_equal(.bk_run(s$cl, stage2, now = T2, run_id = "222")$status, 0L)
+  expect_length(raw_records(stage2), 1L)
+  .bk_publish(stage2, s$remote)
+  expect_equal(ack(s$cl)$status, 0L)
+  expect_length(d1_keys(s$cl), 0L)
+})
+
+test_that("a ledger whose count columns are missing counts every run as unclean, never clean", {
+  led <- data.frame(run_time = .book_iso_time(.bk_time(DAY, 1)))
+  expect_equal(.book_unclean_times(led), .bk_time(DAY, 1))
+  expect_length(.book_unclean_times(NULL), 0L)
+  full <- data.frame(run_time = .book_iso_time(.bk_time(DAY, 1:2)), n_http_failed = c(0L, 0L), n_unparsed = c(0L, 1L))
+  expect_equal(.book_unclean_times(full), .bk_time(DAY, 2))
+})
+
+test_that("the raw window uses only valid dates, and one impossible date key does not block the other days", {
+  expect_equal(.book_raw_days(c("2026-13-45", "2026-11-22"), T2), c("2026-11-21", "2026-11-22"))
+  expect_length(.book_raw_days("2026-13-45", T1), 0L)
+  s <- setup_unclean()
+  .bk_publish(s$stage, s$remote)
+  attr(s$cl, "state")$d1[["2026-13-45T00:00:00.000Z"]] <- "garbage"
+  a <- ack(s$cl)
+  expect_equal(a$status, 0L)
+  expect_equal(d1_keys(s$cl), "2026-13-45T00:00:00.000Z")          # only the unmatched key is left
+})
+
+test_that("a raw window over 14 days exits 3 naming the oldest day; a clean old day does not widen it", {
+  s <- setup_unclean()
+  .bk_publish(s$stage, s$remote)
+  late <- as.POSIXct("2026-12-20 09:00:00", tz = "UTC")
+  a <- ack(s$cl, now = late)
+  expect_equal(a$status, 3L)
+  expect_match(paste(a$undecided, collapse = ";"), "2026-11-22", fixed = TRUE)
+  expect_match(paste(a$undecided, collapse = ";"), "limit of 14", fixed = TRUE)
+  expect_true(.bk_time(DAY, 1) %in% d1_keys(s$cl))
+  # control: inside the limit the same run goes
+  inside <- as.POSIXct("2026-12-03 09:00:00", tz = "UTC")
+  expect_equal(ack(s$cl, now = inside)$status, 0L)
+  expect_length(d1_keys(s$cl), 0L)
+  # an old CLEAN day needs no raw record, so it is not part of the window of a recent lossy day
+  remote <- withr::local_tempdir()
+  d1 <- c(.bk_rows_d1("2026-10-01", 0), d1_mixed())
+  cl <- .bk_client(d1, remote)
+  stage <- withr::local_tempdir()
+  expect_equal(.bk_run(cl, stage, now = T1, run_id = "111")$status, 0L)
+  .bk_publish(stage, remote)
+  a2 <- ack(cl)
+  expect_equal(c(a2$status, length(d1_keys(cl))), c(0L, 0L))
+})
+
+test_that("a raw read failure keeps its condition class when the reader re-signals it", {
+  s <- setup_unclean()
+  .bk_publish(s$stage, s$remote)
+  attr(s$cl, "state")$hf_fail <- "books_raw"
+  reader <- .book_raw_reader(s$cl, withr::local_tempdir(), T2)
+  expect_error(reader(DAY), class = "hl_book_raw_unreadable")
+  expect_error(reader(DAY), class = "hl_book_raw_unreadable")       # and again, from the cache
+})
+
+test_that("the raw file is moved into place, and a failed move aborts loudly", {
+  d <- withr::local_tempdir()
+  rec <- list(list(run_time = "k", reason = "unclean", preserved = "p"))
+  ok <- file.path(d, "a", "x.jsonl")
+  expect_identical(.book_write_raw(rec, ok), ok)
+  expect_true(file.exists(ok))
+  blocked <- file.path(d, "b", "y.jsonl")
+  dir.create(blocked, recursive = TRUE)                              # a directory where the file must go
+  expect_error(.book_write_raw(rec, blocked), class = "hl_book_raw_write")
+})
+
+test_that("stage clears what an earlier run left in its staging folder", {
+  remote <- withr::local_tempdir()
+  stage <- withr::local_tempdir()
+  stale <- file.path(stage, "hyperliquid", "books_raw", "date=2026-11-01", "old_999.jsonl")
+  dir.create(dirname(stale), recursive = TRUE)
+  writeLines("{}", stale)
+  r <- .bk_run(.bk_client(.bk_rows_d1(DAY, 0:1), remote), stage, now = T1, run_id = "111")
+  expect_equal(r$status, 0L)
+  expect_false(file.exists(stale))
+  expect_false(any(grepl("books_raw", r$staged, fixed = TRUE)))
 })

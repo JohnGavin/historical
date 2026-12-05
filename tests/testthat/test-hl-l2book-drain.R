@@ -167,14 +167,16 @@ test_that("a run whose replies all failed is a ledger row and is not read again"
   remote <- withr::local_tempdir()
   stage <- withr::local_tempdir()
   cl <- .bk_client(d1, remote)
-  r <- .bk_run(cl, stage)
+  # a fixed clock: the raw search window (at most 14 days) must not depend on today's date
+  now0 <- as.POSIXct("2026-11-23 06:00:00", tz = "UTC")
+  r <- .bk_run(cl, stage, now = now0)
   expect_equal(r$status, 0L)
   expect_equal(r$days$http_failed, 6L)
   expect_equal(nrow(.bk_read(stage, "perp_l2_book", DAY)), 6L)
   expect_equal(.bk_read(stage, "perp_l2_book_runs", DAY)$n_ok, c(6L, 0L))
   .bk_publish(stage, remote)
   attr(cl, "state")$gets <- character()
-  r2 <- .bk_run(cl, withr::local_tempdir())
+  r2 <- .bk_run(cl, withr::local_tempdir(), now = now0)
   expect_equal(r2$status, 0L)
   # only the run that lost evidence is read again (to compare with its raw line; the clean run
   # is not), and as its raw line is on Hugging Face nothing new is staged
@@ -184,11 +186,11 @@ test_that("a run whose replies all failed is a ledger row and is not read again"
   remote2 <- withr::local_tempdir()
   stage2 <- withr::local_tempdir()
   cl2 <- .bk_client(stats::setNames(list(.bk_value(.bk_time(DAY, 1), reply = failing)), .bk_time(DAY, 1)), remote2)
-  expect_equal(.bk_run(cl2, stage2)$status, 0L)
+  expect_equal(.bk_run(cl2, stage2, now = now0)$status, 0L)
   expect_equal(sub("books_raw/date=[0-9-]+/.*$", "books_raw/", list.files(stage2, recursive = TRUE)),
                c("hyperliquid/books_raw/", "hyperliquid/perp_l2_book_runs/date=2026-11-22/cf-2.parquet"))
   .bk_publish(stage2, remote2)
-  expect_equal(.bk_run(cl2, withr::local_tempdir())$status, 0L)
+  expect_equal(.bk_run(cl2, withr::local_tempdir(), now = now0)$status, 0L)
 })
 
 test_that("an unreadable existing day file is exit 3 and nothing is staged for that day", {

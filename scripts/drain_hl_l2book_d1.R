@@ -24,6 +24,9 @@
 #   corrupt row `preserved` is the whole row text; for a run with failed or refused replies
 #   it is the header line plus the bodies of those replies only (.book_raw_extract). A corrupt
 #   row also gets a ledger row (zero counts, reason "corrupt"), so it is not re-read for ever.
+#   If the parser has changed since the ledger was published, so that the extraction no longer
+#   covers what the ledger counts as failed or refused, the whole row text is kept instead and
+#   ack accepts it (so a run is never stuck for ever on parser drift).
 #   Ack deletes such a run only after reading a record for it back from Hugging Face whose
 #   `preserved` equals the extraction of the current D1 row. Stage also writes records for
 #   runs whose ledger row is already published but that have no matching record (published
@@ -92,7 +95,8 @@ HL_BOOK_FORMAT <- "hl-l2book-v1"
 HL_BOOK_DIR <- "perp_l2_book"
 HL_BOOK_RUNS_DIR <- "perp_l2_book_runs"
 HL_BOOK_RAW_DIR <- "books_raw"           # preserved text of runs that lost evidence (#1121)
-HL_BOOK_D1_CHUNK <- 20L                 # run rows per read (about 75 KB each)
+HL_BOOK_RAW_MAX_DAYS <- 14L              # the longest raw search window; longer aborts (exit 3)
+HL_BOOK_D1_CHUNK <- 20L                # run rows per read (about 75 KB each)
 HL_BOOK_D1_DELETE_CHUNK <- 50L          # bound parameters per delete (D1 allows 100)
 HL_BOOK_D1_ALERT_BYTES <- 300e6         # the buffer alert (a free database holds 500 MB)
 HL_BOOK_LIST_COLS <- c("bid_px", "bid_sz", "bid_n", "ask_px", "ask_sz", "ask_n")
@@ -271,11 +275,19 @@ hl_book_doc <- function(header, bodies) {
 #   * a run with failed or refused replies: the header line verbatim, then for each such
 #     reply "@<position> <body bytes>\n<body>\n" (the bodies of the unclean replies only, so
 #     the volume is bounded; clean replies are in the parquet).
-.book_raw_extract <- function(row_text, run_time = NULL) {
+# `expect` (list(lossy, n), from .book_expect_of) is what the PUBLISHED ledger says about the
+# run. When it says the run lost evidence but the current parser does not see all of it (the
+# parser changed since: the extraction is NULL or covers fewer replies than the ledger counts),
+# the WHOLE row text is kept instead, so a run the ledger calls lossy never has nothing to keep.
+.book_raw_extract <- function(row_text, run_time = NULL, expect = NULL) {
   row_text <- enc2utf8(row_text)
   chk <- .book_row_check(row_text, run_time)
   if (!is.null(chk$bad)) return(row_text)
   idx <- hl_book_doc(chk$un$header, chk$un$bodies)$unclean
+  if (!is.null(expect) && isTRUE(expect$lossy) &&
+      (length(idx) == 0L || (!is.na(expect$n) && length(idx) < expect$n))) {
+    return(row_text)
+  }
   if (length(idx) == 0L) return(NULL)
   header_line <- substr(row_text, 1L, regexpr("\n", row_text, fixed = TRUE) - 1L)
   parts <- vapply(idx, function(i) {
@@ -289,7 +301,10 @@ hl_book_doc <- function(header, bodies) {
 # workflow run id, so every drain writes a path no earlier drain used.
 .book_run_id <- function(env = Sys.getenv) {
   id <- env("GITHUB_RUN_ID", unset = "")
-  if (grepl("^[0-9A-Za-z_-]{1,40}$", id)) id else paste0("local", Sys.getpid())
+  if (!grepl("^[0-9A-Za-z_-]{1,40}$", id)) return(paste0("local", Sys.getpid()))
+  attempt <- env("GITHUB_RUN_ATTEMPT", unset = "")
+  # a re-run of a workflow run keeps its run id, so the attempt number keeps the path new
+  if (grepl("^[0-9]{1,6}$", attempt)) paste0(id, "-", attempt) else id
 }
 
 .book_raw_path <- function(now, run_id) {
@@ -297,12 +312,25 @@ hl_book_doc <- function(header, bodies) {
           format(now, "%Y-%m-%d", tz = "UTC"), format(now, "%Y%m%dT%H%M%SZ", tz = "UTC"), run_id)
 }
 
-# One search rule for stage and ack: every date folder under books_raw/ from the day before
-# the oldest run_time in D1 up to today (UTC) or the newest run's day, whichever is later.
+# Whether a day key is a real calendar date (the key regex alone lets 2026-13-45 through).
+.book_valid_day <- function(day) !is.na(as.Date(day, format = "%Y-%m-%d"))
+
+# One search rule for stage and ack, for the days of the runs that NEED a raw record (a
+# lossy or stuck run, never every day in D1): every date folder under books_raw/ from the day
+# before the oldest such day up to today (UTC) or the newest such day, whichever is later.
+# An invalid date is not part of the window (the caller treats that run as corrupt-keyed). A
+# window longer than HL_BOOK_RAW_MAX_DAYS aborts, naming the oldest day: a run that old is for
+# the owner, and a huge listing loop is not.
 .book_raw_days <- function(run_days, now) {
-  if (length(run_days) == 0L) return(character())
-  from <- as.Date(min(run_days)) - 1L
-  to <- max(as.Date(format(now, "%Y-%m-%d", tz = "UTC")), as.Date(max(run_days)))
+  d <- as.Date(run_days[.book_valid_day(run_days)], format = "%Y-%m-%d")
+  if (length(d) == 0L) return(character())
+  from <- min(d) - 1L
+  to <- max(as.Date(format(now, "%Y-%m-%d", tz = "UTC")), max(d))
+  n <- as.integer(to - from) + 1L
+  if (n > HL_BOOK_RAW_MAX_DAYS) {
+    .book_raw_unreadable(sprintf("the raw search window for runs from %s is %d days, over the limit of %d",
+                                 format(min(d)), n, HL_BOOK_RAW_MAX_DAYS))
+  }
   format(seq(from, to, by = "day"))
 }
 
@@ -310,51 +338,63 @@ hl_book_doc <- function(header, bodies) {
   cli::cli_abort(c("x" = "preserved raw lines cannot be read: {why}"), class = "hl_book_raw_unreadable")
 }
 
-# Every raw line in the search window, read back from Hugging Face: a data.frame(run_time,
+# Every raw line in one date folder, read back from Hugging Face: a data.frame(run_time,
 # preserved). A listing error other than 404 (the client turns 404 into an empty listing), a
 # download error or a line that does not parse aborts with class hl_book_raw_unreadable.
-.book_raw_read <- function(client, run_days, now, work_dir) {
+.book_raw_read_day <- function(client, day, work_dir) {
   out <- list()
-  for (day in .book_raw_days(run_days, now)) {
-    folder <- sprintf("%s/%s/date=%s", HL_DRAIN_HF_ROOT, HL_BOOK_RAW_DIR, day)
-    files <- tryCatch(client$hf_list(folder), error = function(e) .book_raw_unreadable(
-      sprintf("listing %s failed (%s)", folder, conditionMessage(e))))
-    for (rel in files[grepl("\\.jsonl$", files)]) {
-      dest <- file.path(work_dir, rel)
-      tryCatch(client$hf_download(rel, dest), error = function(e) .book_raw_unreadable(
-        sprintf("download of %s failed (%s)", rel, conditionMessage(e))))
-      lines <- tryCatch(readLines(dest, warn = FALSE, encoding = "UTF-8"), error = function(e) .book_raw_unreadable(
-        sprintf("%s cannot be read (%s)", rel, conditionMessage(e))))
-      for (ln in lines[nzchar(lines)]) {
-        doc <- tryCatch(jsonlite::fromJSON(ln, simplifyVector = FALSE), error = function(e) NULL)
-        if (!is.list(doc) || !is.character(doc$run_time) || length(doc$run_time) != 1L ||
-            !is.character(doc$preserved) || length(doc$preserved) != 1L) {
-          .book_raw_unreadable(sprintf("%s has a line that is not a raw record", rel))
-        }
-        out[[length(out) + 1L]] <- data.frame(run_time = doc$run_time, preserved = enc2utf8(doc$preserved),
-                                              stringsAsFactors = FALSE)
+  folder <- sprintf("%s/%s/date=%s", HL_DRAIN_HF_ROOT, HL_BOOK_RAW_DIR, day)
+  files <- tryCatch(client$hf_list(folder), error = function(e) .book_raw_unreadable(
+    sprintf("listing %s failed (%s)", folder, conditionMessage(e))))
+  for (rel in files[grepl("\\.jsonl$", files)]) {
+    dest <- file.path(work_dir, rel)
+    tryCatch(client$hf_download(rel, dest), error = function(e) .book_raw_unreadable(
+      sprintf("download of %s failed (%s)", rel, conditionMessage(e))))
+    lines <- tryCatch(readLines(dest, warn = FALSE, encoding = "UTF-8"), error = function(e) .book_raw_unreadable(
+      sprintf("%s cannot be read (%s)", rel, conditionMessage(e))))
+    for (ln in lines[nzchar(lines)]) {
+      doc <- tryCatch(jsonlite::fromJSON(ln, simplifyVector = FALSE), error = function(e) NULL)
+      if (!is.list(doc) || !is.character(doc$run_time) || length(doc$run_time) != 1L ||
+          !is.character(doc$preserved) || length(doc$preserved) != 1L) {
+        .book_raw_unreadable(sprintf("%s has a line that is not a raw record", rel))
       }
+      out[[length(out) + 1L]] <- data.frame(run_time = doc$run_time, preserved = enc2utf8(doc$preserved),
+                                            stringsAsFactors = FALSE)
     }
   }
   if (length(out) == 0L) data.frame(run_time = character(), preserved = character(), stringsAsFactors = FALSE)
   else do.call(rbind, out)
 }
 
-# A reader that fetches the window once and re-signals a failure on every call.
-.book_raw_reader <- function(client, run_days, now, work_dir) {
-  cache <- new.env()
-  function() {
-    if (is.null(cache$value) && is.null(cache$error)) {
-      res <- tryCatch(.book_raw_read(client, run_days, now, work_dir), error = function(e) e)
-      if (inherits(res, "error")) cache$error <- res else cache$value <- res
-    }
-    if (!is.null(cache$error)) stop(cache$error)
-    cache$value
+# A reader: reader(run_day) returns the raw lines of that run day's search window. Each date
+# folder is fetched once, and a failure is re-signalled (same condition class) on every call
+# that needs that folder.
+.book_raw_reader <- function(client, work_dir, now) {
+  folders <- new.env()
+  function(run_day) {
+    window <- .book_raw_days(run_day, now)
+    parts <- lapply(window, function(day) {
+      if (is.null(folders[[day]])) {
+        folders[[day]] <- tryCatch(.book_raw_read_day(client, day, work_dir), error = function(e) e)
+      }
+      folders[[day]]
+    })
+    failed <- Filter(function(p) inherits(p, "error"), parts)
+    if (length(failed) > 0L) rlang::cnd_signal(failed[[1]])
+    if (length(parts) == 0L) data.frame(run_time = character(), preserved = character(), stringsAsFactors = FALSE)
+    else do.call(rbind, parts)
   }
 }
 
 .book_raw_has <- function(lines, run_time, preserved) {
   any(lines$run_time == run_time & lines$preserved == enc2utf8(preserved))
+}
+
+# Whether a raw line for this run is on file: the extraction (or, for a run the ledger calls
+# lossy that the current parser sees as clean, the whole row) or the whole row text, which
+# holds more than any extraction.
+.book_raw_ok <- function(lines, run_time, row_text, keep) {
+  (!is.null(keep) && .book_raw_has(lines, run_time, keep)) || .book_raw_has(lines, run_time, row_text)
 }
 
 .book_write_raw <- function(records, path) {
@@ -365,20 +405,39 @@ hl_book_doc <- function(header, bodies) {
   }, character(1))
   tmp <- paste0(path, ".tmp")
   writeLines(json, tmp, useBytes = TRUE)
-  file.rename(tmp, path)
+  if (!isTRUE(suppressWarnings(file.rename(tmp, path)))) {
+    cli::cli_abort(c("x" = "cannot move the raw file into place: {.file {path}}"), class = "hl_book_raw_write")
+  }
   invisible(path)
 }
 
-# The run_times of a ledger whose runs lost evidence: a failed or refused reply, or a corrupt
-# row. A ledger that predates the `reason` column has none corrupt; an unknown count counts
-# as unclean.
-.book_unclean_times <- function(ledger) {
-  if (is.null(ledger) || nrow(ledger) == 0L) return(character())
+# What a ledger says about each of its runs: data.frame(run_time, lossy, n). `lossy` is TRUE
+# when the run lost evidence: a failed or refused reply, or a corrupt row. `n` is the number of
+# failed plus refused replies (Inf for a corrupt row, NA when a count column is missing). A
+# ledger that predates the `reason` column has none corrupt; an unknown count counts as
+# unclean, so a missing count column means lossy (kept), never clean.
+.book_ledger_expect <- function(ledger) {
+  if (is.null(ledger) || nrow(ledger) == 0L) {
+    return(data.frame(run_time = character(), lossy = logical(), n = numeric(), stringsAsFactors = FALSE))
+  }
+  count <- function(col) if (col %in% names(ledger)) as.numeric(ledger[[col]]) else rep(NA_real_, nrow(ledger))
   reason <- if ("reason" %in% names(ledger)) ledger$reason else rep("", nrow(ledger))
   reason[is.na(reason)] <- ""
-  bad <- ledger$n_http_failed > 0L | ledger$n_unparsed > 0L | reason == "corrupt"
-  bad[is.na(bad)] <- TRUE
-  .book_ledger_times(ledger[bad, , drop = FALSE])
+  n <- count("n_http_failed") + count("n_unparsed")
+  corrupt <- reason == "corrupt"
+  n[corrupt] <- Inf
+  data.frame(run_time = .book_ledger_times(ledger), lossy = is.na(n) | n > 0, n = n, stringsAsFactors = FALSE)
+}
+
+.book_expect_of <- function(expect, run_time) {
+  i <- match(run_time, expect$run_time)
+  if (is.na(i)) NULL else list(lossy = expect$lossy[i], n = expect$n[i])
+}
+
+# The run_times of a ledger whose runs lost evidence.
+.book_unclean_times <- function(ledger) {
+  e <- .book_ledger_expect(ledger)
+  e$run_time[e$lossy]
 }
 
 # ── Merge and guard ─────────────────────────────────────────────────
@@ -559,13 +618,15 @@ hl_book_client <- function(account, database, token, repo = HL_DRAIN_HF_REPO) {
 hl_book_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_book_"),
                               merge_fn = hl_book_merge, alert_bytes = HL_BOOK_D1_ALERT_BYTES,
                               now = Sys.time(), run_id = .book_run_id()) {
+  stage_root <- file.path(stage_dir, HL_DRAIN_HF_ROOT)
+  # a leftover from an earlier run in the same folder would be uploaded with this one's files
+  unlink(stage_root, recursive = TRUE)
   dir.create(stage_dir, recursive = TRUE, showWarnings = FALSE)
   all_runs <- client$d1_list()
   rd <- .book_run_days(all_runs)
   if (nrow(rd) < length(all_runs)) cli::cli_alert_warning("{length(all_runs) - nrow(rd)} D1 row{?s} with a key that is not an ISO time: ignored")
-  stage_root <- file.path(stage_dir, HL_DRAIN_HF_ROOT)
   raw_rel <- .book_raw_path(now, run_id)
-  raw_reader <- .book_raw_reader(client, rd$day, now, work_dir)
+  raw_reader <- .book_raw_reader(client, work_dir, now)
   raw_new <- list()                      # records for this drain's raw file
 
   rows <- list()
@@ -598,9 +659,11 @@ hl_book_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_book_")
     # Runs already on the ledger that lost evidence but have no matching raw line on Hugging
     # Face (published before the raw lines existed, or an earlier ack kept them): they get a
     # raw line in this drain's file. The ledger is not rewritten.
-    stuck <- intersect(day_runs, .book_unclean_times(old$runs$df))
+    expect <- .book_ledger_expect(old$runs$df)
+    stuck <- intersect(day_runs, expect$run_time[expect$lossy])
     if (length(stuck) > 0L) {
-      have <- tryCatch(raw_reader(), error = function(e) e)
+      have <- if (.book_valid_day(d)) tryCatch(raw_reader(d), error = function(e) e) else
+        simpleError(sprintf("the run key's date %s is not a real date; its raw record cannot be searched", d))
       if (inherits(have, "error")) {
         undecided <- c(undecided, sprintf("%s: %s", d, conditionMessage(have)))
         cli::cli_alert_danger("{d}: {conditionMessage(have)}")
@@ -615,8 +678,8 @@ hl_book_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_book_")
             next
           }
           for (i in seq_len(nrow(got))) {
-            keep <- .book_raw_extract(got$body[i], got$run_time[i])
-            if (is.null(keep) || .book_raw_has(have, got$run_time[i], keep)) next
+            keep <- .book_raw_extract(got$body[i], got$run_time[i], .book_expect_of(expect, got$run_time[i]))
+            if (is.null(keep) || .book_raw_ok(have, got$run_time[i], got$body[i], keep)) next
             raw_new[[length(raw_new) + 1L]] <- list(
               run_time = got$run_time[i], preserved = keep,
               reason = if (identical(unname(reason_of[got$run_time[i]]), "corrupt")) "corrupt" else "unclean")
@@ -729,7 +792,7 @@ hl_book_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_book_")
 # identical to what the current D1 row extracts to (#1121).
 hl_book_ack_run <- function(client, work_dir = tempfile("hl_book_ack_"), now = Sys.time()) {
   rd <- .book_run_days(client$d1_list())
-  raw_reader <- .book_raw_reader(client, rd$day, now, work_dir)
+  raw_reader <- .book_raw_reader(client, work_dir, now)
   undecided <- character()
   deleted <- 0L
   kept <- 0L
@@ -752,9 +815,11 @@ hl_book_ack_run <- function(client, work_dir = tempfile("hl_book_ack_"), now = S
       next
     }
     safe <- intersect(here, .book_ledger_times(hf$runs$df))
-    lossy <- intersect(safe, .book_unclean_times(hf$runs$df))
+    expect <- .book_ledger_expect(hf$runs$df)
+    lossy <- intersect(safe, expect$run_time[expect$lossy])
     if (length(lossy) > 0L) {
-      have <- tryCatch(raw_reader(), error = function(e) e)
+      have <- if (.book_valid_day(d)) tryCatch(raw_reader(d), error = function(e) e) else
+        simpleError(sprintf("the run key's date %s is not a real date; its raw record cannot be searched", d))
       if (inherits(have, "error")) {
         undecided <- c(undecided, sprintf("%s: %s; nothing deleted for this day", d, conditionMessage(have)))
         kept <- kept + length(here)
@@ -770,8 +835,8 @@ hl_book_ack_run <- function(client, work_dir = tempfile("hl_book_ack_"), now = S
           next
         }
         for (i in seq_len(nrow(got))) {
-          keep <- .book_raw_extract(got$body[i], got$run_time[i])
-          if (is.null(keep) || !.book_raw_has(have, got$run_time[i], keep)) {
+          keep <- .book_raw_extract(got$body[i], got$run_time[i], .book_expect_of(expect, got$run_time[i]))
+          if (!.book_raw_ok(have, got$run_time[i], got$body[i], keep)) {
             undecided <- c(undecided, sprintf("%s: no raw line identical to the D1 row is on Hugging Face; run kept", got$run_time[i]))
             hold <- c(hold, got$run_time[i])
           }

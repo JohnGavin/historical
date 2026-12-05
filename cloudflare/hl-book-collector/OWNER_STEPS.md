@@ -75,15 +75,15 @@ Dashboard first; the Wrangler command (inside `nix shell nixpkgs#wrangler`) is o
 11. **Read one header.** In the Console run
     `SELECT substr(body, 1, 700) FROM runs ORDER BY run_time DESC LIMIT 1`.
     Expect `"format":"hl-l2book-v1"`, `"set_source":"fallback"` until `trade_set.json` exists
-    (then `"hf"`), `"snapshots":[0,0,4]`, `"budget":{"limit":50,"overhead":3,"requests":45}`,
+    (then `"hf"`), `"snapshots":[0,0,4]`, `"budget":{"limit":50,"overhead":4,"requests":45}`,
     and replies with `"ok":true`. The three `fetched_at_us` values per market should be
     about 20 seconds apart.
 12. **Worker health.** Dashboard, `hl-book-collector`, Metrics: errors 0, CPU time under
     10 ms, and no "Too many subrequests" message in the logs. If errors appear, the most
     likely cause is a subrequest limit hit; the header's `budget` shows what was planned.
-    (Not yet verified: whether Hugging Face's redirect on the list read counts as a second
-    subrequest. If it does, 16 markets would be 51; the first runs with 15 markets, 48,
-    still fit.)
+    (The list read counts as two subrequests because Hugging Face answers with one redirect,
+    measured 2026-12-05; a run of 15 markets plans 49 of the 50. More than 15 markets lose the
+    coarse snapshot, so the weekly job caps the set at 15.)
 13. **First drain.** GitHub, Actions, "Hyperliquid order-book drain", Run workflow. Expect all
     steps green, then on Hugging Face (dataset `JohnGavin/finance-data`):
     `hyperliquid/perp_l2_book/date=<today>/cf-2.parquet` and

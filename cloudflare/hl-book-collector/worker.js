@@ -12,8 +12,9 @@
 // header of every row records the budget planned, and the tests count the real calls.
 //   requests = SUBREQUEST_OVERHEAD + markets x snapshots
 //   SUBREQUEST_OVERHEAD counts EVERY fetch that is not a snapshot, on the worst path, as one
-//   constant: the market-list read (2: the Hugging Face URL answers with a redirect to a
-//   CDN, and each hop is a subrequest) + the D1 read of the cached list (1, when the list
+//   constant: the market-list read (2: the Hugging Face URL answers with ONE redirect, measured
+//   2026-12-05 with `curl -sIL -o /dev/null -w '%{num_redirects}\n' <TRADE_SET_URL>` = 1, and each
+//   hop is a subrequest) + the D1 read of the cached list (1, when the list
 //   read failed) + the D1 write (1) = 4. It is the same on every path, so a run can never
 //   exceed 50 whichever list was used.
 //   15 markets x 3 snapshots + 4 = 49. More than 15 markets: the coarse snapshot goes first

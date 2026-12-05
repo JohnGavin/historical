@@ -33,7 +33,9 @@ says which one was used.
 
 `requests = 4 (overhead) + markets x snapshots`. The overhead is one constant that counts
 every fetch that is not a snapshot, on the worst path: the market-list read counts 2 (the
-Hugging Face URL answers with a redirect and each hop is a subrequest), the D1 read of the
+Hugging Face URL answers with one redirect, measured 2026-12-05 with
+`curl -sIL -o /dev/null -w '%{num_redirects}\n' <trade_set URL>` (result 1), and each hop is a
+subrequest), the D1 read of the
 cached list 1 (only when the list read failed), the D1 write 1. A D1 query counts as one
 subrequest and a `db.batch()` counts as one (D1 limits page, read 2026-11-30). The constants
 (`SUBREQUEST_LIMIT`, `SUBREQUEST_OVERHEAD`, `SNAPSHOTS`, `MIN_SNAPSHOTS`) are in `worker.js`
@@ -59,7 +61,7 @@ about 20 MB a day before deletion against 500 MB a database.
 
 ## Committed file hash
 
-sha256 of `worker.js`: `18d07950c55ef24d62ab379a7a76894b63e189b3fb362d385b097d1b68a9f568`
+sha256 of `worker.js`: `8ab0265be4765a258a46aae612eef4f09d9cbfb559197e6b0071b7d20674d6cf`
 
 Recompute after any edit (macOS; on Linux use `sha256sum`) and update the line above:
 
