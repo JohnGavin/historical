@@ -12,8 +12,8 @@
 #     * a market JOINS on entering the top HL_TS_JOIN_RANK (the top-N of hl_liquid_set);
 #     * a market LEAVES after HL_TS_LEAVE_WEEKS consecutive weekly reads outside the top
 #       HL_TS_LEAVE_RANK; a strategy leg never leaves;
-#     * the set holds at most HL_TS_CAP markets (16 x 3 snapshots + 2 = 50 requests, the free
-#       Worker limit). At the cap the strategy legs are kept first; the remaining slots go to the
+#     * the set holds at most HL_TS_CAP markets (15 x 3 snapshots + at most 4 other requests = 49, under
+#       the free Worker limit of 50). At the cap the strategy legs are kept first; the remaining slots go to the
 #       members and candidates ranked by 30-day median traded value, so a holdover is displaced
 #       by a stronger newcomer only when the cap binds. If the legs alone exceed the cap, that is
 #       an owner decision: exit 3, nothing written.
@@ -59,7 +59,10 @@ source(.ts_find("scripts", "drain_hl_ctx_kv.R"))
 # The ranking: one home.
 source(.ts_find("R", "hl_cob_inputs.R"))
 
-HL_TS_CAP <- 16L            # |L| at most: 16 x 3 snapshots + 2 requests = 50, the free Worker limit
+# |L| at most. A Worker run makes 2 non-snapshot requests (trade-set read, D1 write), 3 when the
+# read failed (a D1 read too), and a Hugging Face redirect may count as one more: at most 4.
+# 15 x 3 snapshots + 4 = 49, under the free Worker limit of 50 (16 x 3 + 4 = 52 would not fit).
+HL_TS_CAP <- 15L
 HL_TS_LEAVE_RANK <- 15L     # a member is "outside" when its rank is worse than this
 HL_TS_LEAVE_WEEKS <- 4L     # consecutive weekly reads outside before a member leaves
 HL_TS_VERSION <- 1L
