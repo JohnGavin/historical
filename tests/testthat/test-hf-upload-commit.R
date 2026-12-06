@@ -126,6 +126,28 @@ test_that("it fails closed: wrong repo, undeclared visibility, a file outside hy
   expect_equal(.uploads(s), 0L)                                          # none of those uploaded anything
 })
 
+test_that("HD_HF_ALLOW_EXACT admits exactly the named root file, and nothing else outside hyperliquid/ (#877)", {
+  s <- .setup()
+  d <- .stage(c("crypto_daily.parquet"))
+  # unset: the root file is refused, as before
+  expect_equal(.run(d)$status, 1L)
+  expect_equal(.uploads(s), 0L)
+  # set: that one file goes up and reads back identical
+  withr::local_envvar(HD_HF_ALLOW_EXACT = "crypto_daily.parquet")
+  r <- .run(d)
+  expect_equal(r$status, 0L, info = r$out)
+  expect_equal(.uploads(s), 1L)
+  expect_identical(readLines(file.path(s$remote, "crypto_daily.parquet")), readLines(file.path(d, "crypto_daily.parquet")))
+  # set: any other file outside hyperliquid/ is still refused, with or without the named one
+  d2 <- .stage(c("crypto_daily.parquet", "other.parquet"))
+  r2 <- .run(d2)
+  expect_equal(r2$status, 1L)
+  expect_match(r2$out, "'other.parquet' is not under hyperliquid/", fixed = TRUE)
+  d3 <- .stage(c("sub/crypto_daily.parquet"))
+  expect_equal(.run(d3)$status, 1L)                                      # exact name, not a suffix
+  expect_equal(.uploads(s), 1L)
+})
+
 test_that("a private or unreachable dataset is not published to", {
   s <- .setup()
   d <- .stage()

@@ -1,0 +1,183 @@
+name: Crypto daily bars
+
+# Once a day: refresh crypto_daily.parquet in the public Hugging Face dataset (#877). Its newest bar
+# had stopped at 2026-04-12 because nothing ever ran its producer on a schedule. The laptop is
+# never involved.
+#   scripts/crypto_daily.R download   the published file (public read, no token); exit 3 if it is
+#                                     missing or unreadable: the table is never built from nothing
+#   scripts/crypto_daily.R fetch      Yahoo daily bars for every ticker IN the published file, from
+#                                     its newest day less 7 days, merged on (ticker, date); writes
+#                                     the new file only when a bar is new or restated
+#   scripts/crypto_daily.R guard      old vs new: no ticker lost, no fewer rows, newest date not
+#                                     earlier, earliest not later, no old date lost, same columns
+#                                     and types; any violation = exit 1 and nothing is published
+#   scripts/hf_upload_commit.sh       the one file in ONE commit, read back identical
+#
+# One ticker must never block the others. A ticker whose request fails three times is SKIPPED:
+# its published rows are unchanged, the others are merged under the same guard, and the fetch step
+# exits 3 naming it. Each step records its exit code and the last step fails the job with the
+# worst one, so a run that skipped a ticker still shows as failed although the others were
+# published (same pattern as hl-1m.yml). A ticker that no longer exists on Yahoo fails every day
+# until the owner decides what to do with it; the published file is the only ticker list.
+# What still publishes nothing (exit 3): no usable published file, nothing fetched at all.
+#
+# Why daily, and why a fetch of days not years: the Yahoo daily chart is one request per ticker
+# for any range, so the run is about 14 requests; asking only from the newest published day less
+# 7 days keeps the published history untouched (an unchanged overlap bar keeps its old row).
+#
+# Secret: HF_TOKEN (write access to the dataset; only the publish step sees it).
+# Every action is pinned by full commit SHA (external-code rule); the tag is in the comment.
+
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Two runs must never overlap (both would publish the same file).
+concurrency:
+  group: crypto-daily
+  cancel-in-progress: false
+
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HD_HF_REPO: JohnGavin/finance-data
+      HD_HF_REPO_VISIBILITY: public
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      # Presence only. The comparison with '' yields true/false, so no secret value
+      # enters this step's environment.
+      - name: Preflight, secrets configured
+        env:
+          HAS_HF_TOKEN: ${{ secrets.HF_TOKEN != '' }}
+        run: |
+          if [ "$HAS_HF_TOKEN" != "true" ]; then
+            echo "::error::not configured (exit 3): repository secret HF_TOKEN is missing."
+            exit 3
+          fi
+          echo "HF_TOKEN is configured."
+
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+        with:
+          r-version: '4.4'
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev libuv1-dev
+
+      - name: Install R dependencies
+        shell: Rscript {0}
+        run: |
+          # setup-r exports RSPM: binary packages for this runner (source builds of arrow
+          # take about an hour; see data-poll.yml).
+          repos <- Sys.getenv("RSPM", unset = "")
+          if (!nzchar(repos)) repos <- "https://cloud.r-project.org"
+          need <- c("arrow", "dplyr", "cli", "httr2", "jsonlite", "rlang", "here")
+          install.packages(need, repos = repos)
+          missing <- need[!need %in% rownames(installed.packages())]
+          if (length(missing) > 0L) stop("Failed to install: ", paste(missing, collapse = ", "))
+
+      - name: Install the Hugging Face CLI (pinned)
+        run: |
+          pip install --quiet 'huggingface_hub==2.4.0'
+          hf upload --help > /dev/null
+
+      # Public read: no token. Exit 3 (and the job fails) when the file is missing or unreadable.
+      - name: Download the published file
+        run: Rscript scripts/crypto_daily.R download --out=crypto_pub/crypto_daily.parquet
+
+      # Records its exit code and exits 0: the tickers that were fetched are still guarded and
+      # published; the verdict step fails the job with the worst code.
+      - name: Fetch the new daily bars
+        id: fetch
+        run: |
+          set +e
+          Rscript scripts/crypto_daily.R fetch --published=crypto_pub/crypto_daily.parquet --out=crypto_new/crypto_daily.parquet
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "fetch exit code: $code"
+          if [ "$code" != "0" ]; then
+            echo "::warning::the fetch exit code was $code: the tickers that were fetched are still published; see the skipped tickers above."
+          fi
+          exit 0
+
+      # Public data only, no token. Nothing to guard when the fetch wrote no file (no change, or
+      # nothing fetched: the fetch code already says which).
+      - name: Guard, the new file must not lose history
+        id: guard
+        run: |
+          set +e
+          if [ ! -f crypto_new/crypto_daily.parquet ]; then
+            echo "No new file: nothing to guard or publish."
+            echo "code=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          Rscript scripts/crypto_daily.R guard --old=crypto_pub/crypto_daily.parquet --new=crypto_new/crypto_daily.parquet
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "guard exit code: $code"
+          exit 0
+
+      # The only step that sees HF_TOKEN.
+      - name: Publish to Hugging Face (one commit)
+        id: upload
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HD_HF_ALLOW_EXACT: crypto_daily.parquet
+          GUARD: ${{ steps.guard.outputs.code }}
+        run: |
+          set +e
+          if [ "$GUARD" != "0" ]; then
+            echo "The guard did not pass (code ${GUARD:-unknown}): nothing is published."
+            echo "code=3" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ ! -f crypto_new/crypto_daily.parquet ]; then
+            echo "Nothing to publish: the published file already holds these bars."
+            echo "code=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir -p hf_stage
+          cp crypto_new/crypto_daily.parquet hf_stage/crypto_daily.parquet
+          bash scripts/hf_upload_commit.sh hf_stage "data: crypto daily bars $(date -u +%Y-%m-%d) (Refs #877)"
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "upload exit code: $code"
+          exit 0
+
+      # A recovery copy of what was staged (public data only), kept 14 days, whatever happened.
+      - name: Keep the new file as an artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: crypto-daily-${{ github.run_id }}
+          path: crypto_new
+          retention-days: 14
+          if-no-files-found: ignore
+
+      # The last step: fails the job with the worst code (1 FAIL outranks 3 INDETERMINATE), so a
+      # run that skipped a ticker still shows as failed although the others were published.
+      - name: Verdict
+        if: always()
+        env:
+          FETCH: ${{ steps.fetch.outputs.code }}
+          GUARD: ${{ steps.guard.outputs.code }}
+          UPLOAD: ${{ steps.upload.outputs.code }}
+        run: |
+          echo "fetch=${FETCH:-unknown} guard=${GUARD:-unknown} upload=${UPLOAD:-unknown}"
+          worst=0
+          for c in "${FETCH:-3}" "${GUARD:-3}" "${UPLOAD:-3}"; do
+            if [ "$c" = "1" ]; then worst=1; fi
+            if [ "$c" != "0" ] && [ "$c" != "1" ] && [ "$worst" -eq 0 ]; then worst=3; fi
+          done
+          if [ "$worst" -ne 0 ]; then
+            echo "::error::crypto-daily did not pass (worst exit code $worst: 1 = FAIL, 3 = INDETERMINATE). See the steps above."
+          fi
+          exit "$worst"

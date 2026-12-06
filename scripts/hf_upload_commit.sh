@@ -10,7 +10,8 @@
 #   * the repo is exactly JohnGavin/finance-data (HD_HF_REPO, if set, must equal it)
 #   * HD_HF_REPO_VISIBILITY=public is declared, and an unauthenticated request to the
 #     dataset's API page succeeds (a private dataset answers 401/404)
-#   * every file in the folder lies under hyperliquid/, and none is a symlink, .tmp or .part
+#   * every file in the folder lies under hyperliquid/ (or is named exactly in HD_HF_ALLOW_EXACT,
+#     unset by default), and none is a symlink, .tmp or .part
 #   * the `hf` CLI and HF_TOKEN are present (a cached login is NOT accepted: this is for CI)
 #
 # Unlike scripts/upload_hf.sh, a missing tool or token is NEVER exit 0.
@@ -63,7 +64,18 @@ while IFS= read -r f; do
   rel="${f#"$DIR"/}"
   case "$rel" in
     "$REQUIRED_PREFIX"*) ;;
-    *) say "REFUSED: '$rel' is not under $REQUIRED_PREFIX"; exit 1 ;;
+    *)
+      # HD_HF_ALLOW_EXACT: space-separated file names (exact, relative) that may also be
+      # uploaded; the daily crypto job sets it to crypto_daily.parquet (#877). Unset = none.
+      allowed=0
+      for name in ${HD_HF_ALLOW_EXACT:-}; do
+        [ "$rel" = "$name" ] && allowed=1
+      done
+      if [ "$allowed" -ne 1 ]; then
+        say "REFUSED: '$rel' is not under $REQUIRED_PREFIX"
+        exit 1
+      fi
+      ;;
   esac
   case "$rel" in
     *..*|*.tmp|*.part) say "REFUSED: '$rel' is not an upload candidate"; exit 1 ;;
