@@ -85,6 +85,12 @@
   is.character(x) && length(x) == 1L && !is.na(x) && nzchar(trimws(x))
 }
 
+# Single non-blank string on ONE line (no CR / LF): a sealed free-text field
+# must not carry a line break, which would blur the seal's line-based layout.
+.adm_oneline_string <- function(x) {
+  .adm_nonempty_string(x) && !grepl("[\r\n]", x)
+}
+
 # One home for the two admission-gate patterns (#587). The writer and the S51
 # gate (R/strategy_verdict.R) both call the exported validators below.
 .ADM_KILL_BAD_RE <- "underperform|sharpe|drawdown|[0-9]+ years? of"
@@ -95,6 +101,18 @@
 # dbplyr is not a dependency of this package.
 .adm_resolve_run <- function(con, run_id) {
   if (is.null(con) || !.adm_nonempty_string(run_id)) return(NULL)
+  has_table <- DBI::dbGetQuery(
+    con,
+    paste0("SELECT COUNT(*) AS n FROM information_schema.tables ",
+           "WHERE table_schema = ? AND table_name = ?"),
+    params = list("bt", "run")
+  )$n
+  if (!isTRUE(has_table > 0)) {
+    cli::cli_abort(c(
+      "x" = "The registry connection {.arg con} has no {.code bt.run} table.",
+      "i" = "{.arg falsification_run_id} cannot be resolved; pass a registry opened with {.fn hd_registry_open}."
+    ))
+  }
   DBI::dbGetQuery(
     con,
     "SELECT run_uuid, strategy_id, pipeline_version FROM bt.run WHERE run_uuid = ?",
@@ -206,12 +224,13 @@ hd_admission_c1_ok <- function(status, run_id, strategy, runs = NULL) {
 #' @param mechanism Character. REQUIRED. One line stating the economic
 #'   mechanism, ending with a source token: `[doi:...]`, `[#nnn]` (an issue)
 #'   or `[wiki:...]` (a wiki page). A mechanism with no source aborts.
-#' @param counterparty Character. REQUIRED (NA or empty aborts). Who is
-#'   expected to be on the other side of this trade, and why they are willing
-#'   to give up the edge (#902 row 5 -- "If I can't name the mechanism and the
-#'   counterparty, I don't have an edge"; #587 -- why is this account paid,
-#'   and not a bank or a fund?).
-#' @param kill_criterion Character. REQUIRED (NA or empty aborts). An
+#' @param counterparty Character, one line. REQUIRED (NA, empty or a line
+#'   break aborts). Who is on the other side of the trade, and why this
+#'   strategy, rather than a larger participant, earns the return (#902 row 5
+#'   -- "If I can't name the mechanism and the counterparty, I don't have an
+#'   edge"; #587).
+#' @param kill_criterion Character, one line. REQUIRED (NA, empty or a line
+#'   break aborts). An
 #'   observable condition under which this strategy is withdrawn, stated
 #'   BEFORE admission (#902 row 9). A returns-based rule (matching
 #'   `underperform`, `sharpe`, `drawdown` or `N years of`, case-insensitive)
@@ -223,8 +242,8 @@ hd_admission_c1_ok <- function(status, run_id, strategy, runs = NULL) {
 #'   a `bt.run` row with `pipeline_version = "falsification"` for the same
 #'   strategy (C1). The status is NOT part of the seal: it moves, and each
 #'   move is a new row recorded with `revises = TRUE`.
-#' @param combination_rule Character or `NA_character_` (default). How this
-#'   strategy would be combined with the others. Sealed.
+#' @param combination_rule Character scalar on one line, or `NA_character_`
+#'   (default). How this strategy would be combined with the others. Sealed.
 #' @param falsification_run_id Character or `NA_character_` (default). The
 #'   `bt.run.run_uuid` that supports a `mechanism_status` other than
 #'   `"untested"`.
@@ -325,16 +344,16 @@ hd_admission_preregister <- function(
       "i" = "Got {.val {if (missing(mechanism)) NA_character_ else mechanism}}."
     ))
   }
-  if (!.adm_nonempty_string(counterparty)) {
+  if (!.adm_oneline_string(counterparty)) {
     cli::cli_abort(c(
-      "x" = "{.arg counterparty} must be a non-empty character string.",
-      "i" = "Name who is on the other side and why they give up the edge (#587).",
+      "x" = "{.arg counterparty} must be a non-empty character string on one line.",
+      "i" = "Name who is on the other side and why this strategy earns the return (#587).",
       "i" = "Got {.val {counterparty}}."
     ))
   }
-  if (!.adm_nonempty_string(kill_criterion)) {
+  if (!.adm_oneline_string(kill_criterion)) {
     cli::cli_abort(c(
-      "x" = "{.arg kill_criterion} must be a non-empty character string.",
+      "x" = "{.arg kill_criterion} must be a non-empty character string on one line.",
       "i" = "State an observable condition for withdrawing the strategy, BEFORE admission.",
       "i" = "Got {.val {kill_criterion}}."
     ))
@@ -348,9 +367,10 @@ hd_admission_preregister <- function(
       "i" = "Got {.val {kill_criterion}}."
     ))
   }
-  if (!is.na(combination_rule) && !.adm_nonempty_string(combination_rule)) {
+  if (length(combination_rule) != 1L ||
+      (!is.na(combination_rule) && !.adm_oneline_string(combination_rule))) {
     cli::cli_abort(c(
-      "x" = "{.arg combination_rule} must be NA or a non-empty character string.",
+      "x" = "{.arg combination_rule} must be NA or a non-empty character string on one line.",
       "i" = "Got {.val {combination_rule}}."
     ))
   }

@@ -31,7 +31,9 @@ plan_strategy_verdict <- function() {
     # The research log is read inside the body (targets does not track it), so
     # the cue stays "always". `runs = NULL`: nothing can leave "untested" until
     # a falsification-run writer exists (#587 C1), and a status that did would
-    # be INDETERMINATE here, never a pass.
+    # be INDETERMINATE here, never a pass. `runs` MUST be wired from `bt.run` in
+    # the SAME PR that adds the first falsification-run writer: until then a
+    # legitimate non-`untested` admission row would make S51 INDETERMINATE.
     targets::tar_target(qa_strategy_register, {
       verdict_tbl <- check_strategy_register(dplyr::bind_rows(
         build_strategy_register_table(strategy_verdict, strategy_register),
@@ -40,10 +42,10 @@ plan_strategy_verdict <- function() {
       ))
       s <- attr(verdict_tbl, "summary")
       cli::cli_inform(c("v" = paste0(
-        "qa_strategy_register: S51 passed -- ", s[["pass"]], " pass / ",
-        s[["fail"]], " fail / ", s[["indeterminate"]], " indeterminate; ",
-        s[["examined"]], " strateg", ifelse(s[["examined"]] == 1L, "y", "ies"),
-        " examined"
+        "qa_strategy_register: S51 passed -- register strategies: ",
+        s[["strategies_pass"]], " pass / ", s[["strategies_fail"]], " fail; ",
+        "admission groups: ", s[["admission_pass"]], " pass / ",
+        s[["admission_fail"]], " fail; ", s[["indeterminate"]], " indeterminate"
       )))
       verdict_tbl
     }, cue = targets::tar_cue(mode = "always"))

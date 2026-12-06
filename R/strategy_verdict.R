@@ -316,11 +316,23 @@ check_strategy_register <- function(verdict_tbl) {
   n_pass <- sum(v == "PASS"); n_fail <- sum(v == "FAIL")
   n_ind <- sum(v == "INDETERMINATE")
   examined <- n_pass + n_fail
+  # Register rows and admission rows are different things: count them apart.
+  is_adm <- if ("scope" %in% names(verdict_tbl)) {
+    !is.na(verdict_tbl$scope) & verdict_tbl$scope == "admission"
+  } else {
+    rep(FALSE, length(v))
+  }
+  s_pass <- sum(v == "PASS" & !is_adm); s_fail <- sum(v == "FAIL" & !is_adm)
+  a_pass <- sum(v == "PASS" & is_adm);  a_fail <- sum(v == "FAIL" & is_adm)
   summary <- vapply(c(pass = n_pass, fail = n_fail, indeterminate = n_ind,
-                      examined = examined), as.integer, integer(1))
-  head_line <- sprintf("%d pass, %d fail, %d indeterminate; %d strateg%s examined",
-                       n_pass, n_fail, n_ind, examined,
-                       ifelse(examined == 1L, "y", "ies"))
+                      examined = examined,
+                      strategies_pass = s_pass, strategies_fail = s_fail,
+                      admission_pass = a_pass, admission_fail = a_fail),
+                    as.integer, integer(1))
+  head_line <- sprintf(
+    "%d pass, %d fail, %d indeterminate; %d row%s examined (register strategies: %d pass / %d fail; admission groups: %d pass / %d fail)",
+    n_pass, n_fail, n_ind, examined, ifelse(examined == 1L, "", "s"),
+    s_pass, s_fail, a_pass, a_fail)
   bad <- verdict_tbl[v %in% c("FAIL", "INDETERMINATE"), , drop = FALSE]
   bad_msgs <- gsub("}", "}}", gsub("{", "{{", sprintf(
     "  %s: %s", ifelse(is.na(bad$strategy_id), "(none)", bad$strategy_id),
@@ -358,6 +370,18 @@ check_strategy_register <- function(verdict_tbl) {
 #
 # No file-stamp-vs-timestamp guard: file stamps are local time, truncated and
 # written after the row, so such a guard would fail honest rows.
+#
+# Trust limit (accepted residual risk). The `timestamp` of a counted row and the
+# `sealed_at` of an admission row are supplied by the caller and are NOT part of
+# any seal hash, so this gate orders rows by values a deliberate actor could
+# backdate. It catches an honest omission or a wrong order, not forgery. A later
+# change adds a one-off branch check comparing new rows' timestamps with their
+# commit dates.
+#
+# A row is an admission only when it carries kind "strategy_admission" AND status
+# "proposed"; a counted-status row with that kind is a trial like any other.
+# Register rows (b): the hypothesis_uuid must resolve to a NON-admission row whose
+# predictor EQUALS the register strategy_id (exact, case-sensitive match).
 
 # Fixed UTC literal; later than the newest research-log row at the time it was
 # set (2026-11-30 10:37:12 UTC). Passed to the table builder as an argument so
@@ -403,16 +427,21 @@ S51_LEGACY_IDS <- c(
 #' @param runs `NULL` or the `bt.run` rows (`run_uuid`, `strategy_id`,
 #'   `pipeline_version`) used to resolve C1.
 #' @return Tibble: strategy_id, verdict, detail (the shape of
-#'   [build_strategy_register_table()], so the two can be row-bound).
+#'   [build_strategy_register_table()], so the two can be row-bound) plus
+#'   `scope = "admission"`, which lets [check_strategy_register()] count the
+#'   admission rows apart from the register rows.
 #' @noRd
 build_admission_gate_table <- function(register, hypotheses,
                                        gate = S51_ADMISSION_GATE_UTC,
                                        legacy_ids = S51_LEGACY_IDS,
                                        runs = NULL) {
+  # `scope` lets check_strategy_register() count admission rows apart from
+  # register rows.
   row1 <- function(id, verdict, detail) {
-    tibble::tibble(strategy_id = id, verdict = verdict, detail = detail)
+    tibble::tibble(strategy_id = id, verdict = verdict, detail = detail,
+                   scope = "admission")
   }
-  ok_h <- is.data.frame(hypotheses) && all(.S51_HYP_COLS %in% names(hypotheses))
+  ok_h <-is.data.frame(hypotheses) && all(.S51_HYP_COLS %in% names(hypotheses))
   ok_r <- is.data.frame(register) &&
     all(c("strategy_id", "hypothesis_uuid") %in% names(register))
   ok_g <- inherits(gate, "POSIXct") && length(gate) == 1L && !is.na(gate)
@@ -430,13 +459,18 @@ build_admission_gate_table <- function(register, hypotheses,
   field <- function(parsed, name) {
     vapply(parsed, function(x) {
       v <- if (is.null(x)) NULL else x[[name]]
-      if (is.null(v) || length(v) == 0L || is.na(v[[1L]])) NA_character_
+      # A list (array / nested object) is not a scalar field: NA, never a crash.
+      if (is.null(v) || length(v) == 0L || is.list(v) || is.na(v[[1L]])) NA_character_
       else as.character(v[[1L]])
     }, character(1))
   }
   parsed <- lapply(as.character(h$extra_json), parse1)
   kind <- field(parsed, "kind")
-  is_adm <- !is.na(kind) & kind == "strategy_admission"
+  # An admission row is a PRE-REGISTRATION: the kind AND status "proposed" (the
+  # same rule as hd_strategy_spec_trial_count()). A row with the kind but a
+  # counted status is a trial, so it counts and is gated like any other.
+  is_adm <- !is.na(kind) & kind == "strategy_admission" &
+    !is.na(h$status) & h$status == "proposed"
   gkey <- paste(ifelse(is.na(h$economic_claim), "<NA>", h$economic_claim),
                 ifelse(is.na(h$predictor), "<NA>", h$predictor), sep = "\x1f")
 
@@ -488,7 +522,8 @@ build_admission_gate_table <- function(register, hypotheses,
   }
 
   first_counted_of <- function(key) {
-    idx <- which(gkey == key & !is_adm & h$status %in% S51_COUNTED_STATUSES &
+    # Every counted-status row, whatever its kind.
+    idx <- which(gkey == key & h$status %in% S51_COUNTED_STATUSES &
                    !is.na(h$timestamp))
     if (length(idx) == 0L) as.POSIXct(NA) else min(h$timestamp[idx])
   }
@@ -496,7 +531,7 @@ build_admission_gate_table <- function(register, hypotheses,
   out <- list()
 
   # ---- (a) research-log groups first counted after the gate ----
-  counted_no_ts <- !is_adm & h$status %in% S51_COUNTED_STATUSES & is.na(h$timestamp)
+  counted_no_ts <- h$status %in% S51_COUNTED_STATUSES & is.na(h$timestamp)
   if (any(counted_no_ts)) {
     out[[length(out) + 1L]] <- row1(
       NA_character_, "INDETERMINATE",
@@ -522,10 +557,24 @@ build_admission_gate_table <- function(register, hypotheses,
         label, "FAIL", "non-legacy register row has no hypothesis_uuid")
       next
     }
-    hit <- which(h$uuid == u)[1L]
-    if (is.na(hit)) {
+    hit_any <- which(h$uuid == u)[1L]
+    hit <- which(h$uuid == u & !is_adm)[1L]
+    if (is.na(hit_any)) {
       out[[length(out) + 1L]] <- row1(
         label, "FAIL", "hypothesis_uuid does not resolve to a research-log row")
+      next
+    }
+    if (is.na(hit)) {
+      out[[length(out) + 1L]] <- row1(
+        label, "FAIL",
+        "hypothesis_uuid resolves to an admission row, not to a tested hypothesis")
+      next
+    }
+    # Exact match: the group's predictor must be this register strategy_id.
+    if (is.na(h$predictor[hit]) || h$predictor[hit] != id) {
+      out[[length(out) + 1L]] <- row1(
+        label, "FAIL",
+        "hypothesis_uuid resolves to a group whose predictor is not this strategy_id")
       next
     }
     st <- admission_state(h$predictor[hit], first_counted_of(gkey[hit]))
@@ -534,7 +583,7 @@ build_admission_gate_table <- function(register, hypotheses,
 
   if (length(out) == 0L) {
     return(tibble::tibble(strategy_id = character(), verdict = character(),
-                          detail = character()))
+                          detail = character(), scope = character()))
   }
   dplyr::bind_rows(out)
 }

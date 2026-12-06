@@ -51,13 +51,14 @@ Missing list elements are stored as \code{NA}.}
 mechanism, ending with a source token: \verb{[doi:...]}, \verb{[#nnn]} (an issue)
 or \verb{[wiki:...]} (a wiki page). A mechanism with no source aborts.}
 
-\item{counterparty}{Character. REQUIRED (NA or empty aborts). Who is
-expected to be on the other side of this trade, and why they are willing
-to give up the edge (#902 row 5 -- "If I can't name the mechanism and the
-counterparty, I don't have an edge"; #587 -- why is this account paid,
-and not a bank or a fund?).}
+\item{counterparty}{Character, one line. REQUIRED (NA, empty or a line
+break aborts). Who is on the other side of the trade, and why this
+strategy, rather than a larger participant, earns the return (#902 row 5
+-- "If I can't name the mechanism and the counterparty, I don't have an
+edge"; #587).}
 
-\item{kill_criterion}{Character. REQUIRED (NA or empty aborts). An
+\item{kill_criterion}{Character, one line. REQUIRED (NA, empty or a line
+break aborts). An
 observable condition under which this strategy is withdrawn, stated
 BEFORE admission (#902 row 9). A returns-based rule (matching
 \code{underperform}, \code{sharpe}, \code{drawdown} or \verb{N years of}, case-insensitive)
@@ -71,8 +72,8 @@ a \code{bt.run} row with \code{pipeline_version = "falsification"} for the same
 strategy (C1). The status is NOT part of the seal: it moves, and each
 move is a new row recorded with \code{revises = TRUE}.}
 
-\item{combination_rule}{Character or \code{NA_character_} (default). How this
-strategy would be combined with the others. Sealed.}
+\item{combination_rule}{Character scalar on one line, or \code{NA_character_}
+(default). How this strategy would be combined with the others. Sealed.}
 
 \item{falsification_run_id}{Character or \code{NA_character_} (default). The
 \code{bt.run.run_uuid} that supports a \code{mechanism_status} other than

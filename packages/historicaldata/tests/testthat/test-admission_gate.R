@@ -297,3 +297,47 @@ test_that("validators agree with the writer", {
   expect_false(hd_admission_c1_ok("confirmed", "r1", "t", runs))
   expect_false(hd_admission_c1_ok("confirmed", NA, "s", runs))
 })
+
+# ---- 7. review round 1: input hygiene ---------------------------------------
+
+test_that("a nested sealed field fails verification instead of crashing", {
+  d <- .ag_dir()
+  .ag_prereg(d)
+  rows <- .ag_tamper(.ag_raw(d), "counterparty", list(a = list(1, 2)))
+  expect_error(hd_rlog_seal_verify(rows, strict = TRUE), "no longer match")
+  rows2 <- .ag_tamper(.ag_raw(d), "kill_criterion", list("x", "y"))
+  expect_error(hd_rlog_seal_verify(rows2, strict = TRUE), "no longer match")
+})
+
+test_that("a line break in counterparty, kill_criterion or combination_rule aborts", {
+  d <- .ag_dir()
+  expect_error(.ag_prereg(d, counterparty = "a\nb"), "counterparty")
+  expect_error(.ag_prereg(d, kill_criterion = "the VIX closes\nabove 35"),
+               "kill_criterion")
+  expect_error(.ag_prereg(d, combination_rule = "equal\r\nweight"),
+               "combination_rule")
+  expect_equal(nrow(hd_admission_read(base_dir = d)), 0L)
+})
+
+test_that("a vector combination_rule aborts with a clear message", {
+  d <- .ag_dir()
+  expect_error(.ag_prereg(d, combination_rule = c("a", "b")),
+               "must be NA or a non-empty character string")
+  expect_error(.ag_prereg(d, combination_rule = c(NA_character_, NA_character_)),
+               "must be NA or a non-empty character string")
+  expect_equal(nrow(hd_admission_read(base_dir = d)), 0L)
+})
+
+test_that("a connection without bt.run gives a clear error", {
+  skip_if_not_installed("DBI")
+  skip_if_not_installed("duckdb")
+  con <- DBI::dbConnect(duckdb::duckdb(), ":memory:")
+  withr::defer(DBI::dbDisconnect(con, shutdown = TRUE))
+  d <- .ag_dir()
+  expect_error(
+    .ag_prereg(d, mechanism_status = "confirmed",
+               falsification_run_id = "r1", con = con),
+    "has no .*bt\\.run.* table"
+  )
+  expect_equal(nrow(hd_admission_read(base_dir = d)), 0L)
+})

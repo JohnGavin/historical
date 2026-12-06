@@ -167,10 +167,27 @@ test_that("a store holding only admission rows has K = 0", {
       timestamp      = as.POSIXct("2026-02-01", tz = "UTC"),
       economic_claim = "c-only",
       predictor      = "p-only",
-      status         = "testing",
+      status         = "proposed",
       extra_json     = '{"kind":"strategy_admission"}'
     ),
     base_dir = d
   ))
   expect_equal(hd_strategy_spec_trial_count(base_dir = d), 0L)
+})
+
+test_that("a counted-status row carrying the admission kind still counts (review round 1)", {
+  d <- .st_tmp_dir()
+  suppressMessages(hd_rlog_append(
+    "hypotheses",
+    tibble::tibble(
+      uuid           = hd_rlog_uuid(),
+      timestamp      = as.POSIXct("2026-02-01", tz = "UTC"),
+      economic_claim = "c-only",
+      predictor      = "p-only",
+      status         = "testing",
+      extra_json     = '{"kind":"strategy_admission"}'
+    ),
+    base_dir = d
+  ))
+  expect_equal(hd_strategy_spec_trial_count(base_dir = d), 1L)
 })

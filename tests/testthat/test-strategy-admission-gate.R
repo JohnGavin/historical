@@ -30,12 +30,13 @@ new_dir <- function() {
   d
 }
 
-log_row <- function(d, claim, predictor, status, ts, uuid = hd_rlog_uuid()) {
+log_row <- function(d, claim, predictor, status, ts, uuid = hd_rlog_uuid(),
+                    extra_json = NULL) {
+  row <- tibble::tibble(uuid = uuid, timestamp = ts, economic_claim = claim,
+                        predictor = predictor, status = status)
+  if (!is.null(extra_json)) row$extra_json <- extra_json
   suppressMessages(suppressWarnings(hd_rlog_append(
-    "hypotheses",
-    tibble::tibble(uuid = uuid, timestamp = ts, economic_claim = claim,
-                   predictor = predictor, status = status),
-    base_dir = d
+    "hypotheses", row, base_dir = d
   )))
   invisible(uuid)
 }
@@ -184,6 +185,57 @@ test_that("a mechanism_status beyond untested needs a resolvable falsification r
                class = "qa_s51_fail")
 })
 
+test_that("a counted row carrying the admission kind still counts in K and is gated", {
+  d <- new_dir()
+  log_row(d, "claim-a", "strat_a", "testing", t_after(),
+          extra_json = '{"kind":"strategy_admission"}')
+  # K: only a `proposed` admission row is a pre-registration, not a trial
+  expect_identical(hd_strategy_spec_trial_count(base_dir = d), 1L)
+  # S51: the row is the group's first counted row, so the group needs an admission
+  expect_error(run_gate(reg(character(), character()), hyp(d)),
+               class = "qa_s51_fail")
+})
+
+test_that("a proposed admission row is still not a trial", {
+  d <- new_dir()
+  admit(d, "strat_a")
+  expect_identical(hd_strategy_spec_trial_count(base_dir = d), 0L)
+})
+
+test_that("nested extra_json is a FAIL, not a crash", {
+  d <- new_dir()
+  admit(d, "strat_a")
+  log_row(d, "claim-a", "strat_a", "refuted", t_after(),
+          extra_json = '{"kind":{"a":[1,2]}}')
+  h <- hyp(d)
+  expect_no_error(build_admission_gate_table(reg(character(), character()), h,
+                                             gate = gate))
+  # a sealed field rewritten as a nested value no longer verifies
+  i <- which(grepl("strategy_admission", h$extra_json, fixed = TRUE))
+  h$extra_json[i] <- sub('"counterparty":"[^"]*"',
+                         '"counterparty":{"a":[1,2]}', h$extra_json[i])
+  expect_error(run_gate(reg(character(), character()), h), class = "qa_s51_fail")
+})
+
+test_that("the summary reports strategies and admission groups separately", {
+  d <- new_dir()
+  admit(d, "strat_a")
+  log_row(d, "claim-a", "strat_a", "refuted", t_after())
+  tbl <- dplyr::bind_rows(
+    tibble::tibble(strategy_id = c("x", "y"), verdict = "PASS", detail = "registered"),
+    build_admission_gate_table(reg(character(), character()), hyp(d), gate = gate)
+  )
+  s <- attr(check_strategy_register(tbl), "summary")
+  expect_identical(s[["strategies_pass"]], 2L)
+  expect_identical(s[["admission_pass"]], 1L)
+  expect_identical(s[["pass"]], 3L)
+})
+
+test_that("the admission seal method literal equals the package constant", {
+  expect_identical(.S51_ADMISSION_SEAL_METHOD,
+                   historicaldata:::.HD_SEAL_METHOD_V2_ADMISSION)
+})
+
 # ---- (b) register rows --------------------------------------------------------
 
 test_that("a non-legacy register row without hypothesis_uuid FAILS", {
@@ -201,12 +253,28 @@ test_that("a non-legacy register row whose uuid resolves to nothing FAILS", {
                class = "qa_s51_fail")
 })
 
-test_that("positive control: a non-legacy row pointing at a covered group PASSES", {
+test_that("positive control: a non-legacy row pointing at its own covered group PASSES", {
   d <- new_dir()
   admit(d, "strat_a")
   u <- log_row(d, "claim-a", "strat_a", "refuted", t_after())
-  out <- run_gate(reg("brand_new", u), hyp(d))
+  out <- run_gate(reg("strat_a", u), hyp(d))
   expect_identical(attr(out, "summary")[["fail"]], 0L)
+})
+
+test_that("a register uuid that points at the admission row itself FAILS", {
+  d <- new_dir()
+  admit(d, "strat_a")
+  h <- hyp(d)
+  adm_uuid <- h$uuid[grepl("strategy_admission", h$extra_json, fixed = TRUE)]
+  expect_error(run_gate(reg("strat_a", adm_uuid), h), class = "qa_s51_fail")
+})
+
+test_that("a register uuid that resolves to another strategy's group FAILS", {
+  d <- new_dir()
+  admit(d, "strat_a")
+  u <- log_row(d, "claim-a", "strat_a", "refuted", t_after())
+  # the group is covered, but it is strat_a's, not brand_new's
+  expect_error(run_gate(reg("brand_new", u), hyp(d)), class = "qa_s51_fail")
 })
 
 test_that("a non-legacy row pointing at an uncovered group FAILS", {

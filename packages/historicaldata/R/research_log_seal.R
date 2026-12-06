@@ -78,7 +78,12 @@
 # numbers to 15 significant digits so JSON round trips hash identically.
 .hd_seal_extra_value <- function(parsed, field) {
   v <- if (is.null(parsed)) NULL else parsed[[field]]
-  if (is.null(v) || length(v) == 0L || is.na(v[[1L]])) return("NA")
+  if (is.null(v) || length(v) == 0L) return("NA")
+  # A list (array or nested object) is not a scalar claim field. It hashes as a
+  # fixed sentinel, so a sealed field rewritten as a list fails verification
+  # instead of crashing the audit (or hiding behind its first element).
+  if (is.list(v)) return("<non-scalar>")
+  if (is.na(v[[1L]])) return("NA")
   v <- v[[1L]]
   if (is.numeric(v)) return(format(v, digits = 15L, trim = TRUE))
   trimws(enc2utf8(as.character(v)))
