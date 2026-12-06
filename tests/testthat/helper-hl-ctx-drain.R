@@ -21,7 +21,8 @@
 }
 
 # One Worker value. `replies` = list(list(dex, status, body (raw), offset_s)).
-.hl_kv_value <- function(slot_id, replies, perp_ok = TRUE, collector = "cf-1") {
+.hl_kv_value <- function(slot_id, replies, perp_ok = TRUE, collector = "cf-1",
+                         perp_status = NULL, perp_source = NULL) {
   hdr <- list(
     format = "hl-ctx-v1", collector = collector, slot = .hl_iso(slot_id),
     replies = lapply(replies, function(r) {
@@ -29,7 +30,9 @@
       list(dex = r$dex, fetched_at_us = .hl_us(slot_id, r$offset_s %||% 1), status = r$status,
            ok = r$status == 200L, bytes = length(body))
     }),
-    perp_dexs = list(status = if (perp_ok) 200L else 500L, ok = perp_ok, fetched_at_us = .hl_us(slot_id)),
+    perp_dexs = c(list(status = perp_status %||% (if (perp_ok) 200L else 500L), ok = perp_ok,
+                       fetched_at_us = .hl_us(slot_id)),
+                  if (!is.null(perp_source)) list(source = perp_source)),
     truncated = FALSE)
   bodies <- unlist(lapply(replies, function(r) if (r$status == 200L) r$body else raw(0)))
   c(charToRaw(paste0(jsonlite::toJSON(hdr, auto_unbox = TRUE), "\n")), bodies)

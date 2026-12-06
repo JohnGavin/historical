@@ -180,9 +180,26 @@ hl_drain_doc <- function(header, bodies, collector = HL_DRAIN_COLLECTOR) {
                                   if (ok) "true" else "false", reply_json))
   }
   perp_ok <- isTRUE(header$perp_dexs$ok)
-  line <- sprintf('{"collector":%s,"slot":%s,"perp_dexs_ok":%s,"truncated":%s,"replies":[%s]}',
+  # The perpDexs HTTP status (null when the header has none) and where the exchange list
+  # came from: "live", "cached" (Worker fell back to its last good list), or null (an
+  # older Worker that does not say) (#1113).
+  perp_status <- header$perp_dexs$status
+  perp_status_json <- if (is.numeric(perp_status) && length(perp_status) == 1L && !is.na(perp_status)) {
+    sprintf("%d", as.integer(perp_status))
+  } else {
+    "null"
+  }
+  perp_source <- header$perp_dexs$source
+  perp_source_json <- if (is.character(perp_source) && length(perp_source) == 1L &&
+                          perp_source %in% c("live", "cached")) {
+    .ctx_json_str(perp_source)
+  } else {
+    "null"
+  }
+  line <- sprintf('{"collector":%s,"slot":%s,"perp_dexs_ok":%s,"perp_dexs_status":%s,"perp_dexs_source":%s,"truncated":%s,"replies":[%s]}',
                   .ctx_json_str(collector), .ctx_json_str(header$slot),
                   if (perp_ok) "true" else "false",
+                  perp_status_json, perp_source_json,
                   if (isTRUE(header$truncated)) "true" else "false",
                   paste(entries, collapse = ","))
   list(line = line, frames = frames, n_ok = n_ok, n_failed = length(entries) - n_ok)
