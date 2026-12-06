@@ -320,6 +320,33 @@ crypto_guard_files <- function(old_path, new_path) {
   res
 }
 
+# ── Write ───────────────────────────────────────────────────────────
+# Cast `df` to the published schema and write it. list(ok, why): a cast or write failure is
+# reported (naming the column that cannot be cast), never thrown; no partial file is left.
+.cd_write <- function(df, schema, out_path) {
+  dir.create(dirname(out_path), recursive = TRUE, showWarnings = FALSE)
+  at <- arrow::arrow_table(df)
+  tbl <- tryCatch(at$cast(schema), error = function(e) e)
+  if (inherits(tbl, "error")) {
+    bad <- character()
+    for (f in schema$fields) {
+      one <- tryCatch(at[[f$name]]$cast(f$type), error = function(e) e)
+      if (inherits(one, "error")) {
+        bad <- c(bad, sprintf("%s -> %s (%s)", f$name, f$type$ToString(), conditionMessage(one)))
+      }
+    }
+    if (length(bad) == 0L) bad <- conditionMessage(tbl)
+    return(list(ok = FALSE, why = paste0("cannot cast the merged table to the published types, column ",
+                                         paste(bad, collapse = "; "))))
+  }
+  done <- tryCatch({ arrow::write_parquet(tbl, out_path, compression = "zstd"); NULL }, error = function(e) e)
+  if (inherits(done, "error")) {
+    if (file.exists(out_path)) unlink(out_path)
+    return(list(ok = FALSE, why = paste0("cannot write ", out_path, ": ", conditionMessage(done))))
+  }
+  list(ok = TRUE, why = "")
+}
+
 # ── The run ─────────────────────────────────────────────────────────
 # Reads `published_path`, fetches every ticker in it, merges, writes `out_path` when there is a
 # change. fetch_fn / sleep_fn / pace are test seams. Returns list(status, failed, stale, n_new,
@@ -329,9 +356,9 @@ crypto_run <- function(published_path, out_path, fetch_fn = crypto_yahoo_fetch,
                        today = as.Date(now, tz = "UTC"), overlap_days = CRYPTO_OVERLAP_DAYS,
                        attempts = CRYPTO_MAX_ATTEMPTS) {
   res <- function(status, why = "", failed = character(), n_new = 0L, n_restated = 0L, wrote = FALSE,
-                  stale = FALSE, n_rejected = 0L) {
-    list(status = status, failed = failed, stale = stale, n_new = n_new, n_restated = n_restated,
-         n_rejected = n_rejected, wrote = wrote, why = why)
+                  stale = FALSE, n_rejected = 0L, stale_tickers = character()) {
+    list(status = status, failed = failed, stale = stale, stale_tickers = stale_tickers, n_new = n_new,
+         n_restated = n_restated, n_rejected = n_rejected, wrote = wrote, why = why)
   }
   pub <- tryCatch(crypto_read(published_path), error = function(e) e)
   if (inherits(pub, "error")) return(res(3L, conditionMessage(pub)))
@@ -360,16 +387,26 @@ crypto_run <- function(published_path, out_path, fetch_fn = crypto_yahoo_fetch,
 
   merged <- crypto_merge(df, fresh, now = now, today = today)
   changed <- merged$n_new > 0L || merged$n_restated > 0L
-  newest <- max(.cd_day(merged$table$date), na.rm = TRUE)
-  stale <- as.numeric(today - newest) > CRYPTO_STALE_DAYS
+  # Stale is judged per ticker: one ticker that stopped must not hide behind the others' new bars.
+  newest_by <- tapply(.cd_day(merged$table$date), merged$table$ticker, max, na.rm = TRUE)
+  age <- as.numeric(today - as.Date(newest_by, origin = "1970-01-01"))
+  stale_tickers <- sort(names(newest_by)[!is.na(age) & age > CRYPTO_STALE_DAYS])
+  stale <- length(stale_tickers) > 0L
   if (changed) {
-    dir.create(dirname(out_path), recursive = TRUE, showWarnings = FALSE)
-    tbl <- arrow::arrow_table(merged$table)$cast(pub$schema)
-    arrow::write_parquet(tbl, out_path, compression = "zstd")
+    wrote <- .cd_write(merged$table, pub$schema, out_path)
+    if (!wrote$ok) {
+      return(res(3L, wrote$why, failed = failed, n_new = merged$n_new, n_restated = merged$n_restated,
+                 stale = stale, n_rejected = merged$n_rejected))
+    }
   }
   why <- character()
   if (length(failed) > 0L) why <- c(why, sprintf("SKIPPED %d ticker(s): %s", length(failed), paste(failed, collapse = ", ")))
-  if (stale) why <- c(why, sprintf("the newest bar is %s, %d days old: the feed looks frozen", newest, as.integer(today - newest)))
+  if (stale) {
+    why <- c(why, sprintf("newest bar more than %d days old for %d ticker(s), the feed looks frozen: %s",
+                          CRYPTO_STALE_DAYS, length(stale_tickers),
+                          paste0(stale_tickers, " (", format(as.Date(newest_by[stale_tickers], origin = "1970-01-01")), ")",
+                                 collapse = ", ")))
+  }
   if (merged$n_rejected > 0L) {
     why <- c(why, sprintf("kept %d published row(s): the restated bar had a missing value or a zero volume",
                           merged$n_rejected))
@@ -377,7 +414,8 @@ crypto_run <- function(published_path, out_path, fetch_fn = crypto_yahoo_fetch,
   if (!changed && length(why) == 0L) why <- "nothing new: every fetched bar is already published"
   status <- if (length(failed) > 0L || stale) 3L else 0L
   res(status, paste(why, collapse = "; "), failed = failed, n_new = merged$n_new,
-      n_restated = merged$n_restated, wrote = changed, stale = stale, n_rejected = merged$n_rejected)
+      n_restated = merged$n_restated, wrote = changed, stale = stale, n_rejected = merged$n_rejected,
+      stale_tickers = stale_tickers)
 }
 
 # ── Command line ────────────────────────────────────────────────────

@@ -236,6 +236,49 @@ test_that("one of three tickers failing: the others are published, its old rows 
   expect_identical(crypto_guard_files(p, r$out)$status, 0L)
 })
 
+test_that("a value that cannot be cast to the published type is exit 3 naming the column, not a crash", {
+  tbl <- arrow::arrow_table(.cd_pub())
+  tbl$volume <- tbl$volume$cast(arrow::int64())                  # the published volume is int64
+  d <- withr::local_tempdir()
+  p <- file.path(d, "pub_int.parquet")
+  arrow::write_parquet(tbl, p)
+  fake <- .cd_fake(tweak = function(tk, b) { b$volume <- 1000.5; b })
+  r <- .cd_run(p, fake)
+  expect_identical(r$res$status, 3L)
+  expect_match(r$res$why, "volume", fixed = TRUE)
+  expect_false(r$res$wrote)
+  expect_false(file.exists(r$out))
+  # whole-number volumes still cast and publish
+  ok <- .cd_run(p, .cd_fake())
+  expect_identical(ok$res$status, 0L)
+  expect_true(ok$res$wrote)
+})
+
+test_that("a write that fails is exit 3 with a message, not a crash", {
+  p <- .cd_put(.cd_pub())
+  blocker <- file.path(withr::local_tempdir(), "afile")
+  writeLines("x", blocker)
+  r <- .cd_run(p, .cd_fake(), out = file.path(blocker, "sub", "new.parquet"))   # the parent is a file
+  expect_identical(r$res$status, 3L)
+  expect_false(r$res$wrote)
+  expect_match(r$res$why, "cannot write", fixed = TRUE)
+})
+
+test_that("a ticker whose newest bar is stale is exit 3 naming it, although the others are published", {
+  p <- .cd_put(.cd_pub())
+  fake <- .cd_fake(tweak = function(tk, b) if (tk == "SOL") b[0, ] else b)   # SOL: an empty reply
+  r <- .cd_run(p, fake)
+  expect_identical(r$res$status, 3L)
+  expect_true(r$res$stale)
+  expect_identical(r$res$stale_tickers, "SOL")
+  expect_match(r$res$why, "SOL", fixed = TRUE)
+  expect_false(grepl("BTC|ETH", r$res$why))
+  expect_true(r$res$wrote)                                   # BTC and ETH were still published
+  got <- .cd_read(r$out)
+  expect_equal(max(.cd_day(got$date[got$ticker == "BTC"])), as.Date("2026-04-14"))
+  expect_equal(max(.cd_day(got$date[got$ticker == "SOL"])), as.Date("2026-04-12"))
+})
+
 test_that("every ticker failing: nothing is written, exit 3", {
   p <- .cd_put(.cd_pub())
   r <- .cd_run(p, .cd_fake(fail = c("BTC", "ETH", "SOL")))
