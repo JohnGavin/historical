@@ -61,6 +61,52 @@ test_that("the gap check runs after the publish, reads no secret, and fails the 
   expect_false(grepl("exit 0|\\|\\| true|set \\+e", step$run))        # its exit code is the step's
 })
 
+test_that("a failed fetch does not stop the staging and publishing of the markets that succeeded (#1121)", {
+  steps <- .wf1_steps()
+  runs <- .wf1_runs()
+  nm <- vapply(steps, function(s) s$name %||% s$uses, "")
+  fetch <- steps[[grep("fetch_hyperliquid.R", runs)[1]]]
+  stage <- steps[[grep("hl_day_partitions.R publish", runs)[1]]]
+  pub <- steps[[grep("hf_upload_commit.sh", runs)[1]]]
+  for (s in list(fetch, stage, pub)) {                         # each records its code and exits 0
+    expect_match(s$run, "set +e", fixed = TRUE)
+    expect_match(s$run, "echo \"code=$code\" >> \"$GITHUB_OUTPUT\"", fixed = TRUE)
+    expect_match(s$run, "exit 0", fixed = TRUE)
+    expect_false(grepl("exit [13]\\b", s$run))
+  }
+  expect_identical(fetch$id, "fetch"); expect_identical(stage$id, "stage"); expect_identical(pub$id, "upload")
+  # the publish step reads the merge step's code and publishes nothing when it did not pass
+  expect_match(pub$env$STAGE, "steps.stage.outputs.code", fixed = TRUE)
+  expect_match(pub$run, "\"$STAGE\" != \"0\"", fixed = TRUE)
+  # no step between the fetch and the end can stop the job early
+  i <- seq(grep("fetch_hyperliquid.R", runs)[1], grep("hf_upload_commit.sh", runs)[1])
+  expect_true(all(vapply(steps[i], function(s) is.null(s$`if`) || identical(s$`if`, "always()"), logical(1))))
+})
+
+test_that("the last step fails the job with the worst of the recorded codes", {
+  steps <- .wf1_steps()
+  last <- steps[[length(steps)]]
+  expect_identical(last$name, "Verdict")
+  expect_identical(last$`if`, "always()")
+  expect_match(last$env$FETCH, "steps.fetch.outputs.code", fixed = TRUE)
+  expect_match(last$env$STAGE, "steps.stage.outputs.code", fixed = TRUE)
+  expect_match(last$env$UPLOAD, "steps.upload.outputs.code", fixed = TRUE)
+  expect_match(last$run, "exit \"$worst\"", fixed = TRUE)
+  expect_match(last$run, "${FETCH:-3}", fixed = TRUE)           # an unknown code counts as 3
+  expect_false(any(grepl("secrets", unlist(last$env))))
+})
+
+test_that("the market order is shuffled with the run id as the seed", {
+  fetch <- .wf1_runs()[grep("fetch_hyperliquid.R", .wf1_runs())[1]]
+  expect_match(fetch, "--seed=\"$GITHUB_RUN_ID\"", fixed = TRUE)
+})
+
+test_that("the header states the invariant: a skipped market never blocks the others", {
+  txt <- paste(.wf1_lines(), collapse = "\n")
+  expect_match(txt, "One market must never block the others", fixed = TRUE)
+  expect_false(grepl("publishes nothing (exit 3); it never overwrites", txt, fixed = TRUE))
+})
+
 test_that("a missing or empty trade set stops the job with exit 3 (F6)", {
   step <- .wf1_runs()[grep("hl_trade_set.R coins", .wf1_runs())[1]]
   expect_match(step, "exit 3", fixed = TRUE)
