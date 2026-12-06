@@ -176,6 +176,41 @@ test_that("guard: an old date whose value became NA is refused (exit 1) for each
   }
 })
 
+test_that("a published timestamp that is not 00:00:00 UTC is exit 3 everywhere it is read, never a guessed shift", {
+  shifted <- .cd_pub()
+  shifted$date <- shifted$date - 3600                       # 23:00 UTC on the previous day
+  p <- .cd_put(shifted, "shifted.parquet")
+  good <- .cd_put(.cd_pub(), "good.parquet")
+  fake <- .cd_fake()
+  expect_identical(.cd_run(p, fake)$res$status, 3L)
+  expect_match(.cd_run(p, fake)$res$why, "00:00:00 UTC", fixed = TRUE)
+  expect_length(fake$env$calls, 0L)                          # nothing was requested
+  expect_identical(crypto_guard_files(p, good)$status, 3L)
+  expect_identical(crypto_guard_files(good, p)$status, 3L)
+  dl <- list(hf_download = function(path, dest) { file.copy(p, dest); invisible(TRUE) })
+  out <- file.path(withr::local_tempdir(), "crypto_daily.parquet")
+  msg <- character()
+  s <- withCallingHandlers(.cd_main(c("download", paste0("--out=", out)), client = dl),
+                           message = function(m) { msg <<- c(msg, conditionMessage(m)); invokeRestart("muffleMessage") })
+  expect_identical(s, 3L)
+  expect_match(paste(msg, collapse = ""), "00:00:00 UTC", fixed = TRUE)
+  # a Date column and midnight timestamps stay fine
+  dd <- .cd_put(.cd_pub(date_type = "date"), "d.parquet")
+  expect_identical(crypto_guard_files(dd, dd)$status, 0L)
+  expect_identical(crypto_guard_files(good, good)$status, 0L)
+})
+
+test_that("guard: a duplicate (ticker, day) key that the old table did not have is refused (exit 1)", {
+  pub <- .cd_pub()
+  old <- .cd_put(pub, "old.parquet")
+  dup <- .cd_put(rbind(pub, pub[5, ]), "dup.parquet")
+  g <- crypto_guard_files(old, dup)
+  expect_identical(g$status, 1L)
+  expect_match(g$why, "duplicate", fixed = TRUE)
+  # duplicates the old table already had are not new
+  expect_identical(crypto_guard_files(dup, dup)$status, 0L)
+})
+
 # ── one ticker failing ──────────────────────────────────────────────
 test_that("one of three tickers failing: the others are published, its old rows are kept, exit 3 names it", {
   pub <- .cd_pub()

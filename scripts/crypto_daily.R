@@ -121,6 +121,17 @@ crypto_read <- function(path) {
   if (length(miss) > 0L) {
     cli::cli_abort(c("x" = "{.file {path}} lacks column{?s} {.field {miss}}"), class = "crypto_bad_table")
   }
+  # The merge works in whole UTC days. A timestamp that is not 00:00:00 UTC would be a different
+  # convention: stop (class crypto_bad_table), never guess a shift.
+  if (inherits(df$date, "POSIXt")) {
+    secs <- as.numeric(df$date)
+    off <- !is.na(secs) & (secs %% 86400 != 0)
+    if (any(off)) {
+      cli::cli_abort(c("x" = "{.file {path}}: {sum(off)} {.field date} value{?s} not at 00:00:00 UTC (first: {format(df$date[which(off)[1]], tz = 'UTC', usetz = TRUE)})",
+                       "i" = "the day convention of the published file changed: not guessing a shift"),
+                     class = "crypto_bad_table")
+    }
+  }
   list(df = df, schema = tbl$schema)
 }
 
@@ -284,6 +295,10 @@ crypto_guard <- function(old, new) {
       why <- c(why, sprintf("%s has %d missing value(s) over the published dates, was %d", v, n_after, n_before))
     }
   }
+  # Keys: no more duplicate (ticker, day) pairs than the old table had.
+  d_old <- sum(duplicated(paste(old$ticker, format(od))))
+  d_new <- sum(duplicated(paste(new$ticker, format(nd))))
+  if (d_new > d_old) why <- c(why, sprintf("%d duplicate (ticker, day) key(s), was %d", d_new, d_old))
   list(status = if (any(tbl$verdict == "FAIL") || length(why) > 0L) 1L else 0L, tbl = tbl,
        why = paste(why, collapse = "; "))
 }
