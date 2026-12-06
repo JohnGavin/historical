@@ -133,11 +133,11 @@ test_that("it stages only the perp_1m day files: no table copy, no other table, 
   expect_false(any(grepl("perp_5m|perp_15m|perp_daily", .wf1_runs())))
 })
 
-test_that("the weight budget follows from the documented weights: about 1,650 a run, about 2 minutes", {
+test_that("the weight budget follows from the documented weights: about 1,550 a run, about 2 minutes", {
   per_market <- hl_weight("candleSnapshot", HL_CANDLE_PAGE_MAX)         # 20 + 1 per 60 bars
   expect_equal(per_market, 20 + floor(5000 / 60))
   run_weight <- HL_TS_CAP * per_market
-  expect_equal(run_weight, 1648)
+  expect_equal(run_weight, 1545)
   paced_per_min <- HL_RATE_WEIGHT_PER_MIN * HL_PACE_FRACTION
   expect_lt(run_weight / paced_per_min, 2)                              # minutes of fetching at the pace
   expect_lt(run_weight, HL_RATE_WEIGHT_PER_MIN * 2)                     # and never over two minutes of the limit

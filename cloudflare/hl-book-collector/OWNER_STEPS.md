@@ -82,8 +82,8 @@ Dashboard first; the Wrangler command (inside `nix shell nixpkgs#wrangler`) is o
     10 ms, and no "Too many subrequests" message in the logs. If errors appear, the most
     likely cause is a subrequest limit hit; the header's `budget` shows what was planned.
     (Not yet verified: whether Hugging Face's redirect on the list read counts as a second
-    subrequest. If it does, 16 markets would be 51; the first runs with 15 markets, 48,
-    still fit.)
+    subrequest. If it does, 16 markets would be 51; the weekly job now caps the set at 15 markets, so a
+    run is at most 49 and fits.)
 13. **First drain.** GitHub, Actions, "Hyperliquid order-book drain", Run workflow. Expect all
     steps green, then on Hugging Face (dataset `JohnGavin/finance-data`):
     `hyperliquid/perp_l2_book/date=<today>/cf-2.parquet` and

@@ -66,6 +66,34 @@ test_that("a document keeps ok replies as sent and marks the rest ok:false, on O
   expect_equal(nrow(dplyr::bind_rows(d$frames)), 4L)                  # the one good reply: 4 markets
 })
 
+test_that("the raw line carries the perpDexs status and source; an old header without them gives null (#1113)", {
+  line <- function(...) {
+    u <- hl_drain_unframe(.hl_kv_value("2026-11-22/1205", list(), perp_ok = FALSE, ...))
+    hl_drain_doc(u$header, u$bodies)$line
+  }
+  # a 429 header: the status is in the line, and so is the source the Worker gave
+  d429 <- line(perp_status = 429L, perp_source = "cached")
+  expect_match(d429, '"perp_dexs_status":429,"perp_dexs_source":"cached"', fixed = TRUE)
+  doc <- jsonlite::fromJSON(d429, simplifyVector = FALSE)
+  expect_equal(doc$perp_dexs_status, 429L)
+  expect_equal(doc$perp_dexs_source, "cached")
+  expect_false(doc$perp_dexs_ok)
+  # an old Worker's header has a status but no source: source is null, status is kept
+  old <- jsonlite::fromJSON(line(perp_status = 500L), simplifyVector = FALSE)
+  expect_equal(old$perp_dexs_status, 500L)
+  expect_null(old$perp_dexs_source)
+  expect_match(line(perp_status = 500L), '"perp_dexs_source":null', fixed = TRUE)
+  # a live slot
+  live <- jsonlite::fromJSON(line(perp_status = 200L, perp_source = "live"), simplifyVector = FALSE)
+  expect_equal(live$perp_dexs_source, "live")
+  # a header with no perp_dexs status at all: null, not an error
+  u <- hl_drain_unframe(.hl_kv_value("2026-11-22/1205", list()))
+  u$header$perp_dexs$status <- NULL
+  expect_match(hl_drain_doc(u$header, u$bodies)$line, '"perp_dexs_status":null', fixed = TRUE)
+  # the slot id is still read from the line prefix
+  expect_equal(hl_drain_line_slot_ids(d429), "2026-11-22/1205")
+})
+
 test_that("a drain stages one raw file and one parquet per day, and replay reproduces the parquet", {
   stage <- withr::local_tempdir()
   remote <- withr::local_tempdir()

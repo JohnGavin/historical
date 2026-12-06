@@ -38,8 +38,8 @@ A D1 query counts as one subrequest and a `db.batch()` counts as one (D1 limits 
 
 | Markets | Snapshots a run | Requests |
 |---|---|---|
-| 15 (today) | 3 (full, full, nSigFigs 4) | 1 + 45 + 1 = 47 |
-| 16 (the cap) | 3 | 1 + 48 + 1 = 50 |
+| 15 (today; the cap of `scripts/hl_trade_set.R`) | 3 (full, full, nSigFigs 4) | 1 + 45 + 1 = 47, 49 if the list read costs a redirect and fails over |
+| 16 (above the cap, not written by the weekly job) | 3 | 1 + 48 + 1 = 50, 51 with a redirect |
 | 17 to 24 | 2 (the coarse one is dropped) | up to 1 + 48 + 1 = 50 |
 | 25 or more | 2, and markets are dropped: non-legs with the highest `rank` first, a leg last | 50 |
 | list read failed, 16 markets | 2 | 1 + 1 + 32 + 1 = 35 |
