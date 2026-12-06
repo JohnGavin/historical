@@ -31,18 +31,27 @@ says which one was used.
 
 ## Request budget (free plan: 50 subrequests per invocation)
 
-`requests = 1 list read + 1 D1 write (+ 1 D1 read if the list read failed) + markets x snapshots`.
-A D1 query counts as one subrequest and a `db.batch()` counts as one (D1 limits page, read
-2026-11-30). The constants (`SUBREQUEST_LIMIT`, `SNAPSHOTS`, `MIN_SNAPSHOTS`) are in
-`worker.js` and nowhere else; each stored row records `budget` and the snapshot list.
+`requests = 4 (overhead) + markets x snapshots`. The overhead is one constant that counts
+every fetch that is not a snapshot, on the worst path: the market-list read counts 2 (the
+Hugging Face URL answers with one redirect, measured 2026-12-05 with
+`curl -sIL -o /dev/null -w '%{num_redirects}\n' <trade_set URL>` (result 1), and each hop is a
+subrequest), the D1 read of the
+cached list 1 (only when the list read failed), the D1 write 1. A D1 query counts as one
+subrequest and a `db.batch()` counts as one (D1 limits page, read 2026-11-30). The constants
+(`SUBREQUEST_LIMIT`, `SUBREQUEST_OVERHEAD`, `SNAPSHOTS`, `MIN_SNAPSHOTS`) are in `worker.js`
+and nowhere else; each stored row records `budget` and the snapshot list.
 
 | Markets | Snapshots a run | Requests |
 |---|---|---|
-| 15 (today; the cap of `scripts/hl_trade_set.R`) | 3 (full, full, nSigFigs 4) | 1 + 45 + 1 = 47, 49 if the list read costs a redirect and fails over |
-| 16 (above the cap, not written by the weekly job) | 3 | 1 + 48 + 1 = 50, 51 with a redirect |
-| 17 to 24 | 2 (the coarse one is dropped) | up to 1 + 48 + 1 = 50 |
-| 25 or more | 2, and markets are dropped: non-legs with the highest `rank` first, a leg last | 50 |
-| list read failed, 16 markets | 2 | 1 + 1 + 32 + 1 = 35 |
+| 15 (today; the cap the weekly job writes) | 3 (full, full, nSigFigs 4) | 4 + 45 = 49 |
+| 16 | 2 (the coarse one is dropped: 16 x 3 + 4 = 52 is over 50) | 4 + 32 = 36 |
+| 20 | 2 | 4 + 40 = 44 |
+| 23 | 2 | 4 + 46 = 50 |
+| 24 or more | 2, and markets are dropped: non-legs with the highest `rank` first, a leg last; 23 are kept | 50 |
+
+A non-200 reply keeps the first 512 bytes of its body (`ok:false`, `status` as received),
+cut on a character boundary, so the drain can preserve why a snapshot failed. A request that
+threw has `status` 0 and no body.
 
 Other free-plan limits: 100,000 Worker requests a day (we use 288); 5 cron triggers per
 account (this takes 1; the 5-minute ctx collector takes another); 10 ms CPU per run (the
@@ -52,7 +61,7 @@ about 20 MB a day before deletion against 500 MB a database.
 
 ## Committed file hash
 
-sha256 of `worker.js`: `61a38c33037ae1623297038abcf2d69fb2fbbd67f5afdb32983d1188e6f32599`
+sha256 of `worker.js`: `8ab0265be4765a258a46aae612eef4f09d9cbfb559197e6b0071b7d20674d6cf`
 
 Recompute after any edit (macOS; on Linux use `sha256sum`) and update the line above:
 

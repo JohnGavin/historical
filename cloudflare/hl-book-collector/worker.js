@@ -8,13 +8,18 @@
 // code, publishes the day to Hugging Face, and only then deletes the rows.
 //
 // Request budget (free plan: 50 subrequests per invocation; a D1 query counts as one, a
-// db.batch() as one). One home: the constants below; the header of every row records what
-// was actually used, and the tests count the real calls.
-//   requests = overhead + markets x snapshots
-//   overhead = 1 market-list read + 1 D1 write (+ 1 D1 read when the list read failed)
-//   16 markets x 3 snapshots + 2 = 50. More than 16 markets: the coarse snapshot goes
-//   first (17 to 24 markets at 2 a minute), then markets, never a strategy leg while any
-//   other market is left.
+// db.batch() as one, and every hop of a redirect counts). One home: the constants below; the
+// header of every row records the budget planned, and the tests count the real calls.
+//   requests = SUBREQUEST_OVERHEAD + markets x snapshots
+//   SUBREQUEST_OVERHEAD counts EVERY fetch that is not a snapshot, on the worst path, as one
+//   constant: the market-list read (2: the Hugging Face URL answers with ONE redirect, measured
+//   2026-12-05 with `curl -sIL -o /dev/null -w '%{num_redirects}\n' <TRADE_SET_URL>` = 1, and each
+//   hop is a subrequest) + the D1 read of the cached list (1, when the list
+//   read failed) + the D1 write (1) = 4. It is the same on every path, so a run can never
+//   exceed 50 whichever list was used.
+//   15 markets x 3 snapshots + 4 = 49. More than 15 markets: the coarse snapshot goes first
+//   (16 to 23 markets at 2 a minute, 16 x 2 + 4 = 36; 20 x 2 + 4 = 44), then markets (24 or
+//   more keep 23), never a strategy leg while any other market is left.
 //
 // The market list is `trade_set.json` on the public Hugging Face dataset (written weekly).
 // If it cannot be read, the last good copy held in D1 is used; if there is none, the
@@ -22,8 +27,9 @@
 //
 // Stored text (format "hl-l2book-v1"): ONE header line of JSON, a newline, then the reply
 // bodies back to back in the header's `replies` order. Each body's length is `bytes`
-// (UTF-8), so one bad body cannot corrupt the others. A failed or non-200 reply has
-// ok:false, bytes:0 and no body.
+// (UTF-8), so one bad body cannot corrupt the others. A non-200 reply has ok:false and keeps
+// the first ERROR_BODY_BYTES bytes of its body (cut on a character boundary), so the drain
+// can preserve why it failed; a request that threw has ok:false, status 0, bytes:0.
 //
 // Bindings: DB (a D1 database). No secret: both endpoints are public.
 
@@ -31,6 +37,8 @@ const INFO_URL = "https://api.hyperliquid.xyz/info";
 const TRADE_SET_URL =
   "https://huggingface.co/datasets/JohnGavin/finance-data/resolve/main/hyperliquid/trade_set.json";
 const SUBREQUEST_LIMIT = 50;
+const SUBREQUEST_OVERHEAD = 2 + 1 + 1; // list read with its redirect, cached-list read, D1 write
+const ERROR_BODY_BYTES = 512;
 // One entry per snapshot in a run (so the snapshot rate a minute is SNAPSHOTS.length).
 // nSigFigs 0 = full precision (the request carries no nSigFigs).
 const SNAPSHOTS = [{ nSigFigs: 0 }, { nSigFigs: 0 }, { nSigFigs: 4 }];
@@ -56,8 +64,18 @@ const COIN_PATTERN = /^[A-Za-z0-9:_.@-]{1,40}$/;
 const encoder = new TextEncoder();
 const sleep = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
 
+// The first `limit` bytes of `text`, never ending inside a multi-byte UTF-8 character.
+function headBytes(text, limit) {
+  const bytes = encoder.encode(text);
+  if (bytes.length <= limit) return text;
+  let end = limit;
+  while (end > 0 && (bytes[end] & 0xc0) === 0x80) end -= 1; // bytes[end] is a continuation byte: step back
+  return new TextDecoder().decode(bytes.subarray(0, end));
+}
+
 // One info request. Never throws: a network failure is status 0, ok false. The body is
-// read as text, so its recorded length is that of the stored text.
+// read as text, so its recorded length is that of the stored text. A non-200 body is kept
+// only up to ERROR_BODY_BYTES.
 async function info(body) {
   try {
     const res = await fetch(INFO_URL, {
@@ -66,7 +84,8 @@ async function info(body) {
       body: JSON.stringify(body),
     });
     const text = await res.text();
-    return { status: res.status, ok: res.status === 200, text: res.status === 200 ? text : "", at: Date.now() };
+    const ok = res.status === 200;
+    return { status: res.status, ok, text: ok ? text : headBytes(text, ERROR_BODY_BYTES), at: Date.now() };
   } catch (err) {
     return { status: 0, ok: false, text: "", at: Date.now() };
   }
@@ -115,8 +134,8 @@ async function readTradeSetFromD1(env) {
 }
 
 // Which markets, how many snapshots each, inside the request budget.
-function planRun(markets, overhead) {
-  const budget = SUBREQUEST_LIMIT - overhead;
+function planRun(markets) {
+  const budget = SUBREQUEST_LIMIT - SUBREQUEST_OVERHEAD;
   // strategy legs first, then the more liquid; stable for ties
   const ordered = markets
     .map((m, i) => ({ ...m, i }))
@@ -141,11 +160,9 @@ export default {
     const slot = new Date(event.scheduledTime).toISOString();
     const gap = env && Number.isFinite(env.PASS_GAP_MS) ? env.PASS_GAP_MS : PASS_GAP_MS;
 
-    let overhead = 2; // the market-list read and the D1 write
     let source = "hf";
     let set = await readTradeSetFromHf();
     if (set === null) {
-      overhead += 1; // the D1 read of the last good list
       set = await readTradeSetFromD1(env);
       source = "cache";
       if (set === null) {
@@ -153,7 +170,7 @@ export default {
         source = "fallback";
       }
     }
-    const plan = planRun(set.markets, overhead);
+    const plan = planRun(set.markets);
 
     const header = {
       format: "hl-l2book-v1",
@@ -163,7 +180,7 @@ export default {
       coins: plan.coins,
       skipped: plan.skipped,
       snapshots: plan.snapshots.map((s) => s.nSigFigs),
-      budget: { limit: SUBREQUEST_LIMIT, overhead, requests: plan.coins.length * plan.snapshots.length },
+      budget: { limit: SUBREQUEST_LIMIT, overhead: SUBREQUEST_OVERHEAD, requests: plan.coins.length * plan.snapshots.length },
       replies: [],
     };
     const bodies = [];

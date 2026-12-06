@@ -167,23 +167,30 @@ test_that("a run whose replies all failed is a ledger row and is not read again"
   remote <- withr::local_tempdir()
   stage <- withr::local_tempdir()
   cl <- .bk_client(d1, remote)
-  r <- .bk_run(cl, stage)
+  # a fixed clock: the raw search window (at most 14 days) must not depend on today's date
+  now0 <- as.POSIXct("2026-11-23 06:00:00", tz = "UTC")
+  r <- .bk_run(cl, stage, now = now0)
   expect_equal(r$status, 0L)
   expect_equal(r$days$http_failed, 6L)
   expect_equal(nrow(.bk_read(stage, "perp_l2_book", DAY)), 6L)
   expect_equal(.bk_read(stage, "perp_l2_book_runs", DAY)$n_ok, c(6L, 0L))
   .bk_publish(stage, remote)
   attr(cl, "state")$gets <- character()
-  expect_equal(.bk_run(cl, withr::local_tempdir())$status, 0L)
-  expect_length(attr(cl, "state")$gets, 0L)
+  r2 <- .bk_run(cl, withr::local_tempdir(), now = now0)
+  expect_equal(r2$status, 0L)
+  # only the run that lost evidence is read again (to compare with its raw line; the clean run
+  # is not), and as its raw line is on Hugging Face nothing new is staged
+  expect_equal(attr(cl, "state")$gets, .bk_time(DAY, 1))
+  expect_length(r2$staged, 0L)
   # a day where EVERY run failed has a ledger and no snapshot file, and is consistent
   remote2 <- withr::local_tempdir()
   stage2 <- withr::local_tempdir()
   cl2 <- .bk_client(stats::setNames(list(.bk_value(.bk_time(DAY, 1), reply = failing)), .bk_time(DAY, 1)), remote2)
-  expect_equal(.bk_run(cl2, stage2)$status, 0L)
-  expect_equal(list.files(stage2, recursive = TRUE), "hyperliquid/perp_l2_book_runs/date=2026-11-22/cf-2.parquet")
+  expect_equal(.bk_run(cl2, stage2, now = now0)$status, 0L)
+  expect_equal(sub("books_raw/date=[0-9-]+/.*$", "books_raw/", list.files(stage2, recursive = TRUE)),
+               c("hyperliquid/books_raw/", "hyperliquid/perp_l2_book_runs/date=2026-11-22/cf-2.parquet"))
   .bk_publish(stage2, remote2)
-  expect_equal(.bk_run(cl2, withr::local_tempdir())$status, 0L)
+  expect_equal(.bk_run(cl2, withr::local_tempdir(), now = now0)$status, 0L)
 })
 
 test_that("an unreadable existing day file is exit 3 and nothing is staged for that day", {
@@ -327,30 +334,7 @@ test_that("keys that are not ISO times are ignored, not read", {
   expect_equal(attr(cl, "state")$gets, .bk_time(DAY, 0))
 })
 
-# ── The real HTTP functions, with stubbed responses ─────────────────
-.bk_mock <- function(remote, state) {
-  function(req) {
-    url <- req$url
-    if (grepl("/api/datasets/.+/tree/main/", url)) {
-      path <- utils::URLdecode(sub("^.*/tree/main/", "", url))
-      st <- state$list_status[[path]] %||% NULL
-      if (!is.null(st) && st != 200L) return(httr2::response(status_code = st, body = charToRaw("{}")))
-      d <- file.path(remote, path)
-      if (!dir.exists(d)) return(httr2::response(status_code = 404L, body = charToRaw("{}")))
-      items <- lapply(list.files(d), function(f) list(type = "file", path = paste0(path, "/", f)))
-      return(httr2::response(status_code = 200L, headers = list(`content-type` = "application/json"),
-                             body = charToRaw(as.character(jsonlite::toJSON(items, auto_unbox = TRUE)))))
-    }
-    if (grepl("/resolve/main/", url)) {
-      path <- utils::URLdecode(sub("^.*/resolve/main/", "", url))
-      f <- file.path(remote, path)
-      if (!file.exists(f)) return(httr2::response(status_code = 404L, body = charToRaw("missing")))
-      return(httr2::response(status_code = 200L, body = readBin(f, "raw", file.size(f))))
-    }
-    stop("unexpected request: ", url)
-  }
-}
-
+# ── The real HTTP functions, with stubbed responses (.bk_mock is in helper-hl-l2book.R) ──
 test_that("through the real listing and download: 200 = present, 404 = absent, 500 = exit 3; a bigger old file survives", {
   remote <- withr::local_tempdir()
   stage1 <- withr::local_tempdir()

@@ -19,6 +19,9 @@ const worker = (await import(pathToFileURL(copy).href)).default;
 const INFO = "https://api.hyperliquid.xyz/info";
 const SET_URL = "https://huggingface.co/datasets/JohnGavin/finance-data/resolve/main/hyperliquid/trade_set.json";
 const LIMIT = 50; // the free plan's subrequests per invocation
+// The Hugging Face read answers with a redirect to a CDN and the Worker's fetch follows it:
+// each hop is a subrequest, so one list read costs 2 here, the worst case (#1121).
+const SET_READ_COST = 2;
 const SLOT = "2026-11-22T12:05:00.000Z";
 const event = { scheduledTime: Date.parse(SLOT), cron: "* * * * *" };
 const NO_WAIT = { PASS_GAP_MS: 0 };
@@ -34,14 +37,15 @@ function book(coin, nSigFigs) {
 function harness({ setReply, cached = null, books, d1Fails = false } = {}) {
   const s = { subrequests: 0, infoCalls: [], urls: [], batches: [], times: [], live: 0, peak: 0 };
   globalThis.fetch = async (url, init) => {
-    s.subrequests += 1;
     s.urls.push(url);
     if (url === SET_URL) {
+      s.subrequests += SET_READ_COST;
       const r = setReply ? setReply() : { status: 404, body: "not found" };
       if (r instanceof Error) throw r;
       return { status: r.status, text: async () => r.body };
     }
     assert.equal(url, INFO);
+    s.subrequests += 1;
     const body = JSON.parse(init.body);
     s.infoCalls.push(body);
     s.times.push(Date.now());
@@ -113,19 +117,20 @@ test("no list on Hugging Face and none cached: the fallback set, 3 snapshots eac
   assert.deepEqual(r.header.snapshots, [0, 0, 4]);
   assert.equal(r.header.replies.length, 45);
   assert.deepEqual(r.header.skipped, []);
-  // 1 list read + 1 cache read + 45 books + 1 write
-  assert.equal(r.s.subrequests, 48);
+  // 2 (list read and its redirect) + 1 cache read + 45 books + 1 write
+  assert.equal(r.s.subrequests, 49);
   assert.ok(r.s.subrequests <= LIMIT);
-  assert.equal(r.header.budget.requests + r.header.budget.overhead, 48);
+  assert.equal(r.header.budget.requests + r.header.budget.overhead, 49, "the recorded budget is what was used");
   for (const leg of ["xyz:SP500", "xyz:GOLD", "xyz:CL", "xyz:BRENTOIL", "xyz:NATGAS"]) {
     assert.ok(r.header.coins.includes(leg), leg);
   }
 });
 
-test("a list of 15 on Hugging Face: 47 subrequests (the plan's arithmetic), cached with the run in ONE batch", async () => {
+test("a list of 15 on Hugging Face: 48 subrequests counting the redirect, cached with the run in ONE batch", async () => {
   const r = await run({ setReply: setOk(coins(15)) });
   assert.equal(r.header.set_source, "hf");
-  assert.equal(r.s.subrequests, 1 + 45 + 1);
+  assert.equal(r.s.subrequests, 2 + 45 + 1);
+  assert.ok(r.header.budget.requests + r.header.budget.overhead <= LIMIT);
   assert.equal(r.s.batches.length, 1);
   assert.equal(r.s.batches[0].length, 2, "run row + list upsert in one batch");
   assert.match(r.s.batches[0][0].sql, /INSERT OR IGNORE INTO runs/);
@@ -133,38 +138,62 @@ test("a list of 15 on Hugging Face: 47 subrequests (the plan's arithmetic), cach
   assert.equal(r.s.batches[0][1].args[0], setDoc(coins(15)), "the list is stored as read");
 });
 
-test("the cap: 16 markets use exactly 50; 17 to 24 drop the coarse snapshot; more drop markets, legs last", async () => {
+test("the cap: 15 markets keep 3 snapshots; 16 and 20 drop the coarse one; more drop markets, legs last", async () => {
   const total = async (n, legs = 0) => {
     const r = await run({ setReply: setOk(coins(n, legs)) });
     assert.ok(r.s.subrequests <= LIMIT, `${n} markets used ${r.s.subrequests}`);
     return r;
   };
+  // snapshots a market gets, at the sizes the trade set can take (15 is the cap the weekly job writes)
+  const r15 = await total(15);
+  assert.deepEqual(r15.header.snapshots, [0, 0, 4]);
+  assert.equal(r15.s.subrequests, 48);
+  // 16 x 3 + 4 = 52 would break the limit: the coarse snapshot goes, every market is kept
   const r16 = await total(16);
-  assert.equal(r16.s.subrequests, 50);
-  assert.deepEqual(r16.header.snapshots, [0, 0, 4]);
-  const r17 = await total(17);
-  assert.deepEqual(r17.header.snapshots, [0, 0]);
-  assert.equal(r17.header.coins.length, 17);
-  assert.equal((await total(24)).s.subrequests, 50);
-  // 30 markets: two snapshots, 24 kept; the 6 skipped are the LEAST liquid non-legs, and
+  assert.deepEqual(r16.header.snapshots, [0, 0]);
+  assert.equal(r16.header.coins.length, 16);
+  assert.deepEqual(r16.header.skipped, []);
+  const r20 = await total(20);
+  assert.deepEqual(r20.header.snapshots, [0, 0]);
+  assert.equal(r20.header.coins.length, 20);
+  assert.equal(r20.header.replies.length, 40);
+  assert.ok(r20.header.budget.requests + r20.header.budget.overhead <= LIMIT);
+  assert.equal((await total(23)).header.coins.length, 23);
+  assert.equal((await total(24)).s.subrequests, 2 + 46 + 1, "24 markets: the 24th is skipped");
+  // 30 markets: two snapshots, 23 kept; the 7 skipped are the LEAST liquid non-legs, and
   // the three legs (ranked last) are all kept
   const markets = coins(30);
   for (const i of [27, 28, 29]) markets[i].leg = true;
   const r30 = await run({ setReply: setOk(markets) });
-  assert.equal(r30.header.coins.length, 24);
-  assert.equal(r30.header.skipped.length, 6);
+  assert.equal(r30.header.coins.length, 23);
+  assert.equal(r30.header.skipped.length, 7);
   for (const leg of ["C27", "C28", "C29"]) assert.ok(r30.header.coins.includes(leg), leg);
   assert.ok(!r30.header.skipped.some((c) => ["C27", "C28", "C29"].includes(c)));
-  assert.deepEqual(r30.header.skipped.slice().sort(), ["C21", "C22", "C23", "C24", "C25", "C26"]);
+  assert.deepEqual(r30.header.skipped.slice().sort(), ["C20", "C21", "C22", "C23", "C24", "C25", "C26"]);
   assert.ok(r30.s.subrequests <= LIMIT);
+});
+
+test("no path through the Worker counts more than 50 subrequests, whatever the trade set holds (#1121)", async () => {
+  for (const n of [1, 14, 15, 16, 20, 23, 24, 40]) {
+    // the list read succeeds (2, with its redirect), fails and the cache answers (2 + 1), or both fail (fallback)
+    for (const opts of [
+      { setReply: setOk(coins(n)) },
+      { setReply: () => ({ status: 500, body: "oops" }), cached: setDoc(coins(n)) },
+      { setReply: () => new Error("network down"), cached: setDoc(coins(n)) },
+    ]) {
+      const r = await run(opts);
+      assert.ok(r.s.subrequests <= LIMIT, `${n} markets, ${r.header.set_source}: ${r.s.subrequests}`);
+      assert.ok(r.header.budget.requests + r.header.budget.overhead <= LIMIT);
+    }
+  }
 });
 
 test("when the list read fails the cached list is used, and its extra read is inside the budget", async () => {
   const cached = setDoc(coins(16));
   const r = await run({ setReply: () => ({ status: 500, body: "oops" }), cached });
   assert.equal(r.header.set_source, "cache");
-  assert.equal(r.header.budget.overhead, 3);
-  assert.deepEqual(r.header.snapshots, [0, 0], "16 x 3 + 3 = 51 would break the limit, so the coarse snapshot goes");
+  assert.equal(r.header.budget.overhead, 4, "the overhead is one constant, whichever list was used");
+  assert.deepEqual(r.header.snapshots, [0, 0], "16 x 3 + 4 = 52 would break the limit, so the coarse snapshot goes");
   assert.ok(r.s.subrequests <= LIMIT);
   assert.equal(r.s.batches[0].length, 1, "a cached list is not written back");
   // a thrown fetch is a failure too
@@ -238,21 +267,38 @@ test("framing round-trips: every body comes back byte for byte, multi-byte text 
   assert.equal(r.bodies[1], book("ETH", 0));
 });
 
-test("a 429, a thrown request and a non-200 body become ok:false with no bytes; the other replies and the write survive", async () => {
+test("a 429, a thrown request and a non-200 body: the error body (first 512 bytes) is kept, ok:false; the other replies and the write survive", async () => {
+  const big = "<html>Too Many Requests</html>" + "x".repeat(2000);
   const r = await run({
     setReply: setOk([{ coin: "A1" }, { coin: "A2" }, { coin: "A3" }]),
     books: (b) => {
-      if (b.coin === "A1") return { status: 429, body: "<html>Too Many Requests</html>" };
+      if (b.coin === "A1") return { status: 429, body: big };
       if (b.coin === "A2") return new Error("network down");
       return { status: 200, body: book(b.coin, b.nSigFigs) };
     },
   });
   const by = (c) => r.header.replies.filter((x) => x.coin === c);
-  assert.ok(by("A1").every((x) => x.status === 429 && !x.ok && x.bytes === 0));
+  assert.ok(by("A1").every((x) => x.status === 429 && !x.ok && x.bytes === 512));
   assert.ok(by("A2").every((x) => x.status === 0 && !x.ok && x.bytes === 0));
   assert.ok(by("A3").every((x) => x.status === 200 && x.ok && x.bytes > 0));
   assert.equal(r.s.batches.length, 1);
-  assert.ok(!r.bodies.join("").includes("Too Many Requests"), "an error page is never stored");
+  const kept = r.header.replies.map((x, i) => [x, r.bodies[i]]).filter(([x]) => x.coin === "A1");
+  assert.ok(kept.every(([, b]) => b === big.slice(0, 512)), "the first 512 bytes of the error page");
+  assert.ok(!r.bodies.join("").includes("x".repeat(513)), "never more than 512 bytes of an error body");
+});
+
+test("an error body is cut on a character boundary, never inside a multi-byte character", async () => {
+  // 511 ASCII bytes then a 3-byte character: a cut at 512 would split it
+  const body = "a".repeat(511) + "中文";
+  const r = await run({ setReply: setOk([{ coin: "A1" }]), books: () => ({ status: 500, body }) });
+  const x = r.header.replies[0];
+  assert.equal(x.bytes, 511);
+  assert.equal(r.bodies[0], "a".repeat(511));
+  assert.equal(Buffer.byteLength(r.bodies[0], "utf8"), x.bytes);
+  // a short error body is kept whole, multi-byte text included
+  const short = await run({ setReply: setOk([{ coin: "A1" }]), books: () => ({ status: 403, body: "中 no" }) });
+  assert.equal(short.bodies[0], "中 no");
+  assert.equal(short.header.replies[0].bytes, Buffer.byteLength("中 no", "utf8"));
 });
 
 test("a failed D1 write fails the invocation (the one loss that must be visible)", async () => {
