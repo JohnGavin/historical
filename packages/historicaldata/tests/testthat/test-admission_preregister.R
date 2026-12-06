@@ -31,6 +31,12 @@
   tf
 }
 
+# A mechanism line must end with a source token ([doi:..], [#nnn], [wiki:..]).
+.mech <- "Funds with risk limits cut exposure after volatility spikes, leaving a predictable drift [#587]"
+.cpty <- "Risk-limited funds forced to cut exposure regardless of price"
+# An observable trigger (not a returns-based rule; see underperformance-prior).
+.kill <- "the VIX closes above 35 on five consecutive trading days"
+
 # ---- Test 1: Basic preregister + read round-trip ---------------------------
 test_that("preregister + read round-trip works", {
   base_dir <- .temp_rlog_dir()
@@ -39,6 +45,9 @@ test_that("preregister + read round-trip works", {
     strategy   = "test_strat_1",
     hypothesis = "Testing round-trip",
     reviewer   = "tester",
+    mechanism      = .mech,
+    counterparty   = .cpty,
+    kill_criterion = .kill,
     base_dir   = base_dir
   )
 
@@ -64,6 +73,9 @@ test_that("expected_* fields are stored and retrieved correctly", {
     expected   = list(incr_sharpe = 0.08, var_reduction = 0.0015,
                       target_regime = "mean-reverting", max_corr = 0.60),
     reviewer   = "tester",
+    mechanism      = .mech,
+    counterparty   = .cpty,
+    kill_criterion = .kill,
     base_dir   = base_dir
   )
 
@@ -83,16 +95,18 @@ test_that("counterparty and kill_criterion (#902) round-trip correctly", {
     strategy       = "test_strat_3",
     hypothesis     = "Testing #902 fields",
     reviewer       = "tester",
+    mechanism      = .mech,
     counterparty   = "EM local funds forced to de-risk into drawdowns",
-    kill_criterion = "trailing 36-month incremental Sharpe <= 0",
+    kill_criterion = .kill,
     base_dir       = base_dir
   )
 
   tbl <- hd_admission_read(strategy = "test_strat_3", base_dir = base_dir)
   expect_equal(tbl$counterparty[[1]],
                "EM local funds forced to de-risk into drawdowns")
-  expect_equal(tbl$kill_criterion[[1]],
-               "trailing 36-month incremental Sharpe <= 0")
+  expect_equal(tbl$kill_criterion[[1]], .kill)
+  expect_equal(tbl$mechanism[[1]], .mech)
+  expect_equal(tbl$mechanism_status[[1]], "untested")
 })
 
 # ---- Test 4: detection-power fields computed when expected_sharpe given ---
@@ -103,6 +117,9 @@ test_that("expected_sharpe triggers a detection-power computation that round-tri
     strategy        = "test_strat_4",
     hypothesis      = "Testing detection power",
     reviewer        = "tester",
+    mechanism      = .mech,
+    counterparty   = .cpty,
+    kill_criterion = .kill,
     expected_sharpe = 0.6,
     ann_factor      = 12,
     base_dir        = base_dir
@@ -122,6 +139,9 @@ test_that("no expected_sharpe means no detection-power fields (NA, not 0)", {
     strategy   = "test_strat_5",
     hypothesis = "No expected Sharpe supplied",
     reviewer   = "tester",
+    mechanism      = .mech,
+    counterparty   = .cpty,
+    kill_criterion = .kill,
     base_dir   = base_dir
   )
 
@@ -149,6 +169,9 @@ test_that("a supplied gate_result populates gate_overall", {
     strategy    = "test_strat_6",
     hypothesis  = "Testing gate_result attachment",
     reviewer    = "tester",
+    mechanism      = .mech,
+    counterparty   = .cpty,
+    kill_criterion = .kill,
     gate_result = gate_result,
     base_dir    = base_dir
   )
@@ -165,6 +188,9 @@ test_that("re-registering a sealed strategy without revises = TRUE aborts", {
     strategy   = "test_strat_7",
     hypothesis = "Original claim",
     reviewer   = "tester",
+    mechanism      = .mech,
+    counterparty   = .cpty,
+    kill_criterion = .kill,
     base_dir   = base_dir
   )
 
@@ -173,6 +199,9 @@ test_that("re-registering a sealed strategy without revises = TRUE aborts", {
       strategy   = "test_strat_7",
       hypothesis = "Reworded claim after seeing the outcome",
       reviewer   = "tester",
+      mechanism      = .mech,
+      counterparty   = .cpty,
+      kill_criterion = .kill,
       base_dir   = base_dir
     ),
     regexp = "sealed admission hypothesis already exists"
@@ -192,6 +221,9 @@ test_that("revises = TRUE creates a new row linked via parent_uuid, old row unch
     strategy   = "test_strat_8",
     hypothesis = "Original claim",
     reviewer   = "tester",
+    mechanism      = .mech,
+    counterparty   = .cpty,
+    kill_criterion = .kill,
     base_dir   = base_dir
   )
 
@@ -199,6 +231,9 @@ test_that("revises = TRUE creates a new row linked via parent_uuid, old row unch
     strategy   = "test_strat_8",
     hypothesis = "Revised claim, new evidence",
     reviewer   = "tester",
+    mechanism      = .mech,
+    counterparty   = .cpty,
+    kill_criterion = .kill,
     revises    = TRUE,
     base_dir   = base_dir
   )
@@ -225,6 +260,9 @@ test_that("unsealed (seal = FALSE) drafts do not trigger the sealed-claim guard"
       strategy   = "test_strat_9",
       hypothesis = "First draft",
       reviewer   = "tester",
+      mechanism      = .mech,
+      counterparty   = .cpty,
+      kill_criterion = .kill,
       base_dir   = base_dir,
       seal       = FALSE
     )
@@ -234,6 +272,9 @@ test_that("unsealed (seal = FALSE) drafts do not trigger the sealed-claim guard"
       strategy   = "test_strat_9",
       hypothesis = "Still drafting",
       reviewer   = "tester",
+      mechanism      = .mech,
+      counterparty   = .cpty,
+      kill_criterion = .kill,
       base_dir   = base_dir,
       seal       = FALSE
     )
@@ -267,6 +308,9 @@ test_that("hd_admission_read() ignores ordinary (non-admission) hypotheses rows"
     strategy   = "test_strat_10",
     hypothesis = "An actual admission hypothesis",
     reviewer   = "tester",
+    mechanism      = .mech,
+    counterparty   = .cpty,
+    kill_criterion = .kill,
     base_dir   = base_dir
   )
 

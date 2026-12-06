@@ -198,6 +198,7 @@ result$verdict
 Other governance: 
 \code{\link{HD_REDUNDANCY_THRESH}},
 \code{\link{hd_admission_preregister}()},
-\code{\link{hd_admission_read}()}
+\code{\link{hd_admission_read}()},
+\code{\link{hd_admission_validators}}
 }
 \concept{governance}

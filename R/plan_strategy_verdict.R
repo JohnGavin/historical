@@ -6,7 +6,9 @@
 #                         leaderboard and falsification targets
 # qa_strategy_register    S51 gate: every strategy has a register row, no row
 #                         names an unknown strategy, every Failed strategy has a
-#                         reason (PASS / FAIL / INDETERMINATE, never collapsed)
+#                         reason, and (#587) every post-gate research-log group
+#                         and non-legacy register row has a v2-sealed admission
+#                         (PASS / FAIL / INDETERMINATE, never collapsed)
 #
 # Logic lives in R/strategy_verdict.R (sourced by docs/_targets.R).
 
@@ -26,10 +28,16 @@ plan_strategy_verdict <- function() {
       compute_strategy_verdict(leaderboard, strategy_names, fals_summary,
                                strategy_register)
     ),
+    # The research log is read inside the body (targets does not track it), so
+    # the cue stays "always". `runs = NULL`: nothing can leave "untested" until
+    # a falsification-run writer exists (#587 C1), and a status that did would
+    # be INDETERMINATE here, never a pass.
     targets::tar_target(qa_strategy_register, {
-      verdict_tbl <- check_strategy_register(
-        build_strategy_register_table(strategy_verdict, strategy_register)
-      )
+      verdict_tbl <- check_strategy_register(dplyr::bind_rows(
+        build_strategy_register_table(strategy_verdict, strategy_register),
+        build_admission_gate_table(strategy_register,
+                                   hd_rlog_query("hypotheses"))
+      ))
       s <- attr(verdict_tbl, "summary")
       cli::cli_inform(c("v" = paste0(
         "qa_strategy_register: S51 passed -- ", s[["pass"]], " pass / ",

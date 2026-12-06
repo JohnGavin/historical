@@ -37,6 +37,7 @@ hd_admission_read(strategy = "trend_em")
 Other governance: 
 \code{\link{HD_REDUNDANCY_THRESH}},
 \code{\link{hd_admission_preregister}()},
+\code{\link{hd_admission_validators}},
 \code{\link{hd_strategy_value_gate}()}
 }
 \concept{governance}

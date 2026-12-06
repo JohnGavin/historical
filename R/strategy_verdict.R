@@ -341,3 +341,200 @@ check_strategy_register <- function(verdict_tbl) {
   }
   structure(verdict_tbl, summary = summary)
 }
+
+# ---- S51 extension (#587): the mechanism / counterparty admission gate ---------
+#
+# Rule. A research-log group (identical economic_claim AND predictor, the
+# grouping of hd_strategy_ledger() / hd_strategy_spec_trial_count()) whose FIRST
+# counted row (status in S51_COUNTED_STATUSES) is later than the gate must have
+# a strategy-admission row for its predictor that: is sealed with
+# "sha256-v2-admission" and still verifies; states a mechanism (ending in a
+# source token), a counterparty and a kill criterion that is not returns-based;
+# passes C1 (a status beyond "untested" rests on a falsification run); and was
+# SEALED BEFORE that first counted row. Every register row outside
+# S51_LEGACY_IDS must carry a hypothesis_uuid that resolves to such a group.
+# The mechanism / kill / C1 rules live in the package (hd_admission_*_ok); this
+# file only applies them to rows already in the log.
+#
+# No file-stamp-vs-timestamp guard: file stamps are local time, truncated and
+# written after the row, so such a guard would fail honest rows.
+
+# Fixed UTC literal; later than the newest research-log row at the time it was
+# set (2026-11-30 10:37:12 UTC). Passed to the table builder as an argument so
+# tests never depend on it.
+S51_ADMISSION_GATE_UTC <- as.POSIXct("2026-12-06 12:00:00", tz = "UTC")
+
+# Same list as the `counted` vector inside hd_strategy_spec_trial_count(); a
+# test pins the two together by behaviour.
+S51_COUNTED_STATUSES <- c("testing", "supported", "refuted",
+                          "inconclusive-underpowered")
+
+# The register ids that existed when the gate was introduced (typed once, from
+# data/strategy_register.csv on 2026-12-06). They are not asked for a
+# hypothesis_uuid; their mechanism status reads "untested". Never extend it:
+# a new strategy goes through the gate.
+S51_LEGACY_IDS <- c(
+  "avoid_worst", "drif", "fac_max", "rsc", "ltr", "tom", "stk_max", "stk_drif",
+  "xgb_drif", "pso_optimal", "cmr", "mom_prepeak", "mom_postpeak",
+  "mom_combined", "ev_ebit", "mf_tsm", "olmar", "cmr_conditioned"
+)
+
+.S51_ADMISSION_SEAL_METHOD <- "sha256-v2-admission"
+
+.S51_HYP_COLS <- c("uuid", "timestamp", "economic_claim", "dependent_var",
+                   "predictor", "sample_spec", "null_hypothesis", "status",
+                   "commit_hash", "sealed_at", "seal_method", "extra_json")
+
+#' S51 extension: admission gate over the research log and the register
+#'
+#' One PASS / FAIL / INDETERMINATE row per subject research-log group and per
+#' non-legacy register row (see the rule above). Zero rows when nothing is
+#' subject (every group's first counted row is at or before the gate and every
+#' register id is legacy). INDETERMINATE: an input is missing or malformed, or
+#' a `mechanism_status` beyond "untested" cannot be resolved because `runs` is
+#' `NULL` -- never reported as PASS.
+#'
+#' @param register Output of [read_strategy_register()] (needs `strategy_id`,
+#'   `hypothesis_uuid`; may have zero rows).
+#' @param hypotheses `hd_rlog_query("hypotheses")` (the research log, all
+#'   columns).
+#' @param gate POSIXct scalar; default [S51_ADMISSION_GATE_UTC].
+#' @param legacy_ids Character; default [S51_LEGACY_IDS].
+#' @param runs `NULL` or the `bt.run` rows (`run_uuid`, `strategy_id`,
+#'   `pipeline_version`) used to resolve C1.
+#' @return Tibble: strategy_id, verdict, detail (the shape of
+#'   [build_strategy_register_table()], so the two can be row-bound).
+#' @noRd
+build_admission_gate_table <- function(register, hypotheses,
+                                       gate = S51_ADMISSION_GATE_UTC,
+                                       legacy_ids = S51_LEGACY_IDS,
+                                       runs = NULL) {
+  row1 <- function(id, verdict, detail) {
+    tibble::tibble(strategy_id = id, verdict = verdict, detail = detail)
+  }
+  ok_h <- is.data.frame(hypotheses) && all(.S51_HYP_COLS %in% names(hypotheses))
+  ok_r <- is.data.frame(register) &&
+    all(c("strategy_id", "hypothesis_uuid") %in% names(register))
+  ok_g <- inherits(gate, "POSIXct") && length(gate) == 1L && !is.na(gate)
+  if (!ok_h || !ok_r || !ok_g) {
+    return(row1(NA_character_, "INDETERMINATE",
+                "admission gate: research log, register or gate timestamp is NULL or malformed"))
+  }
+  h <- tibble::as_tibble(hypotheses)
+
+  # One field of each row's extra_json as character (NA when absent / invalid).
+  parse1 <- function(js) {
+    if (is.na(js) || !nzchar(js) || !isTRUE(jsonlite::validate(js))) return(NULL)
+    jsonlite::fromJSON(js, simplifyVector = FALSE)
+  }
+  field <- function(parsed, name) {
+    vapply(parsed, function(x) {
+      v <- if (is.null(x)) NULL else x[[name]]
+      if (is.null(v) || length(v) == 0L || is.na(v[[1L]])) NA_character_
+      else as.character(v[[1L]])
+    }, character(1))
+  }
+  parsed <- lapply(as.character(h$extra_json), parse1)
+  kind <- field(parsed, "kind")
+  is_adm <- !is.na(kind) & kind == "strategy_admission"
+  gkey <- paste(ifelse(is.na(h$economic_claim), "<NA>", h$economic_claim),
+                ifelse(is.na(h$predictor), "<NA>", h$predictor), sep = "\x1f")
+
+  # ---- which admission rows qualify (each a fact about the row alone) ----
+  adm <- h[is_adm, , drop = FALSE]
+  adm_parsed <- parsed[is_adm]
+  base_ok <- c1 <- undecided <- logical(0)
+  if (nrow(adm) > 0L) {
+    # A mismatch is reported through the verdict below, not as a warning.
+    ver <- withCallingHandlers(
+      hd_rlog_seal_verify(adm)$ok,
+      warning = function(w) invokeRestart("muffleWarning")
+    )
+    cp <- field(adm_parsed, "counterparty")
+    base_ok <- !is.na(adm$seal_method) &
+      adm$seal_method == .S51_ADMISSION_SEAL_METHOD &
+      !is.na(ver) & ver &
+      hd_admission_mechanism_ok(field(adm_parsed, "mechanism")) &
+      hd_admission_kill_ok(field(adm_parsed, "kill_criterion")) &
+      !is.na(cp) & nzchar(trimws(cp))
+    status <- field(adm_parsed, "mechanism_status")
+    c1 <- hd_admission_c1_ok(status, field(adm_parsed, "falsification_run_id"),
+                             adm$predictor, runs)
+    undecided <- is.null(runs) & !is.na(status) & status != "untested"
+  }
+
+  # Verdict for one predictor given its group's first counted timestamp.
+  admission_state <- function(pred, first_counted) {
+    cand <- which(!is.na(adm$predictor) & !is.na(pred) & adm$predictor == pred)
+    if (length(cand) == 0L) {
+      return(list(v = "FAIL", d = "no admission row for this predictor"))
+    }
+    timing <- if (is.na(first_counted)) {
+      rep(TRUE, length(cand))
+    } else {
+      !is.na(adm$sealed_at[cand]) & adm$sealed_at[cand] < first_counted
+    }
+    if (any(base_ok[cand] & c1[cand] & timing)) {
+      return(list(v = "PASS", d = "admitted before testing"))
+    }
+    if (any(base_ok[cand] & !c1[cand] & undecided[cand] & timing)) {
+      return(list(v = "INDETERMINATE",
+                  d = "mechanism_status beyond untested cannot be resolved: no bt.run rows supplied"))
+    }
+    list(v = "FAIL", d = paste0(
+      "admission row(s) exist but none is a verified sha256-v2-admission seal ",
+      "with a sourced mechanism, a counterparty, a non-returns kill criterion ",
+      "and a resolvable falsification run, sealed before the first counted row"))
+  }
+
+  first_counted_of <- function(key) {
+    idx <- which(gkey == key & !is_adm & h$status %in% S51_COUNTED_STATUSES &
+                   !is.na(h$timestamp))
+    if (length(idx) == 0L) as.POSIXct(NA) else min(h$timestamp[idx])
+  }
+
+  out <- list()
+
+  # ---- (a) research-log groups first counted after the gate ----
+  counted_no_ts <- !is_adm & h$status %in% S51_COUNTED_STATUSES & is.na(h$timestamp)
+  if (any(counted_no_ts)) {
+    out[[length(out) + 1L]] <- row1(
+      NA_character_, "INDETERMINATE",
+      "a counted research-log row has no timestamp: its group cannot be dated")
+  }
+  for (key in unique(gkey[!is_adm])) {
+    fc <- first_counted_of(key)
+    if (is.na(fc) || fc <= gate) next
+    pred <- h$predictor[which(gkey == key & !is_adm)[1L]]
+    label <- paste0("research-log group: ", ifelse(is.na(pred), "(no predictor)", pred))
+    st <- admission_state(pred, fc)
+    out[[length(out) + 1L]] <- row1(label, st$v, st$d)
+  }
+
+  # ---- (b) non-legacy register rows ----
+  new_ids <- !is.na(register$strategy_id) & !register$strategy_id %in% legacy_ids
+  for (i in which(new_ids)) {
+    id <- register$strategy_id[i]
+    label <- paste0(id, " (admission)")
+    u <- trimws(as.character(register$hypothesis_uuid[i]))
+    if (is.na(u) || !nzchar(u)) {
+      out[[length(out) + 1L]] <- row1(
+        label, "FAIL", "non-legacy register row has no hypothesis_uuid")
+      next
+    }
+    hit <- which(h$uuid == u)[1L]
+    if (is.na(hit)) {
+      out[[length(out) + 1L]] <- row1(
+        label, "FAIL", "hypothesis_uuid does not resolve to a research-log row")
+      next
+    }
+    st <- admission_state(h$predictor[hit], first_counted_of(gkey[hit]))
+    out[[length(out) + 1L]] <- row1(label, st$v, st$d)
+  }
+
+  if (length(out) == 0L) {
+    return(tibble::tibble(strategy_id = character(), verdict = character(),
+                          detail = character()))
+  }
+  dplyr::bind_rows(out)
+}

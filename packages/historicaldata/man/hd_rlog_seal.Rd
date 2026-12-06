@@ -15,7 +15,16 @@ hd_rlog_seal(
 \item{rows}{A data frame of hypothesis rows.}
 
 \item{method}{Character scalar recorded in \code{seal_method}. Default
-\code{"sha256-v1"}.}
+\code{"sha256-v1"}. \code{"sha256-v2-admission"} (used by
+\code{hd_admission_preregister()}, #587) additionally hashes, in this
+fixed order, the values of \code{mechanism}, \code{counterparty},
+\code{kill_criterion}, \code{combination_rule},
+\code{expected_incr_sharpe}, \code{expected_var_reduction},
+\code{expected_target_regime}, \code{expected_max_corr} and
+\code{expected_sharpe} read from \code{extra_json} (absent or null is
+hashed as \code{NA}). \code{mechanism_status} is not hashed: it moves,
+and each move is a new row. \code{hd_rlog_seal_verify()} dispatches on
+each row's \code{seal_method}, so v1 rows verify unchanged.}
 
 \item{sealed_at}{\code{POSIXct} recorded in \code{sealed_at}. Defaults to
 \code{Sys.time()}; pass an explicit value for reproducible tests.}

@@ -135,3 +135,42 @@ test_that("hd_strategy_trial_count is untouched by the new function", {
 test_that("function signature is stable", {
   expect_snapshot(args(hd_strategy_spec_trial_count))
 })
+
+# ---- Admission rows never move a group out of K (#587) ----------------------
+
+test_that("an admission row logged after a testing row leaves K unchanged", {
+  d <- .st_tmp_dir()
+  .st_hyp(d, "c-adm", "p-adm", "testing", "2026-01-01")
+  expect_equal(hd_strategy_spec_trial_count(base_dir = d), 1L)
+  # An admission row (status proposed, newer) with the SAME claim + predictor.
+  suppressMessages(hd_rlog_append(
+    "hypotheses",
+    tibble::tibble(
+      uuid           = hd_rlog_uuid(),
+      timestamp      = as.POSIXct("2026-02-01", tz = "UTC"),
+      economic_claim = "c-adm",
+      predictor      = "p-adm",
+      status         = "proposed",
+      extra_json     = '{"kind":"strategy_admission"}'
+    ),
+    base_dir = d
+  ))
+  expect_equal(hd_strategy_spec_trial_count(base_dir = d), 1L)
+})
+
+test_that("a store holding only admission rows has K = 0", {
+  d <- .st_tmp_dir()
+  suppressMessages(hd_rlog_append(
+    "hypotheses",
+    tibble::tibble(
+      uuid           = hd_rlog_uuid(),
+      timestamp      = as.POSIXct("2026-02-01", tz = "UTC"),
+      economic_claim = "c-only",
+      predictor      = "p-only",
+      status         = "testing",
+      extra_json     = '{"kind":"strategy_admission"}'
+    ),
+    base_dir = d
+  ))
+  expect_equal(hd_strategy_spec_trial_count(base_dir = d), 0L)
+})

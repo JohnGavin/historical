@@ -588,6 +588,13 @@ hd_strategy_spec_trial_count <- function(base_dir = NULL) {
   }
   rlang::check_installed("jsonlite")
 
+  # Admission rows (kind = "strategy_admission", #587) are pre-registrations,
+  # not trials: a newer `proposed` admission row must never become a group's
+  # newest status and so push a tested group out of K. Drop them first.
+  kind <- .sl_field(.sl_parse_extra(rows$extra_json), "kind")
+  rows <- rows[is.na(kind) | kind != "strategy_admission", , drop = FALSE]
+  if (nrow(rows) == 0L) return(0L)
+
   impls <- if (has_files("implementations")) {
     hd_rlog_query("implementations", base_dir = base_dir)
   } else {
