@@ -141,6 +141,41 @@ test_that("a null inside a Yahoo price array stays in place; a bar with no close
   expect_equal(nrow(crypto_parse_chart(none)), 0L)
 })
 
+test_that("a restated bar with a missing value, or a zero volume over a positive one, never replaces the old row", {
+  pub <- .cd_pub()
+  p <- .cd_put(pub)
+  fake <- .cd_fake(tweak = function(tk, b) {
+    if (tk == "BTC") b$open[b$date == as.Date("2026-04-10")] <- NA        # NA open
+    if (tk == "ETH") b$volume[b$date == as.Date("2026-04-10")] <- NA      # NA volume
+    if (tk == "SOL") { i <- b$date == as.Date("2026-04-10"); b$volume[i] <- 0; b$close[i] <- 777 }   # restated, volume 0
+    b
+  })
+  r <- .cd_run(p, fake)
+  expect_identical(r$res$n_restated, 0L)
+  expect_identical(r$res$n_rejected, 3L)
+  expect_match(r$res$why, "kept 3 published row(s)", fixed = TRUE)
+  got <- .cd_read(r$out)
+  for (tk in c("BTC", "ETH", "SOL")) {
+    row <- got[got$ticker == tk & .cd_day(got$date) == as.Date("2026-04-10"), ]
+    old <- pub[pub$ticker == tk & .cd_day(pub$date) == as.Date("2026-04-10"), ]
+    expect_equal(nrow(row), 1L, info = tk)
+    expect_equal(row[names(old)], old, ignore_attr = TRUE, info = tk)       # the old row, updated_at included
+  }
+  expect_identical(crypto_guard_files(p, r$out)$status, 0L)
+})
+
+test_that("guard: an old date whose value became NA is refused (exit 1) for each value column", {
+  pub <- .cd_pub()
+  old <- .cd_put(pub, "old.parquet")
+  for (v in c("open", "high", "low", "close", "volume")) {
+    holed <- pub
+    holed[[v]][which(holed$ticker == "ETH")[3]] <- NA
+    g <- crypto_guard_files(old, .cd_put(holed, paste0("holed_", v, ".parquet")))
+    expect_identical(g$status, 1L, info = v)
+    expect_match(g$why, v, fixed = TRUE, info = v)
+  }
+})
+
 # ── one ticker failing ──────────────────────────────────────────────
 test_that("one of three tickers failing: the others are published, its old rows are kept, exit 3 names it", {
   pub <- .cd_pub()

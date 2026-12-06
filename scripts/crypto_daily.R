@@ -196,13 +196,14 @@ crypto_fetch_retry <- function(fetch_fn, symbol, from, to, attempts = CRYPTO_MAX
 }
 
 # `pub` = the published table, `fresh` = named list ticker -> data.frame(date, open..volume) of
-# the tickers that were fetched. Returns list(table, n_new, n_restated). The result has exactly
+# the tickers that were fetched. Returns list(table, n_new, n_restated, n_rejected: restated bars
+# not taken because they had a missing value or a zero volume). The result has exactly
 # the columns of `pub`, in its order; a published column this code cannot fill is NA on new rows.
 crypto_merge <- function(pub, fresh, now = Sys.time(), today = as.Date(now, tz = "UTC")) {
   pub_key <- paste(pub$ticker, format(.cd_day(pub$date)))
   drop <- integer()
   added <- list()
-  n_new <- n_restated <- 0L
+  n_new <- n_restated <- n_rejected <- 0L
   for (tk in names(fresh)) {
     f <- fresh[[tk]]
     f <- f[!is.na(f$close) & f$date < today, , drop = FALSE]
@@ -215,17 +216,27 @@ crypto_merge <- function(pub, fresh, now = Sys.time(), today = as.Date(now, tz =
       i <- hit[old]
       same[old] <- Reduce(`&`, lapply(CRYPTO_VALUES, function(v) .cd_same(pub[[v]][i], f[[v]][old])))
     }
-    take <- !old | !same                       # new days, and restated old days
+    # A restated bar that has a missing value, or a zero volume over a positive one, is a worse
+    # row than the published one: the old row is kept and the case is counted.
+    bad <- rep(FALSE, nrow(f))
+    if (any(old)) {
+      i <- hit[old]
+      holed <- Reduce(`|`, lapply(CRYPTO_VALUES, function(v) is.na(f[[v]][old])))
+      zeroed <- !is.na(f$volume[old]) & f$volume[old] == 0 & !is.na(pub$volume[i]) & pub$volume[i] > 0
+      bad[old] <- holed | zeroed
+    }
+    n_rejected <- n_rejected + sum(old & !same & bad)
+    take <- !old | (!same & !bad)              # new days, and restated old days
     n_new <- n_new + sum(!old)
-    n_restated <- n_restated + sum(old & !same)
-    drop <- c(drop, hit[old & !same])
+    n_restated <- n_restated + sum(old & !same & !bad)
+    drop <- c(drop, hit[old & !same & !bad])
     if (any(take)) added[[tk]] <- .cd_rows(f[take, , drop = FALSE], tk, pub, now)
   }
   kept <- if (length(drop) > 0L) pub[-drop, , drop = FALSE] else pub
   out <- do.call(dplyr::bind_rows, c(list(kept), unname(added)))[names(pub)]
   out <- out[order(out$ticker, .cd_day(out$date)), , drop = FALSE]
   rownames(out) <- NULL
-  list(table = out, n_new = n_new, n_restated = n_restated)
+  list(table = out, n_new = n_new, n_restated = n_restated, n_rejected = n_rejected)
 }
 
 # ── Guard ───────────────────────────────────────────────────────────
@@ -263,7 +274,18 @@ crypto_guard <- function(old, new) {
                why = paste(why, collapse = "; "), stringsAsFactors = FALSE)
   })
   tbl <- dplyr::bind_rows(rows)
-  list(status = if (any(tbl$verdict == "FAIL")) 1L else 0L, tbl = tbl, why = "")
+  # Values: over the old (ticker, day) keys, no value column may hold more NA than it did.
+  why <- character()
+  in_old <- paste(new$ticker, format(nd)) %in% paste(old$ticker, format(od))
+  for (v in CRYPTO_VALUES) {
+    n_before <- sum(is.na(old[[v]]))
+    n_after <- sum(is.na(new[[v]][in_old]))
+    if (n_after > n_before) {
+      why <- c(why, sprintf("%s has %d missing value(s) over the published dates, was %d", v, n_after, n_before))
+    }
+  }
+  list(status = if (any(tbl$verdict == "FAIL") || length(why) > 0L) 1L else 0L, tbl = tbl,
+       why = paste(why, collapse = "; "))
 }
 
 # Both files, plus the columns-and-types check. status 0 | 1 | 3 (a file cannot be read).
@@ -292,9 +314,9 @@ crypto_run <- function(published_path, out_path, fetch_fn = crypto_yahoo_fetch,
                        today = as.Date(now, tz = "UTC"), overlap_days = CRYPTO_OVERLAP_DAYS,
                        attempts = CRYPTO_MAX_ATTEMPTS) {
   res <- function(status, why = "", failed = character(), n_new = 0L, n_restated = 0L, wrote = FALSE,
-                  stale = FALSE) {
+                  stale = FALSE, n_rejected = 0L) {
     list(status = status, failed = failed, stale = stale, n_new = n_new, n_restated = n_restated,
-         wrote = wrote, why = why)
+         n_rejected = n_rejected, wrote = wrote, why = why)
   }
   pub <- tryCatch(crypto_read(published_path), error = function(e) e)
   if (inherits(pub, "error")) return(res(3L, conditionMessage(pub)))
@@ -333,10 +355,14 @@ crypto_run <- function(published_path, out_path, fetch_fn = crypto_yahoo_fetch,
   why <- character()
   if (length(failed) > 0L) why <- c(why, sprintf("SKIPPED %d ticker(s): %s", length(failed), paste(failed, collapse = ", ")))
   if (stale) why <- c(why, sprintf("the newest bar is %s, %d days old: the feed looks frozen", newest, as.integer(today - newest)))
+  if (merged$n_rejected > 0L) {
+    why <- c(why, sprintf("kept %d published row(s): the restated bar had a missing value or a zero volume",
+                          merged$n_rejected))
+  }
   if (!changed && length(why) == 0L) why <- "nothing new: every fetched bar is already published"
   status <- if (length(failed) > 0L || stale) 3L else 0L
   res(status, paste(why, collapse = "; "), failed = failed, n_new = merged$n_new,
-      n_restated = merged$n_restated, wrote = changed, stale = stale)
+      n_restated = merged$n_restated, wrote = changed, stale = stale, n_rejected = merged$n_rejected)
 }
 
 # ── Command line ────────────────────────────────────────────────────
