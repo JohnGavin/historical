@@ -67,9 +67,12 @@ while IFS= read -r f; do
     *)
       # HD_HF_ALLOW_EXACT: space-separated file names (exact, relative) that may also be
       # uploaded; the daily crypto job sets it to crypto_daily.parquet (#877). Unset = none.
+      # Split into an array WITHOUT globbing: a value of '*' is the literal name '*', never
+      # the file names of the working directory.
       allowed=0
-      for name in ${HD_HF_ALLOW_EXACT:-}; do
-        [ "$rel" = "$name" ] && allowed=1
+      read -r -a ALLOW_NAMES <<< "${HD_HF_ALLOW_EXACT:-}"
+      for name in ${ALLOW_NAMES[@]+"${ALLOW_NAMES[@]}"}; do
+        if [ -n "$name" ] && [ "$rel" = "$name" ]; then allowed=1; fi
       done
       if [ "$allowed" -ne 1 ]; then
         say "REFUSED: '$rel' is not under $REQUIRED_PREFIX"

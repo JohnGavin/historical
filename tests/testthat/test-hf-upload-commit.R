@@ -148,6 +148,24 @@ test_that("HD_HF_ALLOW_EXACT admits exactly the named root file, and nothing els
   expect_equal(.uploads(s), 1L)
 })
 
+test_that("HD_HF_ALLOW_EXACT is glob-safe: an empty value or '*' admits nothing, a name is matched literally", {
+  s <- .setup()
+  d <- .stage(c("crypto_daily.parquet"))
+  withr::local_envvar(HD_HF_ALLOW_EXACT = "")
+  expect_equal(.run(d)$status, 1L)
+  # '*' must not expand to the file names in the working directory (the staged folder itself)
+  withr::local_dir(d)
+  withr::local_envvar(HD_HF_ALLOW_EXACT = "*")
+  r <- .run(d)
+  expect_equal(r$status, 1L, info = r$out)
+  expect_match(r$out, "'crypto_daily.parquet' is not under hyperliquid/", fixed = TRUE)
+  withr::local_envvar(HD_HF_ALLOW_EXACT = "crypto_*.parquet")
+  expect_equal(.run(d)$status, 1L)
+  withr::local_envvar(HD_HF_ALLOW_EXACT = "other.parquet  crypto_daily.parquet")    # several names, extra spaces
+  expect_equal(.run(d)$status, 0L)
+  expect_equal(.uploads(s), 1L)
+})
+
 test_that("a private or unreachable dataset is not published to", {
   s <- .setup()
   d <- .stage()
