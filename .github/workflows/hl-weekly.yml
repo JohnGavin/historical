@@ -50,7 +50,7 @@ name: Hyperliquid weekly history
 #   trade-set   writes hyperliquid/trade_set.json (scripts/hl_trade_set.R) AFTER the tables were
 #               published, from the published perp_daily and perp_markets. Its first write is the
 #               dispatch run with trade_set_only=true. A failure there (for example the legs alone
-#               exceeding the cap of 16: exit 3) leaves the tables published.
+#               exceeding the cap of 15: exit 3) leaves the tables published.
 # The three dispatch inputs are exclusive; two at once fail the run (exit 2), never a green no-op.
 #
 # Secret: HF_TOKEN (write access to the dataset; only the publish step sees it).
