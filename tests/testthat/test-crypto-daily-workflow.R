@@ -80,7 +80,7 @@ test_that("a failed fetch does not stop the guarding and publishing of the ticke
   expect_true(all(vapply(steps[i], function(s) is.null(s$`if`) || identical(s$`if`, "always()"), logical(1))))
 })
 
-test_that("the last step fails the job with the worst of the recorded codes", {
+test_that("the last step hands the three recorded codes to scripts/worst_exit_code.sh", {
   steps <- .wfc_steps()
   last <- steps[[length(steps)]]
   expect_identical(last$name, "Verdict")
@@ -88,9 +88,36 @@ test_that("the last step fails the job with the worst of the recorded codes", {
   expect_match(last$env$FETCH, "steps.fetch.outputs.code", fixed = TRUE)
   expect_match(last$env$GUARD, "steps.guard.outputs.code", fixed = TRUE)
   expect_match(last$env$UPLOAD, "steps.upload.outputs.code", fixed = TRUE)
-  expect_match(last$run, "exit \"$worst\"", fixed = TRUE)
-  expect_match(last$run, "${FETCH:-3}", fixed = TRUE)                       # an unknown code counts as 3
+  expect_match(last$run, "bash scripts/worst_exit_code.sh crypto-daily FETCH GUARD UPLOAD", fixed = TRUE)
   expect_false(any(grepl("secrets", unlist(last$env))))
+})
+
+# The verdict logic itself, run for real with environment permutations.
+.worst <- function(...) {
+  vars <- list(...)                                    # FETCH, GUARD, UPLOAD; NA = unset
+  withr::local_envvar(c(FETCH = NA, GUARD = NA, UPLOAD = NA, unlist(vars)))
+  out <- suppressWarnings(system2("bash", c(shQuote(here::here("scripts", "worst_exit_code.sh")),
+                                            "crypto-daily", "FETCH", "GUARD", "UPLOAD"),
+                                  stdout = TRUE, stderr = TRUE))
+  list(status = attr(out, "status") %||% 0L, out = paste(out, collapse = "\n"))
+}
+
+test_that("worst_exit_code.sh: all 0 passes; 1 outranks 3; anything else counts as 3, never 0", {
+  expect_identical(.worst(FETCH = "0", GUARD = "0", UPLOAD = "0")$status, 0L)
+  expect_identical(.worst(FETCH = "3", GUARD = "0", UPLOAD = "0")$status, 3L)
+  expect_identical(.worst(FETCH = "0", GUARD = "1", UPLOAD = "0")$status, 1L)
+  expect_identical(.worst(FETCH = "3", GUARD = "1", UPLOAD = "3")$status, 1L)       # 1 outranks 3, in any order
+  expect_identical(.worst(FETCH = "1", GUARD = "3", UPLOAD = "0")$status, 1L)
+  expect_identical(.worst(FETCH = "0", GUARD = "0", UPLOAD = "")$status, 3L)        # empty = unknown
+  expect_identical(.worst(FETCH = "0", GUARD = "0")$status, 3L)                     # unset = unknown
+  expect_identical(.worst()$status, 3L)                                             # nothing recorded
+  expect_identical(.worst(FETCH = "2", GUARD = "0", UPLOAD = "0")$status, 3L)       # 2 is neither pass nor fail
+  expect_identical(.worst(FETCH = "0", GUARD = "abc", UPLOAD = "0")$status, 3L)     # non-numeric
+  expect_identical(.worst(FETCH = "0", GUARD = "0", UPLOAD = "01")$status, 3L)      # not exactly "0" or "1"
+  r <- .worst(FETCH = "3", GUARD = "1", UPLOAD = "0")
+  expect_match(r$out, "fetch=3 guard=1 upload=0", fixed = TRUE)
+  expect_match(r$out, "worst exit code 1", fixed = TRUE)
+  expect_match(.worst(FETCH = "0", GUARD = "0", UPLOAD = "0")$out, "fetch=0 guard=0 upload=0", fixed = TRUE)
 })
 
 test_that("the job cannot overlap itself, stays inside the limit and keeps a recovery copy", {
@@ -101,7 +128,9 @@ test_that("the job cannot overlap itself, stays inside the limit and keeps a rec
   expect_identical(art$`if`, "always()")
 })
 
-test_that("the header states the invariant: one ticker never blocks the others", {
+test_that("the header states the invariant: one ticker never blocks the others, and the read-modify-write risk", {
   txt <- paste(.wfc_lines(), collapse = "\n")
   expect_match(txt, "One ticker must never block the others", fixed = TRUE)
+  expect_match(txt, "Known risk, accepted and not fixed here (read-modify-write)", fixed = TRUE)
+  expect_match(txt, "would be overwritten", fixed = TRUE)
 })

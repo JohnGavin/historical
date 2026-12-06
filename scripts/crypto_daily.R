@@ -24,8 +24,14 @@
 #              open. A ticker whose request fails three times is SKIPPED: its published rows are
 #              unchanged, the others are merged, and the exit code is 3 naming it (#1121 item 3).
 #   guard      --old=published --new=merged. For every old ticker: not lost, rows not fewer, newest
-#              date not earlier, earliest date not later, every old date still present; and the
+#              date not earlier, earliest date not later, every old date still present; per value
+#              column no more NA over the old dates; no more duplicate (ticker, day) keys; and the
 #              columns and types are identical. Any violation = exit 1.
+#              A restated bar with an NA value or a zero volume over a positive one never replaces
+#              the published row. A published `date` that is not 00:00:00 UTC is exit 3 (the file
+#              read in every command), never a guessed shift. A newest bar older than
+#              CRYPTO_STALE_DAYS for ANY ticker is exit 3 naming it. A cast or write failure is
+#              exit 3 naming the column.
 #
 # Usage (every path is given, none is guessed):
 #   Rscript scripts/crypto_daily.R download --out=FILE
@@ -61,6 +67,9 @@ suppressPackageStartupMessages({
 }
 # The Hugging Face read client (hl_drain_hf_client) is the drain's own: one client, not two.
 source(.cd_find("drain_hl_ctx_kv.R"))
+
+# Defined here, not taken from base R (4.4+ only): the same meaning on every R the job may run.
+`%||%` <- function(x, y) if (is.null(x)) y else x
 
 CRYPTO_HF_PATH <- "crypto_daily.parquet"
 CRYPTO_OVERLAP_DAYS <- 7L        # overlap, so a late or restated bar is refetched

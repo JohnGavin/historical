@@ -9,8 +9,9 @@ name: Crypto daily bars
 #                                     its newest day less 7 days, merged on (ticker, date); writes
 #                                     the new file only when a bar is new or restated
 #   scripts/crypto_daily.R guard      old vs new: no ticker lost, no fewer rows, newest date not
-#                                     earlier, earliest not later, no old date lost, same columns
-#                                     and types; any violation = exit 1 and nothing is published
+#                                     earlier, earliest not later, no old date lost, no more missing
+#                                     values or duplicate (ticker, day) keys, same columns and
+#                                     types; any violation = exit 1 and nothing is published
 #   scripts/hf_upload_commit.sh       the one file in ONE commit, read back identical
 #
 # One ticker must never block the others. A ticker whose request fails three times is SKIPPED:
@@ -24,6 +25,13 @@ name: Crypto daily bars
 # Why daily, and why a fetch of days not years: the Yahoo daily chart is one request per ticker
 # for any range, so the run is about 14 requests; asking only from the newest published day less
 # 7 days keeps the published history untouched (an unchanged overlap bar keeps its old row).
+#
+# Known risk, accepted and not fixed here (read-modify-write): the job downloads the file, merges,
+# then publishes the whole file. A manual upload of crypto_daily.parquet between the download and
+# the publish would be overwritten, and a download served from a lagging CDN cache would publish
+# a merge of an older file. The concurrency group below covers only runs of THIS workflow, not a
+# person or another job uploading the same file. The guard (history never shrinks) limits the
+# damage; it cannot detect a concurrent write. Do not upload this file by hand while a run is due.
 #
 # Secret: HF_TOKEN (write access to the dataset; only the publish step sees it).
 # Every action is pinned by full commit SHA (external-code rule); the tag is in the comment.
@@ -170,14 +178,4 @@ jobs:
           FETCH: ${{ steps.fetch.outputs.code }}
           GUARD: ${{ steps.guard.outputs.code }}
           UPLOAD: ${{ steps.upload.outputs.code }}
-        run: |
-          echo "fetch=${FETCH:-unknown} guard=${GUARD:-unknown} upload=${UPLOAD:-unknown}"
-          worst=0
-          for c in "${FETCH:-3}" "${GUARD:-3}" "${UPLOAD:-3}"; do
-            if [ "$c" = "1" ]; then worst=1; fi
-            if [ "$c" != "0" ] && [ "$c" != "1" ] && [ "$worst" -eq 0 ]; then worst=3; fi
-          done
-          if [ "$worst" -ne 0 ]; then
-            echo "::error::crypto-daily did not pass (worst exit code $worst: 1 = FAIL, 3 = INDETERMINATE). See the steps above."
-          fi
-          exit "$worst"
+        run: bash scripts/worst_exit_code.sh crypto-daily FETCH GUARD UPLOAD
