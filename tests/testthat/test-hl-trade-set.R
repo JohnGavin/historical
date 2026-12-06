@@ -141,11 +141,10 @@ test_that("the cap times the snapshots plus the Worker's worst-case overhead fit
   w <- readLines(here::here("cloudflare", "hl-book-collector", "worker.js"))
   limit <- as.integer(sub(".*SUBREQUEST_LIMIT = ([0-9]+);.*", "\\1", grep("const SUBREQUEST_LIMIT", w, value = TRUE)))
   snaps <- length(gregexpr("nSigFigs: ", grep("const SNAPSHOTS = ", w, value = TRUE))[[1]])
-  # non-snapshot fetches, counted from worker.js: the base overhead (list read + D1 write),
-  # one more on the cache path (D1 read), and one for a possible redirect on the list read
-  base <- as.integer(sub(".*let overhead = ([0-9]+);.*", "\\1", grep("let overhead = ", w, value = TRUE)))
-  extra <- length(grep("overhead \\+= 1;", w))
-  overhead <- base + extra + 1L
+  # non-snapshot fetches: the one constant in worker.js (an expression of integers added up:
+  # list read with its redirect, cached-list read, D1 write)
+  rhs <- sub(".*const SUBREQUEST_OVERHEAD = ([0-9 +]+);.*", "\\1", grep("const SUBREQUEST_OVERHEAD", w, value = TRUE))
+  overhead <- sum(as.integer(strsplit(rhs, "\\s*\\+\\s*")[[1]]))
   expect_identical(limit, 50L)
   expect_identical(snaps, 3L)
   expect_identical(overhead, 4L)
