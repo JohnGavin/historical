@@ -21,6 +21,7 @@ rather than each hardcoding \code{0.80} independently.
 Other governance: 
 \code{\link{hd_admission_preregister}()},
 \code{\link{hd_admission_read}()},
+\code{\link{hd_admission_validators}},
 \code{\link{hd_strategy_value_gate}()}
 }
 \concept{governance}

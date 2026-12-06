@@ -9,8 +9,13 @@ hd_admission_preregister(
   hypothesis,
   expected = list(),
   reviewer,
+  mechanism,
   counterparty = NA_character_,
   kill_criterion = NA_character_,
+  mechanism_status = c("untested", "confirmed", "weakening", "falsified"),
+  combination_rule = NA_character_,
+  falsification_run_id = NA_character_,
+  con = NULL,
   expected_sharpe = NA_real_,
   ann_factor = 12,
   n_tests = 1,
@@ -42,14 +47,40 @@ Missing list elements are stored as \code{NA}.}
 
 \item{reviewer}{Character. Name or GitHub handle of the reviewer. Required.}
 
-\item{counterparty}{Character. Who is expected to be on the other side of
-this trade, and why they are willing to give up the edge (#902 row 5 --
-"If I can't name the mechanism and the counterparty, I don't have an
-edge"). Default \code{NA_character_}.}
+\item{mechanism}{Character. REQUIRED. One line stating the economic
+mechanism, ending with a source token: \verb{[doi:...]}, \verb{[#nnn]} (an issue)
+or \verb{[wiki:...]} (a wiki page). A mechanism with no source aborts.}
 
-\item{kill_criterion}{Character. A machine-checkable condition under which
-this strategy should be withdrawn, stated BEFORE admission (#902 row 9).
-Default \code{NA_character_}.}
+\item{counterparty}{Character, one line. REQUIRED (NA, empty or a line
+break aborts). Who is on the other side of the trade, and why this
+strategy, rather than a larger participant, earns the return (#902 row 5
+-- "If I can't name the mechanism and the counterparty, I don't have an
+edge"; #587).}
+
+\item{kill_criterion}{Character, one line. REQUIRED (NA, empty or a line
+break aborts). An
+observable condition under which this strategy is withdrawn, stated
+BEFORE admission (#902 row 9). A returns-based rule (matching
+\code{underperform}, \code{sharpe}, \code{drawdown} or \verb{N years of}, case-insensitive)
+aborts: such rules are outcome-driven (\code{underperformance-prior},
+\code{resulting-prohibition}).}
+
+\item{mechanism_status}{Character: one of \code{"untested"} (default),
+\code{"confirmed"}, \code{"weakening"}, \code{"falsified"}. Anything other than
+\code{"untested"} aborts unless \code{falsification_run_id} resolves (via \code{con}) to
+a \code{bt.run} row with \code{pipeline_version = "falsification"} for the same
+strategy (C1). The status is NOT part of the seal: it moves, and each
+move is a new row recorded with \code{revises = TRUE}.}
+
+\item{combination_rule}{Character scalar on one line, or \code{NA_character_}
+(default). How this strategy would be combined with the others. Sealed.}
+
+\item{falsification_run_id}{Character or \code{NA_character_} (default). The
+\code{bt.run.run_uuid} that supports a \code{mechanism_status} other than
+\code{"untested"}.}
+
+\item{con}{A DBI connection to the registry (see \code{\link[=hd_registry_open]{hd_registry_open()}}),
+used only to resolve \code{falsification_run_id}. Default \code{NULL}.}
 
 \item{expected_sharpe}{Numeric scalar > 0, or \code{NA_real_} (default). The
 Sharpe ratio this strategy is expected to deliver. When supplied,
@@ -77,9 +108,12 @@ already has a SEALED admission hypothesis -- see Details. Default
 \item{base_dir}{Override research-log base directory (see
 \code{\link[=hd_rlog_path]{hd_rlog_path()}}).}
 
-\item{seal}{Logical. Seal the new row immediately via \code{\link[=hd_rlog_seal]{hd_rlog_seal()}}.
-Default \code{TRUE}. Set \code{FALSE} only for genuinely provisional drafts that
-are not yet a real pre-registration.}
+\item{seal}{Logical. Seal the new row immediately via \code{\link[=hd_rlog_seal]{hd_rlog_seal()}}
+with \code{method = "sha256-v2-admission"}, which hashes the six v1 claim
+fields plus \code{mechanism}, \code{counterparty}, \code{kill_criterion},
+\code{combination_rule} and the pre-registered \verb{expected_*} fields. Default
+\code{TRUE}. Set \code{FALSE} only for genuinely provisional drafts that are not
+yet a real pre-registration.}
 }
 \value{
 Invisibly returns the new row's \code{uuid} (character).
@@ -103,8 +137,9 @@ hd_admission_preregister(
   expected       = list(incr_sharpe = 0.08, var_reduction = 0.002,
                         target_regime = "trending", max_corr = 0.35),
   reviewer       = "john",
-  counterparty   = "EM local funds forced to de-risk into drawdowns",
-  kill_criterion = "trailing 36-month incremental Sharpe <= 0",
+  mechanism      = "Risk-limited funds cut exposure after volatility spikes [#587]",
+  counterparty   = "Risk-limited funds forced to cut exposure regardless of price",
+  kill_criterion = "the VIX closes above 35 on five consecutive trading days",
   expected_sharpe = 0.6
 )
 }
@@ -113,6 +148,7 @@ hd_admission_preregister(
 Other governance: 
 \code{\link{HD_REDUNDANCY_THRESH}},
 \code{\link{hd_admission_read}()},
+\code{\link{hd_admission_validators}},
 \code{\link{hd_strategy_value_gate}()}
 }
 \concept{governance}

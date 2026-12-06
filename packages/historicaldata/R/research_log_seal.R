@@ -55,9 +55,71 @@
   "sample_spec", "null_hypothesis"
 )
 
+# Seal v2 for strategy-admission rows (#587): "sha256-v2-admission".
+#
+# v1 hashes six claim fields and leaves `counterparty` and `kill_criterion`
+# (inside `extra_json`) editable after the fact. v2 hashes the six v1 fields
+# PLUS the fields below, read from `extra_json`, in exactly this order. Any
+# change to this vector, or to the value formatting in
+# .hd_seal_extra_value(), is a breaking change to every v2 seal.
+#
+# `mechanism_status` is deliberately NOT here: it moves (untested ->
+# confirmed / weakening / falsified), and each move is a new row, so the
+# frozen claim stays frozen while the status trail grows.
+.HD_SEAL_METHOD_V1 <- "sha256-v1"
+.HD_SEAL_METHOD_V2_ADMISSION <- "sha256-v2-admission"
+.HD_SEAL_EXTRA_FIELDS_V2 <- c(
+  "mechanism", "counterparty", "kill_criterion", "combination_rule",
+  "expected_incr_sharpe", "expected_var_reduction", "expected_target_regime",
+  "expected_max_corr", "expected_sharpe"
+)
+
+# One extra_json field as a canonical string: NA / absent / null -> "NA";
+# numbers to 15 significant digits so JSON round trips hash identically.
+.hd_seal_extra_value <- function(parsed, field) {
+  v <- if (is.null(parsed)) NULL else parsed[[field]]
+  if (is.null(v) || length(v) == 0L) return("NA")
+  # A list (array or nested object) is not a scalar claim field. It hashes as a
+  # fixed sentinel, so a sealed field rewritten as a list fails verification
+  # instead of crashing the audit (or hiding behind its first element).
+  if (is.list(v)) return("<non-scalar>")
+  if (is.na(v[[1L]])) return("NA")
+  v <- v[[1L]]
+  if (is.numeric(v)) return(format(v, digits = 15L, trim = TRUE))
+  trimws(enc2utf8(as.character(v)))
+}
+
+# v2 lines for each row (character vector, one string per row).
+.hd_seal_extra_lines_v2 <- function(rows, call = rlang::caller_env()) {
+  if (!"extra_json" %in% names(rows)) {
+    method_v2 <- .HD_SEAL_METHOD_V2_ADMISSION
+    cli::cli_abort(c(
+      "x" = "Cannot use {.val {method_v2}}: no {.field extra_json} column.",
+      "i" = "The v2 seal hashes fields stored in {.field extra_json}."
+    ), call = call)
+  }
+  rlang::check_installed("jsonlite")
+  vapply(as.character(rows$extra_json), function(js) {
+    # Unparseable JSON hashes as all-NA: a sealed row whose JSON was corrupted
+    # then fails verification rather than aborting the audit.
+    parsed <- if (is.na(js) || !nzchar(js) || !isTRUE(jsonlite::validate(js))) {
+      NULL
+    } else {
+      jsonlite::fromJSON(js, simplifyVector = FALSE)
+    }
+    paste(vapply(.HD_SEAL_EXTRA_FIELDS_V2, function(f) {
+      paste0(f, "=", .hd_seal_extra_value(parsed, f))
+    }, character(1)), collapse = "\n")
+  }, character(1), USE.NAMES = FALSE)
+}
+
 # Canonical serialisation: fixed field order, trimmed, UTF-8, explicit NA
 # sentinel.  Any change here is a breaking change to every existing seal.
-.hd_seal_serialise <- function(rows, call = rlang::caller_env()) {
+# `method` (length 1 or nrow(rows)) picks the serialisation per row: only
+# "sha256-v2-admission" adds the v2 fields; every other value (including NA,
+# for rows sealed before seal_method existed) is the v1 serialisation.
+.hd_seal_serialise <- function(rows, method = .HD_SEAL_METHOD_V1,
+                               call = rlang::caller_env()) {
   missing <- setdiff(.HD_SEAL_FIELDS, names(rows))
   if (length(missing) > 0L) {
     # Bind to a local first: a cli `{}` expression starting with a dot is
@@ -73,7 +135,15 @@
     v <- trimws(enc2utf8(ifelse(is.na(v), "NA", v)))
     paste0(f, "=", v)
   })
-  do.call(paste, c(parts, list(sep = "\n")))
+  out <- do.call(paste, c(parts, list(sep = "\n")))
+
+  is_v2 <- rep_len(!is.na(method) & method == .HD_SEAL_METHOD_V2_ADMISSION,
+                   nrow(rows))
+  if (any(is_v2)) {
+    extra <- .hd_seal_extra_lines_v2(rows[is_v2, , drop = FALSE], call = call)
+    out[is_v2] <- paste(out[is_v2], extra, sep = "\n")
+  }
+  out
 }
 
 #' Seal hypothesis rows by hashing their canonical form
@@ -93,7 +163,16 @@
 #'
 #' @param rows A data frame of hypothesis rows.
 #' @param method Character scalar recorded in \code{seal_method}. Default
-#'   \code{"sha256-v1"}.
+#'   \code{"sha256-v1"}. \code{"sha256-v2-admission"} (used by
+#'   \code{hd_admission_preregister()}, #587) additionally hashes, in this
+#'   fixed order, the values of \code{mechanism}, \code{counterparty},
+#'   \code{kill_criterion}, \code{combination_rule},
+#'   \code{expected_incr_sharpe}, \code{expected_var_reduction},
+#'   \code{expected_target_regime}, \code{expected_max_corr} and
+#'   \code{expected_sharpe} read from \code{extra_json} (absent or null is
+#'   hashed as \code{NA}). \code{mechanism_status} is not hashed: it moves,
+#'   and each move is a new row. \code{hd_rlog_seal_verify()} dispatches on
+#'   each row's \code{seal_method}, so v1 rows verify unchanged.
 #' @param sealed_at \code{POSIXct} recorded in \code{sealed_at}. Defaults to
 #'   \code{Sys.time()}; pass an explicit value for reproducible tests.
 #' @param overwrite Logical. If \code{FALSE} (default), rows that already
@@ -110,7 +189,7 @@ hd_rlog_seal <- function(rows, method = "sha256-v1",
   if (nrow(rows) == 0L) return(rows)
 
   hashes <- vapply(
-    .hd_seal_serialise(rows),
+    .hd_seal_serialise(rows, method = method),
     function(s) digest::digest(s, algo = "sha256", serialize = FALSE),
     character(1), USE.NAMES = FALSE
   )
@@ -164,8 +243,16 @@ hd_rlog_seal_verify <- function(rows, strict = FALSE) {
     ))
   }
 
+  # Dispatch on each row's own seal_method: v1 rows (and rows with no
+  # recorded method) verify exactly as before; "sha256-v2-admission" rows also
+  # cover the admission fields held in extra_json.
+  row_method <- if ("seal_method" %in% names(rows)) {
+    as.character(rows$seal_method)
+  } else {
+    .HD_SEAL_METHOD_V1
+  }
   recomputed <- vapply(
-    .hd_seal_serialise(rows),
+    .hd_seal_serialise(rows, method = row_method),
     function(s) digest::digest(s, algo = "sha256", serialize = FALSE),
     character(1), USE.NAMES = FALSE
   )

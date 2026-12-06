@@ -34,9 +34,11 @@
       args(hd_admission_preregister)
     Output
       function (strategy, hypothesis, expected = list(), reviewer, 
-          counterparty = NA_character_, kill_criterion = NA_character_, 
-          expected_sharpe = NA_real_, ann_factor = 12, n_tests = 1, 
-          correction = c("none", "bonferroni"), target_power = 0.8, 
+          mechanism, counterparty = NA_character_, kill_criterion = NA_character_, 
+          mechanism_status = c("untested", "confirmed", "weakening", 
+              "falsified"), combination_rule = NA_character_, falsification_run_id = NA_character_, 
+          con = NULL, expected_sharpe = NA_real_, ann_factor = 12, 
+          n_tests = 1, correction = c("none", "bonferroni"), target_power = 0.8, 
           gate_result = NULL, revises = FALSE, base_dir = NULL, seal = TRUE) 
       NULL
 

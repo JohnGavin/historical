@@ -64,7 +64,8 @@ hd_strategy_idea_priorities <- function() {
 .sl_field <- function(parsed, field) {
   vapply(parsed, function(x) {
     v <- if (is.null(x)) NULL else x[[field]]
-    if (is.null(v) || length(v) == 0L || is.na(v[[1]])) NA_character_
+    # A list (array / nested object) is not a scalar field: NA, never a crash.
+    if (is.null(v) || length(v) == 0L || is.list(v) || is.na(v[[1]])) NA_character_
     else as.character(v[[1]])
   }, character(1))
 }
@@ -587,6 +588,15 @@ hd_strategy_spec_trial_count <- function(base_dir = NULL) {
     ))
   }
   rlang::check_installed("jsonlite")
+
+  # Admission rows (kind = "strategy_admission" AND status "proposed", #587)
+  # are pre-registrations, not trials: a newer one must never become a group's
+  # newest status and so push a tested group out of K. Drop them first. A row
+  # that carries the kind but a counted status is a trial and stays.
+  kind <- .sl_field(.sl_parse_extra(rows$extra_json), "kind")
+  is_adm <- !is.na(kind) & kind == "strategy_admission" & rows$status == "proposed"
+  rows <- rows[!is_adm, , drop = FALSE]
+  if (nrow(rows) == 0L) return(0L)
 
   impls <- if (has_files("implementations")) {
     hd_rlog_query("implementations", base_dir = base_dir)
