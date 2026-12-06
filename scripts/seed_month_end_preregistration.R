@@ -154,7 +154,7 @@ SPECS <- list(
       "long-only. Expected gross annual Sharpe 0.5 to 1; the required sample is computed ",
       "at 0.5. ",
       FIELD_NOTE, " ", CALENDAR, " ", CASH, " ", PARTITIONS, " ", PASS_RULE, " ", POWER, " ",
-      "Reported diagnostics, which are part of admission but add 0 trials: the reversal ",
+      "Reported diagnostics, 0 trials, which do not decide the verdict: the reversal ",
       "over days 1-3 of the next month; a quarter-end against other-months comparison. ",
       "Reported, 0 trials: the claimed mid-2023 to end-2024 drawdown (it spans in-sample ",
       "and holdout); the correlation with p1 and with tom. ",
@@ -168,7 +168,7 @@ SPECS <- list(
     counterparty = paste0(
       "Index-tracking and benchmarked bond managers who must match index duration at month ",
       "end, regardless of price; the return, if any, is pay for supplying duration over the ",
-      "last four trading days."
+      "last three trading days of the month (held from the close of day -4)."
     ),
     kill_criterion = paste0(
       "Kill if the published methodology of the Bloomberg US Treasury Index stops ",
