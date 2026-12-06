@@ -158,3 +158,39 @@ test_that("validator checks dates within each symbol, not across them", {
   # SPY and GLD share the same dates: not a duplicate
   expect_no_error(hl_validate_t0_table(.good_prices(), "prices"))
 })
+
+# ── Output directory is required (#1121 item 5) ─────────────────────────────
+
+test_that("the output directory argument is required: none is a usage error (exit 2)", {
+  r <- hl_t0_resolve_out_dir(character())
+  expect_equal(r$status, 2L)
+  expect_null(r$out_dir)
+  expect_match(r$usage, "Usage: Rscript scripts/fetch_t0_inputs.R OUT_DIR", fixed = TRUE)
+  expect_equal(hl_t0_resolve_out_dir(c("a", "b"))$status, 2L)
+  expect_equal(hl_t0_resolve_out_dir("--help")$status, 2L)
+  expect_equal(hl_t0_resolve_out_dir("")$status, 2L)
+})
+
+test_that("with an argument the directory is created and returned", {
+  base <- withr::local_tempdir()
+  target <- file.path(base, "nested", "t0")
+  r <- hl_t0_resolve_out_dir(target)
+  expect_equal(r$status, 0L)
+  expect_equal(r$out_dir, target)
+  expect_true(dir.exists(target))
+})
+
+test_that("a run with no argument exits 2, prints the usage line and writes nothing", {
+  tmp <- withr::local_tempdir()
+  cwd <- withr::local_tempdir()
+  out <- suppressWarnings(system2(
+    file.path(R.home("bin"), "Rscript"),
+    c(shQuote(here::here("scripts", "fetch_t0_inputs.R"))),
+    stdout = TRUE, stderr = TRUE,
+    env = c(paste0("TMPDIR=", tmp), paste0("R_USER=", cwd))))
+  expect_equal(attr(out, "status"), 2L)
+  expect_true(any(grepl("Usage: Rscript scripts/fetch_t0_inputs.R OUT_DIR", out, fixed = TRUE)))
+  expect_false(any(grepl("^OK", out)))
+  expect_length(list.files(tmp, recursive = TRUE, all.files = TRUE, include.dirs = TRUE), 0L)
+  expect_length(list.files(cwd, recursive = TRUE, all.files = TRUE), 0L)
+})

@@ -34,6 +34,9 @@
 #   * A day whose laptop-1 file already exists with identical content is skipped. One
 #     whose content DIFFERS stops the whole run (exit 1) before any upload: an existing
 #     file is never overwritten.
+#   * A closed day whose raw run files are missing is NOT uploaded (an empty raw file would
+#     block the corrected re-run through the never-overwrite rule): it is skipped and named,
+#     the other days still upload, and the run exits 3 (#1121).
 #   * Only closed UTC days are published; today's file is still being written.
 #   * Checkpoint and resume: every day is its own commit, and what is already on the hub
 #     is the checkpoint, so a re-run skips finished days. The run takes a few minutes
@@ -204,6 +207,15 @@ hl_lap_raw_day <- function(day, raw_dir, collector = HL_LAP_COLLECTOR) {
   list(lines = lines[ord], n = length(lines))
 }
 
+# A day with no raw run file must never be uploaded: the never-overwrite rule would then
+# block the corrected re-run for ever (#1121). Aborts (class hl_lap_missing_raw).
+hl_lap_assert_raw_present <- function(raw, day) {
+  if (raw$n == 0L) {
+    .lap_abort(sprintf("%s: no raw run files; the day was skipped (not uploaded)", day), "hl_lap_missing_raw")
+  }
+  invisible(raw)
+}
+
 # ── Same content? ───────────────────────────────────────────────────
 .lap_same_parquet <- function(a, b) {
   x <- as.data.frame(arrow::read_parquet(a))
@@ -238,6 +250,7 @@ hl_lap_run <- function(client, dist_dir, raw_dir, stage_dir, apply = FALSE,
   invalid <- character()
   undecided <- character()
   differs <- character()
+  missing_raw <- character()
   for (d in days) {
     stage_day <- file.path(stage_dir, d)
     unlink(stage_day, recursive = TRUE)
@@ -252,6 +265,7 @@ hl_lap_run <- function(client, dist_dir, raw_dir, stage_dir, apply = FALSE,
       hl_lap_check_parquet(src_p, d, collector)
       lap_slots <- .lap_slots(src_p)
       raw <- hl_lap_raw_day(d, raw_dir, collector)
+      hl_lap_assert_raw_present(raw, d)
       row$laptop_slots <- length(lap_slots)
       row$raw_docs <- raw$n
 
@@ -282,8 +296,12 @@ hl_lap_run <- function(client, dist_dir, raw_dir, stage_dir, apply = FALSE,
       if (row$parquet != "upload") unlink(stage_p)
       if (row$raw != "upload") unlink(stage_r)
       NULL
-    }, hl_lap_invalid = function(e) e, hl_lap_indeterminate = function(e) e)
-    if (inherits(res, "hl_lap_invalid")) {
+    }, hl_lap_invalid = function(e) e, hl_lap_indeterminate = function(e) e,
+       hl_lap_missing_raw = function(e) e)
+    if (inherits(res, "hl_lap_missing_raw")) {
+      missing_raw <- c(missing_raw, conditionMessage(res))
+      row$parquet <- row$raw <- "SKIPPED (no raw)"
+    } else if (inherits(res, "hl_lap_invalid")) {
       invalid <- c(invalid, conditionMessage(res))
       row$parquet <- row$raw <- "INVALID"
     } else if (inherits(res, "hl_lap_indeterminate")) {
@@ -300,11 +318,14 @@ hl_lap_run <- function(client, dist_dir, raw_dir, stage_dir, apply = FALSE,
   tbl <- tbl[order(tbl$day), , drop = FALSE]
 
   status <- if (length(invalid) > 0L || length(differs) > 0L) 1L else if (length(undecided) > 0L) 3L else 0L
-  msgs <- c(invalid, undecided,
+  # Days skipped for missing raw input do not block the other days, but the run is never a PASS.
+  can_upload <- status == 0L
+  if (status == 0L && length(missing_raw) > 0L) status <- 3L
+  msgs <- c(invalid, undecided, missing_raw,
             if (length(differs) > 0L) sprintf("an existing %s file differs from the local one (%s): nothing was published",
                                               collector, paste(differs, collapse = ", ")))
   uploaded <- character()
-  if (isTRUE(apply) && status == 0L) {
+  if (isTRUE(apply) && can_upload) {
     for (d in days) {
       stage_day <- file.path(stage_dir, d)
       staged <- list.files(stage_day, recursive = TRUE)
