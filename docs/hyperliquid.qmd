@@ -152,3 +152,8 @@ The base fee rate, the funding impact notionals, the multiplier-change date, the
 and the perp-to-ETF map are typed by hand from the venue's and issuers' pages, each with its source
 URL and read date in `data/hl_cob/`, tracked in issue
 [#1109](https://github.com/JohnGavin/historical/issues/1109).
+
+#### Related Vignettes
+
+- **[Strategy Leaderboard](leaderboard.html)** — the CMR row whose net CAGR the cost section above reproduces, ranked against every other strategy
+- **[Strategy Falsification](falsification.html)** — the alpha test that sets each strategy's Keep / Watch / Failed verdict, including CMR's Watch
