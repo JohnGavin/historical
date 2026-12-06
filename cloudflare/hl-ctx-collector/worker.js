@@ -11,7 +11,10 @@
 // reply bodies as raw bytes, back to back, in the header's `replies` order. Each
 // body's length is `bytes` in the header, so one bad body (an HTML rate-limit
 // page, say) cannot corrupt the others. A failed or non-200 reply has ok:false,
-// bytes:0 and no body. If `perpDexs` itself fails the value is the header alone.
+// bytes:0 and no body. If `perpDexs` fails (twice: it is retried once after a short wait)
+// the Worker uses the last good exchange list, which it stores in KV on every success,
+// and marks the header `perp_dexs.source: "cached"` (a fresh list is "live"); the failed
+// status is kept. Only when there is no stored list either is the value the header alone.
 //
 // Key `ctx/<YYYY-MM-DD>/<HHMM>` comes from the cron event's scheduled time (UTC),
 // never from the clock at run time, so a late start still files under its slot.
@@ -19,7 +22,13 @@
 // Binding: HL_CTX (a Workers KV namespace). No secret: the info API is public.
 
 const INFO_URL = "https://api.hyperliquid.xyz/info";
-const MAX_EXCHANGES = 48; // 50 subrequests per run, minus `perpDexs` (1) and a margin (1)
+// 50 subrequests per run (fetches and KV calls both count). The worst case is the fallback
+// run: `perpDexs` (1) + retry (1) + stored-list read (1) + frame write (1) = 4, so 45 exchanges
+// make 49. A successful run uses `perpDexs` + list write + frame write = 3.
+const MAX_EXCHANGES = 45;
+const LIST_KEY = "meta/perpdexs"; // last good exchange list; not under ctx/, so the drain ignores it
+const LIST_TTL_SECONDS = 2592000; // 30 days; refreshed on every success
+const RETRY_WAIT_MS = 2000; // wait before the one retry of `perpDexs`
 const PARALLEL = 6; // simultaneous connections allowed per invocation
 const TTL_SECONDS = 864000; // 10 days
 const encoder = new TextEncoder();
@@ -52,6 +61,20 @@ function exchangeNames(reply) {
   }
 }
 
+// The stored exchange list, or null (nothing stored, unreadable, or not a list of names).
+// Never throws: a KV failure just means no fallback.
+async function storedNames(env) {
+  try {
+    const raw = await env.HL_CTX.get(LIST_KEY);
+    if (raw === null || raw === undefined) return null;
+    const list = JSON.parse(raw);
+    if (!Array.isArray(list) || list.length === 0 || !list.every((n) => typeof n === "string")) return null;
+    return list;
+  } catch (err) {
+    return null;
+  }
+}
+
 function frame(header, bodies) {
   const head = encoder.encode(JSON.stringify(header) + "\n");
   const out = new Uint8Array(head.length + bodies.reduce((n, b) => n + b.length, 0));
@@ -70,13 +93,29 @@ export default {
     const key = `ctx/${slot.slice(0, 10)}/${slot.slice(11, 13)}${slot.slice(14, 16)}`;
     const header = { format: "hl-ctx-v1", collector: "cf-1", slot, replies: [] };
 
-    const listed = await info({ type: "perpDexs" });
-    header.perp_dexs = { status: listed.status, ok: listed.ok, fetched_at_us: String(listed.at * 1000) };
-    const names = exchangeNames(listed);
-    const bodies = [];
+    let listed = await info({ type: "perpDexs" });
+    let names = exchangeNames(listed);
     if (names === null) {
-      header.perp_dexs.ok = false; // a 200 that is not a usable list is a failure too
+      const wait = Number(env.HL_RETRY_WAIT_MS ?? RETRY_WAIT_MS); // tests set 0; production leaves it unset
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      listed = await info({ type: "perpDexs" });
+      names = exchangeNames(listed);
+    }
+    header.perp_dexs = { status: listed.status, ok: listed.ok, fetched_at_us: String(listed.at * 1000) };
+    const bodies = [];
+    if (names !== null) {
+      header.perp_dexs.source = "live";
+      try {
+        await env.HL_CTX.put(LIST_KEY, JSON.stringify(names), { expirationTtl: LIST_TTL_SECONDS });
+      } catch (err) {
+        // the slot matters more than the fallback copy
+      }
     } else {
+      header.perp_dexs.ok = false; // a 200 that is not a usable list is a failure too
+      names = await storedNames(env);
+      if (names !== null) header.perp_dexs.source = "cached";
+    }
+    if (names !== null) {
       header.truncated = names.length > MAX_EXCHANGES;
       const todo = names.slice(0, MAX_EXCHANGES);
       for (let i = 0; i < todo.length; i += PARALLEL) {

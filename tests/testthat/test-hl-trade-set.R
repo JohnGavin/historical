@@ -52,45 +52,49 @@ test_that("the ranking is hl_liquid_set's own (one home), not a copy", {
   expect_equal(m$traded_value_median_usd, ref$traded_value_median_usd[ref$coin %in% r$members$coin])
 })
 
+# The hysteresis tests need one spare slot for the market that joins as a member falls out, so
+# they run with a cap one above the production cap; the cap itself is tested below.
+.hyst_cap <- HL_TS_CAP + 1L
+
 test_that("a member outside the top 15 leaves only after 4 consecutive weekly reads", {
   vols <- .ts_vols()
-  prior <- .ts_step(vols, NULL, "2026-W49")$members
+  prior <- .ts_step(vols, NULL, "2026-W49", cap = .hyst_cap)$members
   vols[["A10"]] <- 1000    # below A11..A20 and A01..A09: rank 20, outside the top 15
   w <- c("2026-W50", "2026-W51", "2026-W52")
   for (k in 1:3) {
-    r <- .ts_step(vols, prior, w[k])
+    r <- .ts_step(vols, prior, w[k], cap = .hyst_cap)
     expect_true("A10" %in% r$members$coin, info = paste("read", k))
     expect_equal(r$members$weeks_outside[r$members$coin == "A10"], k)
     prior <- r$members
   }
-  r <- .ts_step(vols, prior, "2026-W53")
+  r <- .ts_step(vols, prior, "2026-W53", cap = .hyst_cap)
   expect_false("A10" %in% r$members$coin)
   expect_match(r$dropped$reason[r$dropped$coin == "A10"], "4 consecutive weekly reads outside the top 15")
 })
 
 test_that("a read inside the top 15 resets the count", {
   vols <- .ts_vols()
-  prior <- .ts_step(vols, NULL, "2026-W49")$members
+  prior <- .ts_step(vols, NULL, "2026-W49", cap = .hyst_cap)$members
   low <- vols; low[["A10"]] <- 1000
-  r1 <- .ts_step(low, prior, "2026-W50")
-  r2 <- .ts_step(low, r1$members, "2026-W51")
+  r1 <- .ts_step(low, prior, "2026-W50", cap = .hyst_cap)
+  r2 <- .ts_step(low, r1$members, "2026-W51", cap = .hyst_cap)
   expect_equal(r2$members$weeks_outside[r2$members$coin == "A10"], 2L)
-  r3 <- .ts_step(vols, r2$members, "2026-W52")           # back to rank 10
+  r3 <- .ts_step(vols, r2$members, "2026-W52", cap = .hyst_cap)           # back to rank 10
   expect_equal(r3$members$weeks_outside[r3$members$coin == "A10"], 0L)
 })
 
 test_that("a re-run in the same ISO week never counts that week twice (F6)", {
   vols <- .ts_vols()
-  prior <- .ts_step(vols, NULL, "2026-W49")$members
+  prior <- .ts_step(vols, NULL, "2026-W49", cap = .hyst_cap)$members
   low <- vols; low[["A10"]] <- 1000
-  once <- .ts_step(low, prior, "2026-W50")
-  twice <- .ts_step(low, once$members, "2026-W50")
-  thrice <- .ts_step(low, twice$members, "2026-W50")
+  once <- .ts_step(low, prior, "2026-W50", cap = .hyst_cap)
+  twice <- .ts_step(low, once$members, "2026-W50", cap = .hyst_cap)
+  thrice <- .ts_step(low, twice$members, "2026-W50", cap = .hyst_cap)
   expect_equal(once$members$weeks_outside[once$members$coin == "A10"], 1L)
   expect_equal(twice$members$weeks_outside[twice$members$coin == "A10"], 1L)
   expect_equal(thrice$members, once$members)
   # a different week does count
-  nxt <- .ts_step(low, thrice$members, "2026-W51")
+  nxt <- .ts_step(low, thrice$members, "2026-W51", cap = .hyst_cap)
   expect_equal(nxt$members$weeks_outside[nxt$members$coin == "A10"], 2L)
 })
 
@@ -113,27 +117,50 @@ test_that("a strategy leg never leaves, however far outside; a delisted member d
 
 test_that("at the cap the legs stay and a stronger newcomer displaces a weaker holdover", {
   vols <- .ts_vols()
-  # build a 15-member set, then add 6 holdovers outside the top 10 but inside the top 15
   vols_wide <- c(vols[sprintf("A%02d", 1:20)], vols[.legs])
-  prior <- .ts_step(vols_wide, NULL, "2026-W49")$members              # A01..A10 + 5 legs
-  extra <- data.frame(dex = "", coin = c("A11"), leg = FALSE, selection = "member", rank = 11L,
-                      traded_value_median_usd = 1, weeks_outside = 0L,
-                      last_counted_week = "2026-W49", stringsAsFactors = FALSE)
-  prior <- rbind(prior, extra)                                        # 16 = the cap
+  prior <- .ts_step(vols_wide, NULL, "2026-W49")$members              # A01..A10 + 5 legs = the cap
   expect_equal(nrow(prior), HL_TS_CAP)
-  # a newcomer, N1, now has the 3rd-largest median; A11 is the weakest holdover
+  # a newcomer, N1, now has the 3rd-largest median; A10 is the weakest holdover
   vols2 <- c(N1 = 1900, vols_wide)
   r <- .ts_step(vols2, prior, "2026-W50")
   expect_equal(nrow(r$members), HL_TS_CAP)
   expect_true("N1" %in% r$members$coin)
   expect_true(all(.legs %in% r$members$coin))
-  expect_true("A10" %in% r$members$coin)
-  expect_false("A11" %in% r$members$coin)                             # the weakest holdover went
-  expect_match(r$dropped$reason[r$dropped$coin == "A11"], "cap of 16 binds")
+  expect_true("A09" %in% r$members$coin)
+  expect_false("A10" %in% r$members$coin)                             # the weakest holdover went
+  expect_match(r$dropped$reason[r$dropped$coin == "A10"], sprintf("cap of %d binds", HL_TS_CAP))
   # when the cap does not bind, nothing is displaced
-  r_free <- .ts_step(vols_wide, prior[prior$coin != "A11", ], "2026-W50")
-  expect_equal(nrow(r_free$members), 15L)
+  r_free <- .ts_step(vols_wide, prior[prior$coin != "A10", ], "2026-W50")
+  expect_equal(nrow(r_free$members), HL_TS_CAP)
   expect_equal(nrow(r_free$dropped), 0L)
+})
+
+# #1121: the Worker may make 50 subrequests a run. Its own source is the home of the overhead
+# (the non-snapshot fetches) and of the snapshot count; the cap must leave the budget intact.
+test_that("the cap times the snapshots plus the Worker's worst-case overhead fits 50 subrequests", {
+  w <- readLines(here::here("cloudflare", "hl-book-collector", "worker.js"))
+  limit <- as.integer(sub(".*SUBREQUEST_LIMIT = ([0-9]+);.*", "\\1", grep("const SUBREQUEST_LIMIT", w, value = TRUE)))
+  snaps <- length(gregexpr("nSigFigs: ", grep("const SNAPSHOTS = ", w, value = TRUE))[[1]])
+  # non-snapshot fetches, counted from worker.js: the base overhead (list read + D1 write),
+  # one more on the cache path (D1 read), and one for a possible redirect on the list read
+  base <- as.integer(sub(".*let overhead = ([0-9]+);.*", "\\1", grep("let overhead = ", w, value = TRUE)))
+  extra <- length(grep("overhead \\+= 1;", w))
+  overhead <- base + extra + 1L
+  expect_identical(limit, 50L)
+  expect_identical(snaps, 3L)
+  expect_identical(overhead, 4L)
+  expect_lte(HL_TS_CAP * snaps + overhead, limit)
+})
+
+test_that("a candidate list of 20 markets is capped at 15", {
+  vols <- .ts_vols()
+  vols_wide <- c(vols[sprintf("A%02d", 1:20)], vols[.legs])
+  # join_rank 25 lets all 20 ordinary markets (and the 5 legs) in as candidates
+  r <- hl_ts_next(.ts_ranked(vols_wide), NULL, "2026-W49", legs = .legs, join_rank = 25L)
+  expect_identical(HL_TS_CAP, 15L)
+  expect_equal(nrow(r$members), 15L)
+  expect_true(all(.legs %in% r$members$coin))
+  expect_equal(nrow(r$dropped), 10L)       # 20 + 5 candidates, 15 kept
 })
 
 test_that("legs alone above the cap is an owner decision: exit 3, nothing written", {
@@ -148,7 +175,7 @@ test_that("legs alone above the cap is an owner decision: exit 3, nothing writte
   r <- hl_ts_write(.hf_folder_client(remote), dir, stage, now = as.POSIXct("2026-11-30 06:00:00", tz = "UTC"),
                    legs = legs17)
   expect_identical(r$status, 3L)
-  expect_match(r$why, "exceed the cap of 16")
+  expect_match(r$why, sprintf("exceed the cap of %d", HL_TS_CAP))
   expect_length(list.files(stage, recursive = TRUE), 0L)
 })
 
@@ -183,7 +210,12 @@ test_that("the counter survives the round trip through the file and a same-week 
   cl <- .hf_folder_client(fx$remote)
   hl_ts_write(cl, fx$dir, fx$stage, .now("2026-11-30 06:00:00"))
   .hf_folder_publish(fx$stage, fx$remote)
-  # A10 falls out of the top 15 for the following week's read
+  # A10 falls out of the top 15 for the following week's read; A11 joins, so the writer needs one
+  # spare slot: the script's cap is lifted by one for this test only
+  cap_env <- environment(hl_ts_write)
+  old_cap <- get("HL_TS_CAP", envir = cap_env)
+  assign("HL_TS_CAP", .hyst_cap, envir = cap_env)
+  withr::defer(assign("HL_TS_CAP", old_cap, envir = cap_env))
   vols <- .ts_vols(); vols[["A10"]] <- 1000
   arrow::write_parquet(.ts_daily(vols), file.path(fx$dir, "perp_daily.parquet"))
   stage2 <- withr::local_tempdir()

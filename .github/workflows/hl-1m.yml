@@ -1,7 +1,7 @@
 name: Hyperliquid 1-minute candles
 
 # Twice a day: fetch the 1-minute candles of every market in trade_set.json (the liquid set, at
-# most 16 markets) and publish them to the public Hugging Face dataset as one file per UTC day,
+# most 15 markets) and publish them to the public Hugging Face dataset as one file per UTC day,
 # hyperliquid/perp_1m/date=<D>/part.parquet (#1103). The laptop is never involved.
 #   scripts/hl_trade_set.R coins          the market list, read from hyperliquid/trade_set.json on
 #                                         Hugging Face; exit 3 when it is missing or unreadable
@@ -14,7 +14,7 @@ name: Hyperliquid 1-minute candles
 #
 # Why twice a day. The API keeps the last 5,000 one-minute bars (about 83 hours), and a scheduled
 # start on GitHub can be up to about 11 hours late, so one run a day would lose data after two
-# misses; twice a day leaves room for two. Weight: 16 markets x (20 + 5,000 / 60) = about 1,650
+# misses; twice a day leaves room for two. Weight: 15 markets x (20 + 5,000 / 60) = about 1,550
 # per run, paced at 900 of the documented 1,200 a minute: about 2 minutes of fetching.
 # A run that cannot decide stops and publishes nothing (exit 3); it never overwrites a day file
 # it could not read. No secret is read until the publish step.

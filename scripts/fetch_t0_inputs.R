@@ -8,8 +8,8 @@
 # spliced with any other source's price levels. Nothing is uploaded: the three
 # files land in a local directory and the owner decides where they live.
 #
-# Output (under the directory given as the first argument; default a fresh
-# tempdir, printed):
+# Output (under the directory given as the first argument, which is REQUIRED:
+# a tempdir default would be deleted when R exits, #1121):
 #   t0_etf_prices.parquet     symbol, date, close, adjusted_close
 #   t0_etf_dividends.parquet  symbol, date, dividend
 #   t0_dtb3.parquet           date, dtb3_discount_pct (as published; the
@@ -20,9 +20,9 @@
 # increasing and unique per series, close and adjusted close > 0, DTB3 in
 # [0, 20]); a failed check writes NOTHING for that table.
 #
-# Usage: Rscript scripts/fetch_t0_inputs.R [OUT_DIR]
+# Usage: Rscript scripts/fetch_t0_inputs.R OUT_DIR
 #
-# Exit status: 0 all three files written | 2 usage | 3 INDETERMINATE (a fetch or
+# Exit status: 0 all three files written | 2 usage (no OUT_DIR: nothing is written) | 3 INDETERMINATE (a fetch or
 #   a validation failed: the cause is printed, files already written are kept
 #   and named, the rest are not written).
 
@@ -41,16 +41,12 @@ suppressPackageStartupMessages({
 source(file.path(dirname(.find_script_dir()), "R", "hl_t0_inputs.R"))
 
 args <- commandArgs(trailingOnly = TRUE)
-if (length(args) > 1L || any(args %in% c("-h", "--help"))) {
-  cat("Usage: Rscript scripts/fetch_t0_inputs.R [OUT_DIR]\n")
+resolved <- hl_t0_resolve_out_dir(args)
+if (resolved$status != 0L) {
+  cat(resolved$usage, "\n", sep = "")
   quit(save = "no", status = 2L)
 }
-out_dir <- if (length(args) == 1L) args[[1L]] else file.path(tempdir(), "t0_inputs")
-dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
-if (!dir.exists(out_dir)) {
-  cli::cli_alert_danger("cannot create {.path {out_dir}}")
-  quit(save = "no", status = 2L)
-}
+out_dir <- resolved$out_dir
 
 FROM    <- "2024-12-01"
 SYMBOLS <- c("SPY", "GLD")
