@@ -420,9 +420,7 @@ test_that(".cdf_check_dead_references returns an empty list when every reference
   # body ever uses it -- confirmed empirically (every test using this helper
   # failed with "cannot open the connection" until this fix was added).
   dir <- withr::local_tempdir(.local_envir = env)
-  system2("git", c("-C", dir, "init", "-q"))
-  system2("git", c("-C", dir, "config", "user.email", "test@example.com"))
-  system2("git", c("-C", dir, "config", "user.name", "Test"))
+  .init_scratch_git_repo(dir, env = env)
   dir
 }
 
