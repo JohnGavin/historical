@@ -19,8 +19,10 @@
 #              from its newest published day less 7 days (one request per ticker, not the whole
 #              history), merge into the published rows on (ticker, date), and write --out with
 #              EXACTLY the published columns and types. An overlap row whose OHLCV is unchanged
-#              keeps its old row (and its old updated_at); a restated one is replaced; a new day is
-#              added with updated_at = now. The current UTC day is not published: its bar is still
+#              keeps its old row (and its old updated_at); a restated one is replaced, except one with an
+#              NA value or a zero volume over a positive one (kept, counted, and printed as a
+#              `::warning::` line naming the tickers and dates); a new day is added with
+#              updated_at = now. The current UTC day is not published: its bar is still
 #              open. A ticker whose request fails three times is SKIPPED: its published rows are
 #              unchanged, the others are merged, and the exit code is 3 naming it (#1121 item 3).
 #   guard      --old=published --new=merged. For every old ticker: not lost, rows not fewer, newest
@@ -217,13 +219,14 @@ crypto_fetch_retry <- function(fetch_fn, symbol, from, to, attempts = CRYPTO_MAX
 
 # `pub` = the published table, `fresh` = named list ticker -> data.frame(date, open..volume) of
 # the tickers that were fetched. Returns list(table, n_new, n_restated, n_rejected: restated bars
-# not taken because they had a missing value or a zero volume). The result has exactly
+# not taken because they had a missing value or a zero volume; rejected: their ticker and date). The result has exactly
 # the columns of `pub`, in its order; a published column this code cannot fill is NA on new rows.
 crypto_merge <- function(pub, fresh, now = Sys.time(), today = as.Date(now, tz = "UTC")) {
   pub_key <- paste(pub$ticker, format(.cd_day(pub$date)))
   drop <- integer()
   added <- list()
   n_new <- n_restated <- n_rejected <- 0L
+  rejected <- data.frame(ticker = character(), date = character(), stringsAsFactors = FALSE)
   for (tk in names(fresh)) {
     f <- fresh[[tk]]
     f <- f[!is.na(f$close) & f$date < today, , drop = FALSE]
@@ -246,6 +249,10 @@ crypto_merge <- function(pub, fresh, now = Sys.time(), today = as.Date(now, tz =
       bad[old] <- holed | zeroed
     }
     n_rejected <- n_rejected + sum(old & !same & bad)
+    if (any(old & !same & bad)) {
+      rejected <- rbind(rejected, data.frame(ticker = tk, date = format(f$date[old & !same & bad]),
+                                             stringsAsFactors = FALSE))
+    }
     take <- !old | (!same & !bad)              # new days, and restated old days
     n_new <- n_new + sum(!old)
     n_restated <- n_restated + sum(old & !same & !bad)
@@ -256,7 +263,7 @@ crypto_merge <- function(pub, fresh, now = Sys.time(), today = as.Date(now, tz =
   out <- do.call(dplyr::bind_rows, c(list(kept), unname(added)))[names(pub)]
   out <- out[order(out$ticker, .cd_day(out$date)), , drop = FALSE]
   rownames(out) <- NULL
-  list(table = out, n_new = n_new, n_restated = n_restated, n_rejected = n_rejected)
+  list(table = out, n_new = n_new, n_restated = n_restated, n_rejected = n_rejected, rejected = rejected)
 }
 
 # ── Guard ───────────────────────────────────────────────────────────
@@ -365,9 +372,9 @@ crypto_run <- function(published_path, out_path, fetch_fn = crypto_yahoo_fetch,
                        today = as.Date(now, tz = "UTC"), overlap_days = CRYPTO_OVERLAP_DAYS,
                        attempts = CRYPTO_MAX_ATTEMPTS) {
   res <- function(status, why = "", failed = character(), n_new = 0L, n_restated = 0L, wrote = FALSE,
-                  stale = FALSE, n_rejected = 0L, stale_tickers = character()) {
+                  stale = FALSE, n_rejected = 0L, stale_tickers = character(), rejected = NULL) {
     list(status = status, failed = failed, stale = stale, stale_tickers = stale_tickers, n_new = n_new,
-         n_restated = n_restated, n_rejected = n_rejected, wrote = wrote, why = why)
+         n_restated = n_restated, n_rejected = n_rejected, rejected = rejected, wrote = wrote, why = why)
   }
   pub <- tryCatch(crypto_read(published_path), error = function(e) e)
   if (inherits(pub, "error")) return(res(3L, conditionMessage(pub)))
@@ -405,7 +412,7 @@ crypto_run <- function(published_path, out_path, fetch_fn = crypto_yahoo_fetch,
     wrote <- .cd_write(merged$table, pub$schema, out_path)
     if (!wrote$ok) {
       return(res(3L, wrote$why, failed = failed, n_new = merged$n_new, n_restated = merged$n_restated,
-                 stale = stale, n_rejected = merged$n_rejected))
+                 stale = stale, n_rejected = merged$n_rejected, rejected = merged$rejected))
     }
   }
   why <- character()
@@ -424,7 +431,7 @@ crypto_run <- function(published_path, out_path, fetch_fn = crypto_yahoo_fetch,
   status <- if (length(failed) > 0L || stale) 3L else 0L
   res(status, paste(why, collapse = "; "), failed = failed, n_new = merged$n_new,
       n_restated = merged$n_restated, wrote = changed, stale = stale, n_rejected = merged$n_rejected,
-      stale_tickers = stale_tickers)
+      stale_tickers = stale_tickers, rejected = merged$rejected)
 }
 
 # ── Command line ────────────────────────────────────────────────────
@@ -468,6 +475,14 @@ crypto_run <- function(published_path, out_path, fetch_fn = crypto_yahoo_fetch,
     r <- crypto_run(val[["published"]], val[["out"]], fetch_fn = fetch_fn, sleep_fn = sleep_fn, pace = pace)
     cat(sprintf("new bars: %d, restated bars: %d, file written: %s\n", r$n_new, r$n_restated, r$wrote))
     if (nzchar(r$why)) message(if (r$status == 3L) "INDETERMINATE: " else "", r$why)
+    # A refused restatement keeps exit 0 but must show on the run summary: a GitHub Actions warning.
+    if (r$n_rejected > 0L) {
+      kept <- split(r$rejected$date, r$rejected$ticker)
+      cat(sprintf("::warning::kept %d published row(s), the restated bar had a missing value or a zero volume: %s\n",
+                  r$n_rejected,
+                  paste(vapply(names(kept), function(tk) paste0(tk, " ", paste(kept[[tk]], collapse = ",")), ""),
+                        collapse = "; ")))
+    }
     return(r$status)
   }
   # guard

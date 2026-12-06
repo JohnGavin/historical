@@ -166,6 +166,16 @@ test_that("HD_HF_ALLOW_EXACT is glob-safe: an empty value or '*' admits nothing,
   expect_equal(.uploads(s), 1L)
 })
 
+test_that("HD_HF_ALLOW_EXACT: a name containing a space is two names and admits nothing", {
+  s <- .setup()
+  d <- .stage(c("crypto daily.parquet"))
+  withr::local_envvar(HD_HF_ALLOW_EXACT = "crypto daily.parquet")      # splits into "crypto" and "daily.parquet"
+  r <- .run(d)
+  expect_equal(r$status, 1L, info = r$out)
+  expect_match(r$out, "'crypto daily.parquet' is not under hyperliquid/", fixed = TRUE)
+  expect_equal(.uploads(s), 0L)
+})
+
 test_that("a private or unreachable dataset is not published to", {
   s <- .setup()
   d <- .stage()

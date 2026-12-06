@@ -424,3 +424,66 @@ test_that("the command line maps to the documented exit codes", {
   expect_identical(s4, 3L)
   expect_true(file.exists(o2))                       # the other tickers were still written
 })
+
+# ── naive timestamps (the real published file) ──────────────────────
+# The published `date` and `updated_at` are timestamp[us] with NO time zone. arrow reads such a
+# column as POSIXct with an empty tzone, which R then shows in the session's local zone.
+.cd_naive_put <- function(df, name = "naive.parquet", dir = withr::local_tempdir(.local_envir = parent.frame())) {
+  at <- arrow::arrow_table(df)
+  for (col in intersect(c("date", "updated_at"), names(df))) {
+    secs <- as.numeric(as.POSIXct(df[[col]])) * 1e6
+    at[[col]] <- arrow::Array$create(secs)$cast(arrow::int64())$cast(arrow::timestamp("us"))
+  }
+  path <- file.path(dir, name)
+  arrow::write_parquet(at, path)
+  path
+}
+
+test_that("naive timestamp[us] columns run through fetch and guard unchanged, under UTC and a non-UTC zone", {
+  for (tz in c("UTC", "Europe/London", "America/New_York", "Asia/Tokyo")) {
+    withr::local_timezone(tz)
+    p <- .cd_naive_put(.cd_pub())
+    pub_sig <- .cd_schema_sig(arrow::read_parquet(p, as_data_frame = FALSE)$schema)
+    expect_match(pub_sig, "date:timestamp[us]", fixed = TRUE, info = tz)       # the fixture is really naive
+    expect_false(grepl("UTC", pub_sig, fixed = TRUE), info = tz)
+    r <- .cd_run(p, .cd_fake())
+    expect_identical(r$res$status, 0L, info = paste(tz, r$res$why))
+    expect_true(r$res$wrote, info = tz)
+    expect_identical(r$res$n_new, 6L, info = tz)
+    got_schema <- arrow::read_parquet(r$out, as_data_frame = FALSE)$schema
+    expect_identical(.cd_schema_sig(got_schema), pub_sig, info = tz)           # naive timestamp[us], no zone
+    # the stored instants are whole UTC days
+    raw_new <- as.numeric(arrow::read_parquet(r$out, as_data_frame = FALSE)$date$cast(arrow::int64())$as_vector())
+    expect_true(all(raw_new %% (86400 * 1e6) == 0), info = tz)
+    got <- .cd_read(r$out)
+    expect_false(anyDuplicated(paste(got$ticker, format(.cd_day(got$date)))) > 0L, info = tz)
+    expect_equal(nrow(got), 3L * 14L, info = tz)
+    expect_equal(sort(unique(.cd_day(got$date))), seq(as.Date("2026-04-01"), as.Date("2026-04-14"), by = "day"), info = tz)
+    expect_identical(crypto_guard_files(p, r$out)$status, 0L, info = tz)
+  }
+})
+
+# ── a refused restatement is visible ────────────────────────────────
+test_that("fetch prints a GitHub Actions warning naming the tickers and dates kept, and still exits 0", {
+  p <- .cd_put(.cd_pub())
+  fake <- .cd_fake(tweak = function(tk, b) {
+    if (tk == "BTC") b$open[b$date == as.Date("2026-04-10")] <- NA
+    if (tk == "SOL") { i <- b$date %in% as.Date(c("2026-04-09", "2026-04-10")); b$volume[i] <- 0 }
+    b
+  })
+  o <- file.path(withr::local_tempdir(), "new.parquet")
+  out <- utils::capture.output(s <- suppressMessages(
+    .cd_main(c("fetch", paste0("--published=", p), paste0("--out=", o)), fetch_fn = fake$fn,
+             sleep_fn = function(s) invisible(NULL), pace = 0)))
+  expect_identical(s, 0L)
+  w <- grep("^::warning::", out, value = TRUE)
+  expect_length(w, 1L)
+  expect_match(w, "BTC 2026-04-10", fixed = TRUE)
+  expect_match(w, "SOL 2026-04-09,2026-04-10", fixed = TRUE)
+  expect_false(grepl("ETH", w, fixed = TRUE))
+  # a run that refuses nothing prints no warning
+  out2 <- utils::capture.output(suppressMessages(
+    .cd_main(c("fetch", paste0("--published=", p), paste0("--out=", o)), fetch_fn = .cd_fake()$fn,
+             sleep_fn = function(s) invisible(NULL), pace = 0)))
+  expect_length(grep("^::warning::", out2), 0L)
+})
