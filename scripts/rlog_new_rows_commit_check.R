@@ -13,8 +13,8 @@
 # for an added file, unreadable file, git failure). 2 = usage.
 #
 # Run (repo root):
-#   nix develop . --command Rscript scripts/rlog_new_rows_commit_check.R [base_ref]
-# base_ref defaults to origin/main.
+#   nix develop . --command Rscript scripts/rlog_new_rows_commit_check.R [base_ref [repo_dir]]
+# base_ref defaults to origin/main; repo_dir defaults to ".".
 
 # Pure decision: one row per (file, row). `row_ts` and `commit_ts` are POSIXct.
 rlog_commit_check_rows <- function(files, row_ts, commit_ts, tol_secs = 3600) {
@@ -102,5 +102,7 @@ rlog_commit_check_main <- function(base = "origin/main", repo = ".", tol_secs = 
 
 if (!exists(".RLOG_CHECK_NO_MAIN")) {
   args <- commandArgs(trailingOnly = TRUE)
-  quit(save = "no", status = rlog_commit_check_main(if (length(args)) args[[1]] else "origin/main"))
+  quit(save = "no", status = rlog_commit_check_main(
+    base = if (length(args) >= 1L) args[[1]] else "origin/main",
+    repo = if (length(args) >= 2L) args[[2]] else "."))
 }
