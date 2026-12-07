@@ -8,6 +8,8 @@ name: Hyperliquid order-book drain
 #                                    folder listing, merge guard; deletes nothing)
 #   scripts/hf_upload_commit.sh      staging folder -> ONE HF commit, fail-closed, read back
 #   scripts/drain_hl_l2book_d1.R     --mode=ack: re-reads HF, deletes the published runs from D1
+#   scripts/check_hl_book_coverage.R the last 6 drained hours of the public ledger must each hold
+#                                    runs (reads HF only; a FAIL fails the job, never the publish)
 # A late start loses nothing (D1 keeps the rows until they are published; the alert fires at
 # 300 MB). Not configured (a secret missing) is exit 3 and the job FAILS: silence is never green.
 #
@@ -140,6 +142,19 @@ jobs:
           echo "ack exit code: $code"
           exit 0
 
+      # Did the collector run in the last 6 drained hours? Read from the public ledger on Hugging
+      # Face (no secret). After the ack step, so a FAIL never holds back publication; it fails
+      # the job through the Verdict step below (#1103).
+      - name: Coverage check (last 6 drained hours)
+        id: coverage
+        run: |
+          set +e
+          Rscript scripts/check_hl_book_coverage.R --hours=6
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "coverage check exit code: $code"
+          exit 0
+
       # A recovery copy of what was staged (public data only), kept 14 days, whatever happened.
       - name: Keep the staged days as an artifact
         if: always()
@@ -156,10 +171,11 @@ jobs:
           DRAIN: ${{ steps.drain.outputs.code }}
           UPLOAD: ${{ steps.upload.outputs.code }}
           ACK: ${{ steps.ack.outputs.code }}
+          COVERAGE: ${{ steps.coverage.outputs.code }}
         run: |
-          echo "drain=${DRAIN:-unknown} upload=${UPLOAD:-unknown} ack=${ACK:-unknown}"
+          echo "drain=${DRAIN:-unknown} upload=${UPLOAD:-unknown} ack=${ACK:-unknown} coverage=${COVERAGE:-unknown}"
           worst=0
-          for c in "${DRAIN:-3}" "${UPLOAD:-3}" "${ACK:-3}"; do
+          for c in "${DRAIN:-3}" "${UPLOAD:-3}" "${ACK:-3}" "${COVERAGE:-3}"; do
             if [ "$c" = "1" ]; then worst=1; fi
             if [ "$c" != "0" ] && [ "$c" != "1" ] && [ "$worst" -eq 0 ]; then worst=3; fi
           done
