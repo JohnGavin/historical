@@ -8,13 +8,20 @@ A GitHub Actions job every 3 hours (`.github/workflows/hl-book-drain.yml`, scrip
 `scripts/drain_hl_l2book_d1.R`) parses the rows into per-day files on Hugging Face and then
 deletes the rows it has published and read back. D1 is only a buffer of about 14 hours.
 
-What it needs from you: [`OWNER_STEPS.md`](OWNER_STEPS.md) (Cloudflare account, D1, deploy;
-all in the Cloudflare web dashboard, nothing to install).
+What it needs from you: [`OWNER_STEPS.md`](OWNER_STEPS.md) (Cloudflare account, D1, the
+Worker shell, token permissions; all in the Cloudflare web dashboard, nothing to install).
+Code deploys are not an owner step: merging a change to `worker.js` triggers
+`.github/workflows/cloudflare-workers.yml`, which tests, deploys, reads back and checks that a
+new run appears (a daily job also verifies the deployed code equals this file).
 
 - `worker.js`: the whole Worker, plain JavaScript, no dependencies.
 - `schema.sql`: two tables, `runs` (one row per run) and `trade_set` (last good copy of L).
-- `wrangler.toml`: the cron trigger and the D1 binding, with a placeholder id and no account.
-  Only for the optional command-line route; the dashboard route does not use it.
+- `wrangler.toml`: the cron trigger (`crons` is the one home of the 5-minute cadence that
+  `scripts/check_hl_book_coverage.R` expects), the Worker name and the D1 binding, with a
+  placeholder id and no account. The CI deploy reads only the name; cron and binding stay as set
+  in the dashboard.
+- `known_outages.tsv`: windows in which the collector is known to have collected nothing, with
+  the reason; the coverage check reports an explained gap as KNOWN instead of failing.
 - Test: `node --test tests/hl_book_collector/worker.test.mjs` (also run by the R suite,
   `tests/testthat/test-hl-book-collector.R`). It stubs `fetch` and D1 with recorded replies
   and counts every subrequest.
@@ -61,7 +68,7 @@ about 20 MB a day before deletion against 500 MB a database.
 
 ## Committed file hash
 
-sha256 of `worker.js`: `8ab0265be4765a258a46aae612eef4f09d9cbfb559197e6b0071b7d20674d6cf`
+sha256 of `worker.js`: `11548435331f397341d764db7eae5036dd77ba99b065757dbd2ec2084c92ee33`
 
 Recompute after any edit (macOS; on Linux use `sha256sum`) and update the line above:
 
