@@ -38,19 +38,27 @@ to 1,200 requests per 5 minutes; the drain paces itself under that.
    in step 6 can reach nothing but this data. No card is needed for the free Workers
    plan (confirm at sign-up).
 2. Create a KV namespace (Workers & Pages, KV, Create). Note its ID.
-3. Create a Worker, open its code editor, replace the code with the contents of
-   `worker.js`, and deploy. Menu names move; the docs for the dashboard editor are at
+3. Create a Worker (the Hello World template is fine) and deploy it once. Do not paste
+   code: the CI deploy fills it in. Menu names move; the docs for the dashboard are at
    <https://developers.cloudflare.com/workers/get-started/dashboard/>.
 4. In the Worker's settings add a KV namespace binding named exactly `HL_CTX`, pointing
    at the namespace from step 2.
 5. In the Worker's settings add a Cron Trigger with the expression `*/5 * * * *`.
-6. Create an API token with the single permission Account, Workers KV Storage, Read
-   (account level; it cannot be limited to one namespace). Note the account ID.
+6. Create an API token with two permissions: Account, Workers KV Storage, Read (account
+   level; it cannot be limited to one namespace) and Account, Workers Scripts, Edit (the CI
+   deploy replaces the Worker's code). If the token already exists, edit it in place and add
+   the second permission: the value is unchanged, so no secret is pasted again. Note the
+   account ID.
 7. Add three repository secrets on the GitHub repository: `CF_ACCOUNT_ID`,
    `CF_KV_NAMESPACE_ID`, `CF_API_TOKEN`. (`HF_TOKEN` already exists for the other
    workflows and needs write access to the dataset.)
-8. Confirm the pasted code is the committed code: the dashboard editor shows the text;
-   copy it into a file and compare its hash with the one below.
+8. Code deploys: merging is the deploy. A merged change to
+   `cloudflare/hl-ctx-collector/worker.js` triggers `.github/workflows/cloudflare-workers.yml`,
+   which tests, uploads the file, reads it back and compares its hash, waits for a new KV key,
+   and restores the previous code if a check fails. A daily run verifies the deployed code
+   still equals the file, so there is no hand comparison. The dashboard steps above remain
+   only for a cron or binding change (steps 4 and 5). The CI finds this Worker by listing the
+   account, so the account must hold exactly one Worker (step 1 keeps it so).
 
 ## Committed file hash
 
