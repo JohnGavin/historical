@@ -1,0 +1,182 @@
+name: Cloudflare Workers, test, deploy and verify
+
+# The two Hyperliquid collectors (cloudflare/hl-book-collector, cloudflare/hl-ctx-collector) are
+# Cloudflare Workers. This workflow is the only deploy route (#1103, #1088): a manual dashboard
+# redeploy once put the ctx collector's code into the order-book Worker, collection stopped,
+# and nothing went red. It uses curl and jq against the Cloudflare REST API (no wrangler) through
+# scripts/cf_worker_deploy.sh, which replaces the script CONTENT of an existing Worker only and
+# never creates a Worker or touches its cron triggers or bindings.
+#
+#   pull_request (cloudflare/**, tests/hl_*)  test job only; no secret is available to it
+#   push to main (cloudflare/*/worker.js)     test, then deploy both Workers
+#   workflow_dispatch (mode verify|deploy)    verify is the default
+#   schedule (daily)                          verify only: does each deployed Worker still equal the repo file?
+#
+# Deploy, per Worker (details in the header of scripts/cf_worker_deploy.sh): read the deployed
+# content and save it (kept 7 days as an artifact); refuse unless it equals some committed
+# version of the file (a dashboard edit or another Worker's code stops the deploy: exit 3);
+# skip when it already equals the repo file; upload; read back and compare sha256; poll up to
+# 10 minutes for a run slot newer than the deploy; on a failed read-back or no new run, restore
+# the saved content. Exit 0 PASS | 1 FAIL | 3 INDETERMINATE (never a pass).
+#
+# Secrets (repository secrets; each token needs the Workers Scripts edit permission, added in the
+# Cloudflare dashboard to the token that already exists):
+#   book account: CF_D1_ACCOUNT_ID, CF_D1_API_TOKEN, CF_D1_DATABASE_ID
+#   ctx account:  CF_ACCOUNT_ID, CF_API_TOKEN, CF_KV_NAMESPACE_ID
+# The log shows only HTTP status codes and sha256 hashes: no id, Worker name or host.
+# The Workers hold no secret, so the saved previous content may sit in a public-repo artifact.
+# Every action is pinned by full commit SHA (external-code rule); the tag is in the comment.
+
+on:
+  pull_request:
+    paths:
+      - 'cloudflare/**'
+      - 'tests/hl_*/**'
+      - 'scripts/cf_worker_deploy.sh'
+      - '.github/workflows/cloudflare-workers.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'cloudflare/*/worker.js'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'verify (read only) or deploy'
+        type: choice
+        options: [verify, deploy]
+        default: verify
+  schedule:
+    - cron: '41 6 * * *'
+
+permissions:
+  contents: read
+
+# Two runs that write must never overlap. Deploying events share one group; a pull request has
+# its own (it holds no secret and writes nothing); the daily verify has its own. A queued run in
+# a group is replaced only by a newer queued run of the same kind.
+concurrency:
+  group: cloudflare-workers-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'schedule' && 'verify' || 'write') }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    # Not needed for a read-only verify.
+    if: ${{ github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.mode == 'verify') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      # Both Workers' tests (each includes the check that the README hash equals worker.js) and
+      # the deploy script's tests against a fake API.
+      - name: Node tests
+        run: |
+          node --test \
+            tests/hl_book_collector/worker.test.mjs \
+            tests/hl_ctx_collector/worker.test.mjs \
+            tests/hl_cf_deploy/deploy.test.mjs
+
+  cloudflare:
+    needs: test
+    # `test` is skipped (not failed) for a read-only verify; a failed test blocks a deploy.
+    if: ${{ always() && github.event_name != 'pull_request' && (needs.test.result == 'success' || needs.test.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || (github.event_name == 'push' && 'deploy' || 'verify') }}
+    steps:
+      # The whole history: the deploy guard compares the deployed content with every committed
+      # version of worker.js.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Presence only. The comparison with '' yields true/false, so no secret value enters
+      # this step's environment.
+      - name: Preflight, secrets configured
+        env:
+          HAS_BOOK_ACCOUNT: ${{ secrets.CF_D1_ACCOUNT_ID != '' }}
+          HAS_BOOK_TOKEN: ${{ secrets.CF_D1_API_TOKEN != '' }}
+          HAS_BOOK_DB: ${{ secrets.CF_D1_DATABASE_ID != '' }}
+          HAS_CTX_ACCOUNT: ${{ secrets.CF_ACCOUNT_ID != '' }}
+          HAS_CTX_TOKEN: ${{ secrets.CF_API_TOKEN != '' }}
+          HAS_CTX_KV: ${{ secrets.CF_KV_NAMESPACE_ID != '' }}
+        run: |
+          missing=""
+          [ "$HAS_BOOK_ACCOUNT" = "true" ] || missing="$missing CF_D1_ACCOUNT_ID"
+          [ "$HAS_BOOK_TOKEN" = "true" ] || missing="$missing CF_D1_API_TOKEN"
+          [ "$HAS_BOOK_DB" = "true" ] || missing="$missing CF_D1_DATABASE_ID"
+          [ "$HAS_CTX_ACCOUNT" = "true" ] || missing="$missing CF_ACCOUNT_ID"
+          [ "$HAS_CTX_TOKEN" = "true" ] || missing="$missing CF_API_TOKEN"
+          [ "$HAS_CTX_KV" = "true" ] || missing="$missing CF_KV_NAMESPACE_ID"
+          if [ -n "$missing" ]; then
+            echo "::error::not configured (exit 3): repository secret(s) missing:$missing. See cloudflare/hl-book-collector/OWNER_STEPS.md."
+            exit 3
+          fi
+          echo "All six secrets are configured (mode: $MODE)."
+
+      # Each Worker's step records its exit code and exits 0, so the other Worker is still
+      # handled and the Verdict fails the job with the worst code (1 FAIL outranks 3 INDETERMINATE).
+      - name: Order-book Worker
+        id: book
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_D1_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_D1_API_TOKEN }}
+          CF_D1_DATABASE_ID: ${{ secrets.CF_D1_DATABASE_ID }}
+        run: |
+          set +e
+          export CF_SAVE_DIR="$RUNNER_TEMP/cf-previous"
+          bash scripts/cf_worker_deploy.sh --worker book --mode "$MODE"
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "order-book Worker exit code: $code"
+          exit 0
+
+      - name: Context Worker
+        id: ctx
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_KV_NAMESPACE_ID: ${{ secrets.CF_KV_NAMESPACE_ID }}
+        run: |
+          set +e
+          export CF_SAVE_DIR="$RUNNER_TEMP/cf-previous"
+          bash scripts/cf_worker_deploy.sh --worker ctx --mode "$MODE"
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "context Worker exit code: $code"
+          exit 0
+
+      # The content each Worker had before this run (the recovery trail), kept 7 days.
+      - name: Keep the previous Worker content as an artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cf-previous-${{ github.run_id }}
+          path: ${{ runner.temp }}/cf-previous
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Verdict
+        if: always()
+        env:
+          BOOK: ${{ steps.book.outputs.code }}
+          CTX: ${{ steps.ctx.outputs.code }}
+        run: |
+          echo "mode=$MODE book=${BOOK:-unknown} ctx=${CTX:-unknown}"
+          worst=0
+          for c in "${BOOK:-3}" "${CTX:-3}"; do
+            if [ "$c" = "1" ]; then worst=1; fi
+            if [ "$c" != "0" ] && [ "$c" != "1" ] && [ "$worst" -eq 0 ]; then worst=3; fi
+          done
+          if [ "$worst" -ne 0 ]; then
+            echo "::error::cloudflare-workers ($MODE) did not pass (worst exit code $worst: 1 = FAIL, 3 = INDETERMINATE). See the steps above."
+          fi
+          exit "$worst"
