@@ -87,6 +87,22 @@ test_that("FRED DTB3: a changed header, a bad date and a bad value abort", {
 
 # ── discount basis -> bond-equivalent yield ─────────────────────────────────
 
+test_that("an unfinished session's bar (today's live bar) is dropped; completed bars are unchanged", {
+  txt <- .fx("yahoo_chart_synthetic.json")                      # bars 2024-12-02 .. 2024-12-06 (NY)
+  ny <- function(x) as.POSIXct(x, tz = "America/New_York")
+  all5 <- hl_parse_yahoo_chart(txt, "SYN", now = ny("2024-12-20 10:00:00"))$prices
+  expect_equal(nrow(all5), 5L)
+  # fetched mid-session on the last bar's day: that bar is live, so it is dropped
+  live <- hl_parse_yahoo_chart(txt, "SYN", now = ny("2024-12-06 11:00:00"))$prices
+  expect_equal(live$date, as.Date("2024-12-02") + 0:3)
+  expect_equal(live, all5[1:4, ])                               # the earlier bars are unchanged
+  # after the 16:00 close the same bar is complete
+  closed <- hl_parse_yahoo_chart(txt, "SYN", now = ny("2024-12-06 16:30:00"))$prices
+  expect_equal(nrow(closed), 5L)
+  # dividends are events, not bars: untouched
+  expect_equal(nrow(hl_parse_yahoo_chart(txt, "SYN", now = ny("2024-12-06 11:00:00"))$dividends), 1L)
+})
+
 test_that("BEY from a discount rate matches a hand computation", {
   # d = 4% a year discount, 91-day bill:
   #   365 * 0.04 / (360 - 91 * 0.04) = 14.6 / 356.36
@@ -103,6 +119,12 @@ test_that("BEY from a discount rate matches a hand computation", {
 
 test_that("BEY refuses a percent passed as a decimal (planted unit fault)", {
   expect_error(hl_discount_to_bey(4.38), "decimal discount rate")
+  # a percent BELOW the old denominator threshold (3.96) used to pass as a 7300% yield
+  expect_error(hl_discount_to_bey(3.75), "decimal discount rate")
+  expect_error(hl_discount_to_bey(c(0.04, 3.75)), "decimal discount rate")
+  # the bound is the validator's 20 percent: 0.2 passes, just above it does not
+  expect_no_error(hl_discount_to_bey(0.2))
+  expect_error(hl_discount_to_bey(0.2001), "decimal discount rate")
   expect_error(hl_discount_to_bey("0.04"), "numeric")
   expect_error(hl_discount_to_bey(0.04, days = 0), "positive")
 })

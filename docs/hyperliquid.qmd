@@ -7,6 +7,10 @@ format:
       dark: darkly
       light: cosmo
     embed-resources: false
+    include-in-header:
+      - text: |
+          <link rel="stylesheet" href="vignette-shared.css">
+          <script src="vignette-shared.js"></script>
 execute:
   echo: false
   warning: false
@@ -35,7 +39,11 @@ source(tbl_path)
 cob   <- safe_tar_read("hl_cost_of_beta")
 notes <- safe_tar_read("hl_cob_notes")
 cmr   <- safe_tar_read("cmr_cost_sensitivity")
+verdict <- safe_tar_read("strategy_verdict")
 pct   <- function(v) ifelse(is.na(v), "n/a", sprintf("%.1f%%", 100 * v))
+# Every number the prose states is read from `notes` (one home each, in R/hl_cob_inputs.R
+# and data/hl_cob/); none is typed here.
+usd   <- function(v) paste0("$", format(v, big.mark = ","))
 
 cob_table <- function(side, window, caption) {
   d <- hl_cob_page_table(cob, side, window)
@@ -53,32 +61,48 @@ why, never a zero. This is issue [#1105](https://github.com/JohnGavin/historical
 ```{r}
 #| results: asis
 cat(sprintf(
-  "Funding runs to %s; daily bars to %s; market parameters (fee scale, growth mode, size step) are from the venue's published reply of %s. The liquid set is a snapshot of the top %d markets by 30-day median traded value plus the strategy legs, with no hysteresis (a market near the cut can drop out next week).\n",
-  format(notes$funding_end), format(notes$daily_end), notes$ctx_params_date, notes$top_n))
+  "Funding runs to %s; daily bars to %s; market parameters (fee scale, growth mode, size step) are from the venue's published reply of %s. The liquid set is a snapshot of the top %d markets by %d-day median traded value plus the strategy legs, with no hysteresis (a market near the cut can drop out next week).\n",
+  format(notes$funding_end), format(notes$daily_end), notes$ctx_params_date, notes$top_n,
+  notes$liq_window_days))
 ```
 
 ## What each column means
 
-- **Funding** is the rate a long pays a short, summed over a year of hourly payments (8,760 of them),
-  as a mean over the window with a 90% interval from resampling whole weeks. A short receives it, so
+- **Funding** is the rate a long pays a short, summed over a year of hourly payments (`r format(notes$hours_per_year, big.mark = ",")` of them),
+  as a mean over the window with a `r round(100 * notes$boot_level)`% interval from resampling whole weeks. A short receives it, so
   its cost is the same figure with the opposite sign.
-- **Funding per volatility** divides funding by the market's 365-day close-to-close volatility, so
-  markets of different risk compare on one scale.
+- **Volatility** is the market's close-to-close volatility, annualised over the whole traded
+  history of that market (not per funding window).
+- **Funding per volatility** divides funding by that volatility, so markets of different risk
+  compare on one scale. The volatility period is the market's whole history in every window.
 - **Above interest baseline** is funding minus the interest term of the funding formula
-  (multiplier times 0.01% per 8 hours). It needs the multiplier from the weekly `perp_dex_params`
-  table; until that is published the cell says so.
+  (multiplier times `r sprintf("%.2f", 100 * notes$default_interest_per_8h)`% per 8 hours). It needs the multiplier from the weekly `perp_dex_params`
+  table; until that is published the cell says so. A window that starts before the date of the
+  exchange's multiplier change (below) shows that reason instead of a figure.
 - **Round-trip taker** is two taker fees in basis points (1 bp is 0.01%), from the base rate and each
   market's published deployer fee scale and growth mode.
-- **Spread** is the width of the impact quote in basis points, split weekday and weekend. It needs 20
+- **Spread** is the width of the impact quote in basis points, split weekday and weekend. It needs `r notes$min_weekday_days`
   weekday days of 5-minute snapshots; fewer shows INDETERMINATE.
 - **Impact notional** is the size the quote is taken at. It is stated for the core markets only.
-- **Min order** is the larger of $10 and one size step at the latest price.
+- **Min order** is the larger of `r usd(notes$min_order_usd)` and one size step at the latest price.
 
 ```{r}
 #| results: asis
 cat(sprintf(
-  "A rebalance trade of 10%% of a leg's capital is at least $%d only if capital is at least $%s, with half the capital in the leg.\n",
-  notes$min_order_usd, format(notes$min_capital_usd, big.mark = ",")))
+  "A rebalance trade of %.0f%% of a leg's capital is at least $%d only if capital is at least $%s, with %.0f%% of the capital in the leg.\n",
+  100 * notes$trade_share, notes$min_order_usd, format(notes$min_capital_usd, big.mark = ","),
+  100 * notes$leg_weight))
+```
+
+```{r}
+#| results: asis
+ml <- hl_cob_missing_legs_table(notes$missing_legs)
+if (nrow(ml) == 0L) {
+  cat("All strategy legs are in the liquid set.\n")
+} else {
+  cat(sprintf("%d strategy leg(s) are not in the liquid set, so they have no row in any table below:\n\n", nrow(ml)))
+  cat(sprintf("- `%s`: %s\n", ml$coin, ml$reason), sep = "")
+}
 ```
 
 ## Long side, since each market listed
@@ -95,8 +119,11 @@ cob_table("short", "since_listing", "Cost of holding a short, funding since each
 
 ## Builder markets since the funding multiplier change
 
-Before 2025-12-19 the `xyz` exchange computed funding with a different multiplier, so earlier
-hours are not comparable; this window starts at the later of the listing and that change.
+```{r}
+#| results: asis
+cat(hl_cob_change_sentence(notes$funding_change),
+    "so earlier hours are not comparable; this window starts at the later of the listing and that change.\n")
+```
 
 ```{r}
 cob_table("long", "since_multiplier_change", "Long side, builder markets since the funding multiplier change")
@@ -104,8 +131,11 @@ cob_table("long", "since_multiplier_change", "Long side, builder markets since t
 
 ## One common window
 
-Every market over the same days, from the latest listing in the set. A window under 30 days is
-INDETERMINATE.
+```{r}
+#| results: asis
+cat(sprintf("Every market over the same days, from the latest listing in the set. A window under %d days is INDETERMINATE.\n",
+            notes$min_funding_days))
+```
 
 ```{r}
 cob_table("long", "common", "Long side, one window common to every market")
@@ -115,8 +145,13 @@ cob_table("long", "common", "Long side, one window common to every market")
 
 The ETF route cost is the risk-free rate not earned, less the distributions received, plus the
 expense ratio, per year of notional held. Short-side ETF costs need a borrow rate, for which there is
-no source here, so they are n/a. USO, BNO, UNG and CPER hold futures, so their price embeds the roll
-and their carry is not comparable to a spot ETF's.
+no source here, so they are n/a.
+
+```{r}
+#| results: asis
+cat(sprintf("%s hold futures, so their price embeds the roll and their carry is not comparable to a spot ETF's.\n",
+            paste(notes$futures_funds, collapse = ", ")))
+```
 
 ```{r}
 #| results: asis
@@ -127,8 +162,12 @@ if (!is.na(notes$rf_reason)) cat(sprintf("\nRisk-free rate unavailable: %s\n", n
 
 ## CMR: how much of its sign is the cost model
 
-CMR (commodity mean reversion) earns Watch. Its leaderboard net CAGR is negative while its
-own-cost series is positive. This is the same gross series on four cost bases, with the monthly cost
+```{r}
+#| results: asis
+cat(hl_cob_cmr_sentence(cmr, verdict), "\n")
+```
+
+This is the same gross series on four cost bases, with the monthly cost
 at which its net CAGR is zero. The leaderboard row reproduces the leaderboard's own figure, or the
 target stops.
 
@@ -156,4 +195,4 @@ URL and read date in `data/hl_cob/`, tracked in issue
 #### Related Vignettes
 
 - **[Strategy Leaderboard](leaderboard.html)** — the CMR row whose net CAGR the cost section above reproduces, ranked against every other strategy
-- **[Strategy Falsification](falsification.html)** — the alpha test that sets each strategy's Keep / Watch / Failed verdict, including CMR's Watch
+- **[Strategy Falsification](falsification.html)** — the alpha test that sets each strategy's Keep / Watch / Failed verdict, including CMR's verdict

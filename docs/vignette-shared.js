@@ -154,7 +154,8 @@ var HD_SITE_NAV = [
   { label: 'Strategies', items: [
     { label: 'Stock backtests', href: 'stock-backtest.html' },
     { label: 'Macro defense rotation', href: 'macro-defense-rotation.html' },
-    { label: 'Momentum pre-peak', href: 'momentum-prepeak.html' }
+    { label: 'Momentum pre-peak', href: 'momentum-prepeak.html' },
+    { label: 'Hyperliquid cost of beta', href: 'hyperliquid.html' }
   ] },
   { label: 'Testing', items: [
     { label: 'Falsification', href: 'falsification.html' },

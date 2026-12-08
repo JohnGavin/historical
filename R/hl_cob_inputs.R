@@ -30,7 +30,12 @@
 # Markets that are legs of a strategy of #1105, in the liquid set unconditionally: the
 # two-leg mf_tsm variant's SP500 and GOLD (T0, PR #1106) and CMR's xyz energy legs (T2).
 .HL_COB_LEG_COINS <- c("xyz:SP500", "xyz:GOLD", "xyz:CL", "xyz:BRENTOIL", "xyz:NATGAS")
-.HL_COB_HF_BASE   <- "hf://datasets/JohnGavin/finance-data/hyperliquid"
+.HL_COB_HF_REPO   <- "JohnGavin/finance-data"
+.HL_COB_HF_BASE   <- paste0("hf://datasets/", .HL_COB_HF_REPO, "/hyperliquid")
+# The page's one illustrative rebalance: a trade of this share of a leg's capital, a leg
+# holding this share of capital (#1105: the two-leg variant is half and half).
+.HL_COB_TRADE_SHARE <- 0.10
+.HL_COB_LEG_WEIGHT  <- 0.5
 
 # ── Committed hand-entered inputs (data/hl_cob/) ────────────────────────────
 

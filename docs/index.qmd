@@ -353,6 +353,10 @@ Pages follow the pipeline, left to right. Exploratory pages are in the Appendix.
 <h4>Momentum Pre-Peak / Post-Peak</h4>
 <p>Decomposing 12-2 momentum into pre-peak and post-peak parts (Büsing, Mohrschladt &amp; Siedhoff, 2022), a methodology-demo replication.</p>
 </a>
+<a href="hyperliquid.html" class="info-card">
+<h4>Hyperliquid: What Holding Beta Costs</h4>
+<p>Funding, volatility, fees, spread and minimum order of each liquid Hyperliquid perpetual market, by side, beside the cost of the matching ETF. A report, not a strategy.</p>
+</a>
 </div>
 
 <h4 class="card-group-title">Testing</h4>

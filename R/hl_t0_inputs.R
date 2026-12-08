@@ -39,6 +39,24 @@ hl_t0_resolve_out_dir <- function(args) {
   list(status = 0L, out_dir = out_dir, usage = usage)
 }
 
+# Largest plausible DTB3 discount rate, in percent a year: the validator's upper bound and
+# (as a decimal) the bound hl_discount_to_bey() enforces. A 3-month bill discount above 20%
+# is a data or unit fault, not a market.
+.HL_T0_MAX_DISCOUNT_PCT <- 20
+
+# The regular US session closes at 16:00 New York; an earlier close (a half day) is only
+# waited out, never mistaken for open.
+.HL_T0_SESSION_CLOSE_HOUR <- 16L
+
+# TRUE for a bar of a COMPLETED session: its New York date is before today's, or it is
+# today's and the session has closed. Yahoo returns today's live bar (its `close` is the
+# current price) while the market is open; stored as a daily close it would change on a re-run.
+.hl_t0_bar_completed <- function(date, now) {
+  now_ny <- as.POSIXlt(now, tz = "America/New_York")
+  today_ny <- as.Date(format(now_ny, "%Y-%m-%d"))
+  date < today_ny | (date == today_ny & now_ny$hour >= .HL_T0_SESSION_CLOSE_HOUR)
+}
+
 # A browser-like user agent with a generic client name (no personal details).
 .HL_T0_USER_AGENT <- paste(
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
@@ -64,12 +82,15 @@ hl_t0_resolve_out_dir <- function(args) {
 #' @param text Character scalar: the response body of
 #'   `/v8/finance/chart/<symbol>?interval=1d&events=div`.
 #' @param symbol Character scalar: the ticker, stored in the output.
+#' @param now The time the response was fetched (default: now). A price bar of a session
+#'   not yet closed at `now` (today's live bar) is dropped, so only completed daily closes
+#'   are returned.
 #' @return List with two tibbles. `prices`: symbol, date, close,
 #'   adjusted_close (NA where Yahoo returned null, never 0). `dividends`:
 #'   symbol, date, dividend (cash per share, on the ex-dividend date; zero rows
 #'   when the fund paid none).
 #' @noRd
-hl_parse_yahoo_chart <- function(text, symbol) {
+hl_parse_yahoo_chart <- function(text, symbol, now = Sys.time()) {
   if (!is.character(text) || length(text) != 1L || is.na(text) || !nzchar(text)) {
     cli::cli_abort(c(
       "x" = "{.arg text} must be one non-empty character string.",
@@ -119,6 +140,8 @@ hl_parse_yahoo_chart <- function(text, symbol) {
     close          = vapply(quote[["close"]], .hl_num_or_na, numeric(1L)),
     adjusted_close = vapply(adj, .hl_num_or_na, numeric(1L))
   )
+
+  prices <- prices[.hl_t0_bar_completed(prices$date, now), , drop = FALSE]
 
   divs <- res[["events"]][["dividends"]]
   dividends <- if (length(divs) == 0L) {
@@ -214,10 +237,11 @@ hl_discount_to_bey <- function(d, days = 91) {
     cli::cli_abort(c("x" = "{.arg days} must be one positive number.",
                      "i" = "Got {.val {days}}."))
   }
-  if (any(!is.na(d) & d >= 360 / days)) {
+  max_d <- .HL_T0_MAX_DISCOUNT_PCT / 100
+  if (any(!is.na(d) & abs(d) > max_d)) {
     cli::cli_abort(c(
-      "x" = "{.arg d} is not a decimal discount rate: the denominator would be <= 0.",
-      "i" = "Pass 0.0438 for 4.38 percent, not 4.38."
+      "x" = "{.arg d} is not a plausible decimal discount rate: |d| exceeds {max_d}.",
+      "i" = "Pass 0.0438 for 4.38 percent, not 4.38; the bound is the validator's {max_d * 100} percent."
     ))
   }
   365 * d / (360 - days * d)
@@ -265,8 +289,8 @@ hl_validate_t0_table <- function(df, kind = c("prices", "dividends", "dtb3")) {
     v <- df$dtb3_discount_pct
     if (all(is.na(v))) {
       problems <- c(problems, "dtb3_discount_pct: every value is NA")
-    } else if (any(!is.na(v) & (v < 0 | v > 20))) {
-      problems <- c(problems, "dtb3_discount_pct: a value outside [0, 20]")
+    } else if (any(!is.na(v) & (v < 0 | v > .HL_T0_MAX_DISCOUNT_PCT))) {
+      problems <- c(problems, sprintf("dtb3_discount_pct: a value outside [0, %g]", .HL_T0_MAX_DISCOUNT_PCT))
     }
   }
   if (length(problems) > 0L) {
