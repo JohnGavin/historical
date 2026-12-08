@@ -9,7 +9,8 @@ RAW_REPLY is the response body; HEADER_FILE the response headers (curl -D); OUT_
 bytes of the part named worker.js (else the only part), byte for byte: the CRLF before the next
 boundary belongs to the boundary and is dropped, nothing else is touched. A reply that is not
 multipart (no multipart Content-Type and no boundary line first) is raw content and is copied.
-Exit 0 ok, 1 the reply cannot be parsed (nothing is written).
+Exit 0 ok, 1 the reply cannot be parsed (nothing is written), 3 the reply is well formed
+multipart but has no identifiable main module (nothing is written).
 """
 import re
 import sys
@@ -60,7 +61,9 @@ def main(raw_path, hdr_path, out_path):
         elif len(parts) == 1:
             body = parts[0][1]
         else:
-            return 1
+            # well formed, but no part is identifiable as the main module (several parts, none
+            # named worker.js, or several named worker.js): not malformed, just no main module
+            return 3
 
     with open(out_path, "wb") as f:
         f.write(body)

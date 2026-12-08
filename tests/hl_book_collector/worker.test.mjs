@@ -315,10 +315,50 @@ test("the sha256 recorded in the README is the hash of worker.js", async () => {
   assert.equal(m[1], actual);
 });
 
-test("no account id, email, host name or token is committed in the Worker's folder", async () => {
-  const { readdirSync } = await import("node:fs");
+test("a stalled l2Book request is aborted by a timeout: it becomes status 0, ok false, and the write still happens", async () => {
+  const h = harness({ setReply: setOk([{ coin: "A1" }, { coin: "A2" }]) });
+  const inner = globalThis.fetch;
+  const signals = [];
+  globalThis.fetch = (url, init) => {
+    if (url !== INFO) return inner(url, init);
+    signals.push(init.signal);
+    const b = JSON.parse(init.body);
+    if (b.coin !== "A1") return inner(url, init);
+    // a connection that never answers: only the abort signal ends it. AbortSignal.timeout's timer
+    // does not keep the Node event loop alive, so hold the loop open with a ref'd timer until abort.
+    return new Promise((_, reject) => {
+      const keepAlive = setInterval(() => {}, 1000);
+      init.signal?.addEventListener("abort", () => {
+        clearInterval(keepAlive);
+        reject(new Error("aborted"));
+      });
+    });
+  };
+  h.env.INFO_TIMEOUT_MS = 30;
+  try {
+    await worker.scheduled(event, h.env, {});
+  } finally {
+    globalThis.fetch = inner;
+  }
+  assert.ok(signals.length > 0 && signals.every((s) => s instanceof AbortSignal), "every l2Book request carries an abort signal");
+  assert.equal(h.s.batches.length, 1, "the single D1 write happened");
+  const { header } = unframe(h.s.batches[0][0].args[1]);
+  const a1 = header.replies.filter((x) => x.coin === "A1");
+  const a2 = header.replies.filter((x) => x.coin === "A2");
+  assert.ok(a1.length > 0 && a1.every((x) => x.status === 0 && !x.ok && x.bytes === 0));
+  assert.ok(a2.length > 0 && a2.every((x) => x.ok));
+});
+
+test("no account id, email, host name or token is committed in the Worker's folder (tracked files only)", async () => {
+  const { execFileSync } = await import("node:child_process");
   const dir = join(root, "cloudflare", "hl-book-collector");
-  for (const f of readdirSync(dir)) {
+  // git-ignored local files (wrangler.local.toml with the real database id, .wrangler/) are not
+  // committed and are not scanned; a UUID or token in a COMMITTED file still fails.
+  const tracked = execFileSync("git", ["-C", dir, "ls-files", "-z", "--", "."], { encoding: "utf8" })
+    .split("\0")
+    .filter(Boolean);
+  assert.ok(tracked.includes("worker.js") && tracked.includes("README.md"), "git ls-files returned the Worker's files");
+  for (const f of tracked) {
     const text = readFileSync(join(dir, f), "utf8");
     assert.ok(!/\b[0-9a-f]{32}\b/.test(text), `${f}: a 32-hex id`);
     assert.ok(!/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/.test(text), `${f}: a UUID`);

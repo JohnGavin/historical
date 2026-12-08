@@ -58,7 +58,12 @@ to 1,200 requests per 5 minutes; the drain paces itself under that.
    and restores the previous code if a check fails. A daily run verifies the deployed code
    still equals the file, so there is no hand comparison. The dashboard steps above remain
    only for a cron or binding change (steps 4 and 5). The CI finds this Worker by listing the
-   account, so the account must hold exactly one Worker (step 1 keeps it so).
+   account for the one whose deployed code is a committed version of `worker.js` (a Worker
+   whose reply has several modules and none named `worker.js` is skipped as a non-match). If
+   the ctx Worker was edited in the dashboard, its code matches no committed version, so the
+   daily verify cannot identify it and ends INDETERMINATE (exit 3, "expected exactly one
+   Worker"), not FAIL (exit 1); the job still goes red. Restore the committed code, or
+   commit the edit.
 
 ## Committed file hash
 

@@ -5,6 +5,16 @@ testthat::local_edition(3)
 # runs them from the R suite so scripts/verify.sh covers them, and checks the workflow text.
 # Without node or jq the node test is SKIPPED with a message, never passed.
 
+# node_summary(), node_ok() and expect_node_summary() are in helper-node-summary.R.
+test_that("the node summary parser reads the counts and rejects a failing, empty or missing summary", {
+  ok <- c("ℹ tests 22", "ℹ pass 22", "ℹ fail 0")
+  expect_equal(node_summary(ok), c(pass = 22L, fail = 0L))
+  expect_true(node_ok(ok))
+  expect_false(node_ok(c("ℹ pass 21", "ℹ fail 1")))   # a failing run is rejected
+  expect_false(node_ok(c("ℹ pass 0", "ℹ fail 0")))    # an empty run is rejected
+  expect_false(node_ok("no summary here"))                      # a missing summary is rejected
+})
+
 test_that("the deploy script's node tests pass (guard, skip-when-equal, restore, liveness, no leaks)", {
   node <- Sys.which("node")
   testthat::skip_if(!nzchar(node), "node is not on PATH (nodejs is in the dev shell in flake.nix)")
@@ -14,8 +24,7 @@ test_that("the deploy script's node tests pass (guard, skip-when-equal, restore,
   out <- suppressWarnings(system2(node, c("--test", shQuote(test_file)), stdout = TRUE, stderr = TRUE))
   status <- attr(out, "status") %||% 0L
   expect_equal(status, 0L, info = paste(out, collapse = "\n"))
-  expect_match(paste(out, collapse = "\n"), "pass 15", fixed = TRUE)
-  expect_match(paste(out, collapse = "\n"), "fail 0", fixed = TRUE)
+  expect_node_summary(out)
 })
 
 test_that("the deploy script parses as bash", {

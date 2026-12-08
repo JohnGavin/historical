@@ -284,6 +284,30 @@ test_that("the D1 buffer alert fires over its size, and only then", {
   expect_equal(.bk_run(cl, withr::local_tempdir())$status, 0L)
 })
 
+test_that("a D1 size query that fails is exit 3 (could not check), not 'under the limit'; a failure still outranks it", {
+  cl <- .bk_client(.bk_rows_d1(DAY, 0), withr::local_tempdir())
+  cl$d1_bytes <- function() stop("D1 size query failed")
+  stage <- withr::local_tempdir()
+  r <- .bk_run(cl, stage)
+  expect_equal(r$status, 3L)
+  expect_match(r$undecided, "buffer size could not be read")
+  expect_gt(length(r$staged), 0L)                                     # staging of readable days goes on
+  cl2 <- .bk_client(.bk_rows_d1(DAY, 0), withr::local_tempdir())
+  cl2$d1_bytes <- function() stop("D1 size query failed")
+  attr(cl2, "state")$d1[[.bk_time(DAY, 0)]] <- "not a framed row"   # an unreadable row: a failure (1)
+  expect_equal(.bk_run(cl2, withr::local_tempdir())$status, 1L)
+})
+
+test_that("a refused 200 reply makes the drain exit 1, and a drain without one stays 0", {
+  refused_reply <- function(cn, p, sf) list(status = 200L, text = "<html>200 but not JSON</html>")
+  cl <- .bk_client(.bk_rows_d1(DAY, 0, reply = refused_reply), withr::local_tempdir())
+  r <- .bk_run(cl, withr::local_tempdir())
+  expect_equal(r$status, 1L)
+  expect_equal(r$days$unparsed, 6L)
+  cl0 <- .bk_client(.bk_rows_d1(DAY, 0), withr::local_tempdir())
+  expect_equal(.bk_run(cl0, withr::local_tempdir())$status, 0L)
+})
+
 test_that("ack deletes only what Hugging Face provably holds, run by run", {
   remote <- withr::local_tempdir()
   stage <- withr::local_tempdir()
@@ -363,6 +387,25 @@ test_that("through the real listing and download: 200 = present, 404 = absent, 5
   expect_equal(r2$status, 3L)
   expect_match(r2$undecided, "HTTP 500")
   expect_false(any(grepl("date=2026-11-22", r2$staged)))
+})
+
+test_that("the back-off option reaches the Hugging Face listing; an explicit back-off still wins", {
+  # A mocked response is not retried by httr2, so this runs against the local fake server, where
+  # a persistent 500 is really retried and the back-off function is really called between tries.
+  path <- "hyperliquid/perp_l2_book"
+  srv <- .fake_hf_server(stats::setNames(list(list(list(status = 500L, body = "boom"))), .srv_list_path(path)))
+  calls <- 0L
+  explicit <- 0L
+  withr::local_options(hl_drain_retry_backoff = function(i) { calls <<- calls + 1L; 0 })
+  hf <- hl_drain_hf_client(hf_base = srv$base)           # no backoff argument: the option is the default
+  expect_error(hf$hf_list(path), "HTTP 500")
+  expect_gt(calls, 0L)                                   # the option's function was used between tries
+  expect_equal(explicit, 0L)
+  hf2 <- hl_drain_hf_client(hf_base = srv$base, backoff = function(i) { explicit <<- explicit + 1L; 0 })
+  before <- calls
+  expect_error(hf2$hf_list(path), "HTTP 500")
+  expect_gt(explicit, 0L)                                # an explicit back-off still wins
+  expect_equal(calls, before)
 })
 
 test_that("a download that fails after a successful listing aborts the day (exit 3), it is not read as absent", {

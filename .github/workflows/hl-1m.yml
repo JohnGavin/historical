@@ -122,7 +122,10 @@ jobs:
               ;;
           esac
           echo "Fetching 1m bars from $start for the trade set"
-          Rscript scripts/fetch_hyperliquid.R --out-dir=hl_1m --raw-dir=hl_1m_raw --intervals=1m --funding=false --spot=false --coins="$COINS" --start="$start" --seed="$GITHUB_RUN_ID"
+          # The offline cap (30 min) is below this job's timeout (60 min). The fetcher's default
+          # is 180 min, so GitHub would cancel the job before the fetcher could stop. A short
+          # outage is waited out; a long one ends with the fetcher's own INDETERMINATE message.
+          Rscript scripts/fetch_hyperliquid.R --out-dir=hl_1m --raw-dir=hl_1m_raw --intervals=1m --funding=false --spot=false --coins="$COINS" --start="$start" --seed="$GITHUB_RUN_ID" --max-offline-min=30
           code=$?
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "fetch exit code: $code"

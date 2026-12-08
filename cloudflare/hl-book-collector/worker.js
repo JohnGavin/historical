@@ -46,6 +46,9 @@ const MIN_SNAPSHOTS = 2; // below this a market is dropped instead
 const PASS_GAP_MS = 20000; // spacing of the snapshots inside a run
 const PARALLEL = 6; // simultaneous connections allowed per invocation
 const SET_READ_TIMEOUT_MS = 5000;
+// A stalled l2Book request becomes status 0 (ok false) after this, well inside PASS_GAP_MS, so
+// one slow connection cannot hold a pass open and delay the single D1 write.
+const INFO_TIMEOUT_MS = 8000;
 // A snapshot of the 2026-11-30 liquid set: the five strategy legs of #1105 and the ten
 // largest perps by that day's traded value. Used ONLY until trade_set.json exists.
 const FALLBACK_SET = [
@@ -76,12 +79,13 @@ function headBytes(text, limit) {
 // One info request. Never throws: a network failure is status 0, ok false. The body is
 // read as text, so its recorded length is that of the stored text. A non-200 body is kept
 // only up to ERROR_BODY_BYTES.
-async function info(body) {
+async function info(body, timeoutMs = INFO_TIMEOUT_MS) {
   try {
     const res = await fetch(INFO_URL, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const text = await res.text();
     const ok = res.status === 200;
@@ -159,6 +163,7 @@ export default {
   async scheduled(event, env, ctx) {
     const slot = new Date(event.scheduledTime).toISOString();
     const gap = env && Number.isFinite(env.PASS_GAP_MS) ? env.PASS_GAP_MS : PASS_GAP_MS;
+    const infoTimeout = env && Number.isFinite(env.INFO_TIMEOUT_MS) ? env.INFO_TIMEOUT_MS : INFO_TIMEOUT_MS;
 
     let source = "hf";
     let set = await readTradeSetFromHf();
@@ -190,7 +195,9 @@ export default {
       for (let i = 0; i < plan.coins.length; i += PARALLEL) {
         const batch = plan.coins.slice(i, i + PARALLEL);
         const got = await Promise.all(
-          batch.map((coin) => info(nSigFigs > 0 ? { type: "l2Book", coin, nSigFigs } : { type: "l2Book", coin })),
+          batch.map((coin) =>
+            info(nSigFigs > 0 ? { type: "l2Book", coin, nSigFigs } : { type: "l2Book", coin }, infoTimeout),
+          ),
         );
         got.forEach((r, j) => {
           header.replies.push({

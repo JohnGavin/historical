@@ -308,7 +308,7 @@ hl_drain_kv_client <- function(account, namespace, token, pace = hl_drain_pacer(
 # functions at a local fake server and set the back-off to zero. The defaults are the real host
 # and httr2's own back-off.
 hl_drain_hf_client <- function(repo = HL_DRAIN_HF_REPO, hf_base = "https://huggingface.co",
-                               backoff = NULL) {
+                               backoff = getOption("hl_drain_retry_backoff")) {
   enc <- function(path) {
     paste(vapply(strsplit(path, "/", fixed = TRUE)[[1]], utils::URLencode, character(1), reserved = TRUE),
           collapse = "/")

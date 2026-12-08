@@ -122,7 +122,9 @@ test_that("the staged tree passes the upload script's path policy (hyperliquid/ 
 # ── Planted fault 1 ─────────────────────────────────────────────────
 test_that("1. a refused 200 reply: stage preserves the run, ack deletes it only after the raw line is read back identical", {
   s <- setup_unclean()
-  expect_equal(s$r$status, 0L)                                                     # a refused reply is not a failure
+  # a refused 200 reply is seen (exit 1; measured 0 per day, so any is news) and nothing is lost:
+  # the raw text is staged, publication goes on and ack waits for the read-back (roborev 16383/16407)
+  expect_equal(s$r$status, 1L)
   expect_equal(s$r$days$unparsed, 1L)
   expect_true("hyperliquid/books_raw/date=2026-11-22/20261122T060000Z_111.jsonl" %in% s$r$staged)
   recs <- raw_records(s$stage)
@@ -229,7 +231,7 @@ test_that("5. two drains on one day: both raw files exist afterwards and the fir
   attr(s$cl, "state")$d1 <- .bk_rows_d1(DAY, 5, reply = refused)
   stage2 <- withr::local_tempdir()
   r2 <- .bk_run(s$cl, stage2, now = T2, run_id = "222")
-  expect_equal(r2$status, 0L)
+  expect_equal(r2$status, 1L)                                                      # a refused reply is seen (roborev 16383)
   .bk_publish(stage2, s$remote)
   expect_length(raw_files(s$remote), 2L)
   expect_identical(unname(tools::md5sum(first)), before)
@@ -246,19 +248,22 @@ test_that("6. the raw path already exists on Hugging Face at stage: exit 3 and n
   writeLines("{}", taken)
   stage <- withr::local_tempdir()
   r <- .bk_run(cl, stage, now = T1, run_id = "111")
-  expect_equal(r$status, 3L)
+  # the day holds a refused reply (a failure, 1) and the raw path is taken (undecided, 3): the
+  # failure outranks it, as everywhere else; the undecided reason is still reported
+  expect_equal(r$status, 1L)
   expect_match(paste(r$undecided, collapse = ";"), "already exists")
   expect_length(r$staged, 0L)
   expect_length(list.files(stage, recursive = TRUE), 0L)                           # nothing for the upload to take
   expect_equal(readLines(taken), "{}")                                             # and the old file is untouched
   # control: another run id is a new path
   r2 <- .bk_run(cl, withr::local_tempdir(), now = T1, run_id = "112")
-  expect_equal(r2$status, 0L)
+  expect_equal(r2$status, 1L)                                                      # staged, with the refused reply seen
   expect_true(any(grepl("books_raw/date=2026-11-22/20261122T060000Z_112.jsonl", r2$staged, fixed = TRUE)))
   # a listing error is not "absent" either
   attr(cl, "state")$hf_fail <- "books_raw"
   r3 <- .bk_run(cl, withr::local_tempdir(), now = T1, run_id = "113")
-  expect_equal(r3$status, 3L)
+  expect_equal(r3$status, 1L)
+  expect_match(paste(r3$undecided, collapse = ";"), "cannot list")
   expect_length(r3$staged, 0L)
 })
 
@@ -458,7 +463,7 @@ test_that("the raw window is bounded to 14 days: an old lossy run waits for a re
   d1 <- c(.bk_rows_d1("2026-10-01", 0), d1_mixed())
   cl <- .bk_client(d1, remote)
   stage <- withr::local_tempdir()
-  expect_equal(.bk_run(cl, stage, now = T1, run_id = "111")$status, 0L)
+  expect_equal(.bk_run(cl, stage, now = T1, run_id = "111")$status, 1L)             # the lossy run's refused reply is seen
   .bk_publish(stage, remote)
   a2 <- ack(cl)
   expect_equal(c(a2$status, length(d1_keys(cl))), c(0L, 0L))
