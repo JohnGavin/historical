@@ -6,6 +6,8 @@ committed (the repo is public).
 
 Part A uses only the Cloudflare web dashboard. Nothing is installed on your laptop. This is
 the same way the 5-minute ctx collector was set up (see `cloudflare/hl-ctx-collector/README.md`).
+Once the shell, binding, cron and token permission exist, every code change is deployed by CI
+when it is merged.
 
 ## A. Cloudflare account and the Worker
 
@@ -23,17 +25,22 @@ Docs for the dashboard route: <https://developers.cloudflare.com/workers/get-sta
    `cloudflare/hl-book-collector/schema.sql` and run it. The console accepts the whole file
    at once (it uses block comments only, because the console joins pasted lines into one
    line). Docs: <https://developers.cloudflare.com/d1/>
-4. **Create the Worker.** Dashboard, Workers & Pages, Create, Worker. Name it
-   `hl-book-collector` and use the Hello World template. Open its code editor, replace all
-   the code with the contents of `cloudflare/hl-book-collector/worker.js`, and Deploy.
+4. **Create the Worker shell (once).** Dashboard, Workers & Pages, Create, Worker. Name it
+   `hl-book-collector` and use the Hello World template, then Deploy. Do not paste code: the
+   CI deploy fills in the code (see "Code deploys" below).
 5. **Add the database binding.** Worker, Settings, Bindings, Add, D1 database. The variable
    name must be exactly `DB`. Pick `hl-books`. Save and deploy.
 6. **Add the cron trigger.** Worker, Settings, Triggers, Add Cron Trigger: `*/5 * * * *`
    (every 5 minutes). Confirm it is listed once.
-7. **Confirm the deployed code is the committed code.** Compare
-   `shasum -a 256 cloudflare/hl-book-collector/worker.js` with the hash in `README.md`
-   (a test keeps the README line equal to the file). Then check that the code in the
-   dashboard editor is the same file, with no edits.
+7. **Code deploys: merging is the deploy.** A merged change to
+   `cloudflare/hl-book-collector/worker.js` triggers `.github/workflows/cloudflare-workers.yml`,
+   which runs the tests, uploads the file, reads it back and checks its hash, waits for a run
+   newer than the deploy, and restores the previous code if either check fails. A daily run
+   of the same workflow verifies the deployed code still equals the file. You do not paste
+   or compare code by hand. A hand edit in the dashboard editor is not a way to deploy:
+   the deploy refuses to overwrite code that is not a committed version, and the daily
+   verify fails. The dashboard steps in this section remain only for a cron or binding
+   change (steps 5 and 6).
 
 ### Optional: command line via Nix
 
@@ -44,16 +51,18 @@ tool) is in nixpkgs: run `nix shell nixpkgs#wrangler`, then `wrangler login`. Co
 
 - `wrangler d1 create hl-books` (replaces step 2)
 - `wrangler d1 execute hl-books --remote --file=cloudflare/hl-book-collector/schema.sql` (step 3)
-- `wrangler deploy --dry-run --config cloudflare/hl-book-collector/wrangler.local.toml` (uploads nothing)
-- `wrangler deploy --config cloudflare/hl-book-collector/wrangler.local.toml` (steps 4 to 6; the
-  cron and the `DB` binding come from the file)
+- Do not run `wrangler deploy` for code changes: the CI deploy is the only route (step 7), and
+  a code upload outside it is what the daily verify exists to catch. A cron or binding change
+  can still be made in the dashboard (steps 5 and 6).
 
 ## B. Let the GitHub job read and clean D1
 
-8. **API token.** Create an API token on the account that holds `hl-books`, with ONE
-   permission: Account, D1, Edit (the drain must delete the rows it has published). Direct
-   URL: <https://dash.cloudflare.com/profile/api-tokens>. Dashboard menu labels change, so
-   this file names the target, not the clicks.
+8. **API token.** Create an API token on the account that holds `hl-books`, with two
+   permissions: Account, D1, Edit (the drain must delete the rows it has published) and
+   Account, Workers Scripts, Edit (the CI deploy replaces the Worker's code). If the token
+   already exists, edit it in place and add the second permission: the value is unchanged, so
+   no secret needs pasting again. Direct URL: <https://dash.cloudflare.com/profile/api-tokens>.
+   Dashboard menu labels change, so this file names the target, not the clicks.
 9. **Repository secrets** on the GitHub repository (Settings, Secrets and variables,
    Actions). `HF_TOKEN` already exists (shared with the other drains). `CF_ACCOUNT_ID`
    belongs to the ctx collector's account and is not used here. Add three secrets:
@@ -97,6 +106,6 @@ Dashboard first; the Wrangler command (inside `nix shell nixpkgs#wrangler`) is o
 ## D. Stopping it
 
 Dashboard, `hl-book-collector`, Settings, Triggers: delete the cron trigger. Rows already in
-D1 and files already on Hugging Face stay. Optional with Wrangler: comment out the `crons`
-line in your local copy and run the deploy command again, or run
-`wrangler delete --config cloudflare/hl-book-collector/wrangler.local.toml`.
+D1 and files already on Hugging Face stay. Optional with Wrangler:
+`wrangler delete --config cloudflare/hl-book-collector/wrangler.local.toml` (after that, the
+CI deploy exits 3 because the Worker no longer exists; it never creates one).

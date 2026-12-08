@@ -2,8 +2,8 @@
 # Drain of the order-book Worker: Cloudflare D1 -> a staging folder for Hugging Face (#1103)
 #
 # WHAT THIS IS
-#   The Cloudflare Worker (cloudflare/hl-book-collector/worker.js) stores one D1 row a
-#   minute, key `run_time` (the cron's scheduled time), holding the raw l2Book replies of
+#   The Cloudflare Worker (cloudflare/hl-book-collector/worker.js) stores one D1 row every
+#   5 minutes, key `run_time` (the cron's scheduled time), holding the raw l2Book replies of
 #   every market in the liquid set. This script parses those rows with tested R code and
 #   writes, per UTC day of `run_time`, into a staging folder that scripts/hf_upload_commit.sh
 #   publishes as ONE commit:

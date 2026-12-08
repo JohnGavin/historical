@@ -1,0 +1,7 @@
+# Windows in which the order-book collector (cf-2) is known to have collected nothing, with
+# the reason (one home; read by scripts/check_hl_book_coverage.R). An hour of the gated window
+# that falls in a window below and would otherwise FAIL is reported as KNOWN, not failed.
+# Columns, tab-separated: start_utc (inclusive), end_utc (exclusive), reason. Times are
+# YYYY-MM-DDTHH:MMZ. Every row needs a reason. Add a row only after the public ledger shows
+# the gap; never to silence a failure that has not been explained.
+start_utc	end_utc	reason

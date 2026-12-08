@@ -1,8 +1,8 @@
 // Hyperliquid order-book collector, "Worker 2" of #1103 (Cloudflare Worker, cron trigger).
 //
-// Every minute: read the liquid set L, then fetch `l2Book` (20 levels a side) for every
-// market in L, three times across the minute (two at full precision, one coarse with
-// nSigFigs 4). ALL reply bytes are stored, unparsed, in ONE Cloudflare D1 row keyed by the
+// Every 5 minutes (the cron trigger in wrangler.toml): read the liquid set L, then fetch
+// `l2Book` (20 levels a side) for every market in L, three times across the run (two at full
+// precision, one coarse with nSigFigs 4). ALL reply bytes are stored, unparsed, in ONE Cloudflare D1 row keyed by the
 // cron's scheduled time. Nothing is parsed except the market list. The drain
 // (scripts/drain_hl_l2book_d1.R) reads these rows, parses them with the project's own R
 // code, publishes the day to Hugging Face, and only then deletes the rows.
@@ -18,7 +18,7 @@
 //   read failed) + the D1 write (1) = 4. It is the same on every path, so a run can never
 //   exceed 50 whichever list was used.
 //   15 markets x 3 snapshots + 4 = 49. More than 15 markets: the coarse snapshot goes first
-//   (16 to 23 markets at 2 a minute, 16 x 2 + 4 = 36; 20 x 2 + 4 = 44), then markets (24 or
+//   (16 to 23 markets at 2 a run, 16 x 2 + 4 = 36; 20 x 2 + 4 = 44), then markets (24 or
 //   more keep 23), never a strategy leg while any other market is left.
 //
 // The market list is `trade_set.json` on the public Hugging Face dataset (written weekly).
@@ -39,11 +39,11 @@ const TRADE_SET_URL =
 const SUBREQUEST_LIMIT = 50;
 const SUBREQUEST_OVERHEAD = 2 + 1 + 1; // list read with its redirect, cached-list read, D1 write
 const ERROR_BODY_BYTES = 512;
-// One entry per snapshot in a run (so the snapshot rate a minute is SNAPSHOTS.length).
+// One entry per snapshot in a run (so the snapshots a run is SNAPSHOTS.length).
 // nSigFigs 0 = full precision (the request carries no nSigFigs).
 const SNAPSHOTS = [{ nSigFigs: 0 }, { nSigFigs: 0 }, { nSigFigs: 4 }];
 const MIN_SNAPSHOTS = 2; // below this a market is dropped instead
-const PASS_GAP_MS = 20000; // spacing of the snapshots inside the minute
+const PASS_GAP_MS = 20000; // spacing of the snapshots inside a run
 const PARALLEL = 6; // simultaneous connections allowed per invocation
 const SET_READ_TIMEOUT_MS = 5000;
 // A snapshot of the 2026-11-30 liquid set: the five strategy legs of #1105 and the ten
