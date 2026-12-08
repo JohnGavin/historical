@@ -324,11 +324,22 @@ test("a stalled l2Book request is aborted by a timeout: it becomes status 0, ok 
     signals.push(init.signal);
     const b = JSON.parse(init.body);
     if (b.coin !== "A1") return inner(url, init);
-    // a connection that never answers: only the abort signal ends it
-    return new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+    // a connection that never answers: only the abort signal ends it. AbortSignal.timeout's timer
+    // does not keep the Node event loop alive, so hold the loop open with a ref'd timer until abort.
+    return new Promise((_, reject) => {
+      const keepAlive = setInterval(() => {}, 1000);
+      init.signal?.addEventListener("abort", () => {
+        clearInterval(keepAlive);
+        reject(new Error("aborted"));
+      });
+    });
   };
   h.env.INFO_TIMEOUT_MS = 30;
-  await worker.scheduled(event, h.env, {});
+  try {
+    await worker.scheduled(event, h.env, {});
+  } finally {
+    globalThis.fetch = inner;
+  }
   assert.ok(signals.length > 0 && signals.every((s) => s instanceof AbortSignal), "every l2Book request carries an abort signal");
   assert.equal(h.s.batches.length, 1, "the single D1 write happened");
   const { header } = unframe(h.s.batches[0][0].args[1]);
