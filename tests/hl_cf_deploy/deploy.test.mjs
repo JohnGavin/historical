@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,21 +26,28 @@ const git = (cwd, ...args) =>
   execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd, stdio: "pipe" });
 
 // A scratch repo with worker.js history V1 then V2 for both Workers, and wrangler.toml for the book.
-function makeRepo() {
+function makeRepo(v1 = V1, v2 = V2) {
   const repo = mkdtempSync(join(tmpdir(), "cfdeploy-repo-"));
   git(repo, "init", "-q", "-b", "main");
-  for (const [dir, v] of [["hl-book-collector", V1], ["hl-ctx-collector", V1]]) {
+  for (const [dir, v] of [["hl-book-collector", v1], ["hl-ctx-collector", v1]]) {
     mkdirSync(join(repo, "cloudflare", dir), { recursive: true });
     writeFileSync(join(repo, "cloudflare", dir, "worker.js"), v);
   }
   writeFileSync(join(repo, "cloudflare", "hl-book-collector", "wrangler.toml"), `name = "${NAME}"\nmain = "worker.js"\n`);
   git(repo, "add", "-A");
   git(repo, "commit", "-q", "-m", "v1");
-  for (const dir of ["hl-book-collector", "hl-ctx-collector"]) writeFileSync(join(repo, "cloudflare", dir, "worker.js"), V2);
+  for (const dir of ["hl-book-collector", "hl-ctx-collector"]) writeFileSync(join(repo, "cloudflare", dir, "worker.js"), v2);
   git(repo, "add", "-A");
   git(repo, "commit", "-q", "-m", "v2");
   return repo;
 }
+
+// The read reply of the real API is multipart/form-data: boundary line, a Content-Disposition
+// header (CRLF line ends), a blank line, the file bytes, CRLF, the closing boundary, CRLF.
+// BOUNDARY is the one of the saved real reply (fixtures/multipart_reply.bin).
+const BOUNDARY = "9ff5cbfe3f738aa2a1829f32f406e9698220030bf445d87b85f18c525eb1";
+const multipartReply = (content) =>
+  Buffer.from(`--${BOUNDARY}\r\nContent-Disposition: form-data; name="worker.js"\r\n\r\n${content}\r\n--${BOUNDARY}--\r\n`, "utf8");
 
 // The multipart `worker.js` part of a PUT body.
 function uploadedFile(buf, contentType) {
@@ -71,10 +79,18 @@ async function withApi(cfg, fn) {
       if (req.method === "GET" && url.pathname === `${pre}/workers/scripts`) {
         return json(200, { success: true, result: (cfg.scripts ?? [NAME]).map((id) => ({ id })) });
       }
-      if (req.method === "GET" && url.pathname === `${pre}/workers/scripts/${NAME}`) {
-        if ((cfg.getStatus ?? 200) !== 200) { res.writeHead(cfg.getStatus); return res.end("{}"); }
+      const getScript = req.method === "GET" ? /^\/accounts\/[^/]+\/workers\/scripts\/([^/]+)$/.exec(url.pathname) : null;
+      if (getScript && url.pathname.startsWith(pre)) {
+        const id = getScript[1];
+        if (id !== NAME && !(cfg.others && id in cfg.others)) { res.writeHead(404); return res.end("{}"); }
+        if (id === NAME && (cfg.getStatus ?? 200) !== 200) { res.writeHead(cfg.getStatus); return res.end("{}"); }
+        const content = id === NAME ? state.content : cfg.others[id];
+        if (cfg.multipart) {
+          res.writeHead(200, { "content-type": `multipart/form-data; boundary=${BOUNDARY}` });
+          return res.end(multipartReply(content));
+        }
         res.writeHead(200, { "content-type": "application/javascript" });
-        return res.end(state.content);
+        return res.end(content);
       }
       if (req.method === "PUT" && url.pathname === `${pre}/workers/scripts/${NAME}/content`) {
         state.puts += 1;
@@ -230,15 +246,28 @@ test("exists check: a Worker that cannot be read (404) exits 3, nothing is creat
   });
 });
 
-test("ctx: the Worker is found by listing and must be the only one; none or two exit 3", async () => {
+test("ctx: the Worker is the one whose content is a committed version; none, two or an unreadable one exit 3", async () => {
   const repo = makeRepo();
   const args = ["--worker", "ctx", "--mode", "deploy"];
   await withApi({ content: V1, scripts: [], kv: [] }, async (base, state) => {
-    assert.equal((await run(args, base, repo)).code, 3);
+    assert.equal((await run(args, base, repo)).code, 3); // no script at all
     assert.equal(puts(state).length, 0);
   });
-  await withApi({ content: V1, scripts: [NAME, "another-worker"] }, async (base, state) => {
-    assert.equal((await run(args, base, repo)).code, 3);
+  await withApi({ content: EDITED, scripts: [NAME, "another-worker"], others: { "another-worker": "// unrelated\n" } }, async (base, state) => {
+    const r = await run(args, base, repo);
+    assert.equal(r.code, 3, r.out); // two scripts, none a committed version
+    assert.match(r.out, /found 0 among 2/);
+    assert.equal(puts(state).length, 0);
+  });
+  await withApi({ content: V1, scripts: [NAME, "another-worker"], others: { "another-worker": V2 } }, async (base, state) => {
+    const r = await run(args, base, repo);
+    assert.equal(r.code, 3, r.out); // two scripts, both committed versions
+    assert.match(r.out, /found 2 among 2/);
+    assert.equal(puts(state).length, 0);
+  });
+  await withApi({ content: V1, scripts: [NAME, "another-worker"], others: {} }, async (base, state) => {
+    const r = await run(args, base, repo);
+    assert.equal(r.code, 3, r.out); // the second script cannot be read
     assert.equal(puts(state).length, 0);
   });
   const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
@@ -247,6 +276,104 @@ test("ctx: the Worker is found by listing and must be the only one; none or two 
     assert.equal(r.code, 0, r.out);
     assert.equal(state.content, V2);
     quiet(r.out);
+  });
+});
+
+test("ctx: with an unrelated second Worker on the account, the matching one is resolved (multipart reads)", async () => {
+  const repo = makeRepo();
+  const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  await withApi({ content: V1, multipart: true, scripts: ["another-worker", NAME], others: { "another-worker": "// unrelated\n" }, kv: [`ctx/${tomorrow}/0000`] }, async (base, state) => {
+    const r = await run(["--worker", "ctx", "--mode", "deploy"], base, repo);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(state.content, V2);
+    quiet(r.out);
+  });
+});
+
+test("multipart read: the main module is extracted, so the guard matches, the upload happens and the restore copy is the extracted file", async () => {
+  const repo = makeRepo();
+  await withApi({ content: V1, multipart: true, d1n: 1 }, async (base, state) => {
+    const r = await run(DEPLOY_BOOK, base, repo);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(puts(state).length, 1);
+    assert.equal(state.content, V2);
+    assert.match(r.out, /read-back equals the repo file/);
+    assert.equal(readFileSync(join(r.save, "previous_book.js"), "utf8"), V1);
+    assert.equal(readFileSync(join(r.save, "previous_book.raw")).toString("utf8"), multipartReply(V1).toString("utf8"));
+    quiet(r.out);
+  });
+});
+
+test("multipart read: equal to the repo file is skipped (nothing uploaded)", async () => {
+  const repo = makeRepo();
+  await withApi({ content: V2, multipart: true }, async (base, state) => {
+    const r = await run(DEPLOY_BOOK, base, repo);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /SKIP/);
+    assert.equal(puts(state).length, 0);
+  });
+});
+
+test("multipart read with the wrong content: exit 3 and nothing is uploaded", async () => {
+  const repo = makeRepo();
+  await withApi({ content: EDITED, multipart: true, d1n: 1 }, async (base, state) => {
+    const r = await run(DEPLOY_BOOK, base, repo);
+    assert.equal(r.code, 3, r.out);
+    assert.match(r.out, /nomatch/);
+    assert.equal(puts(state).length, 0);
+    assert.equal(state.content, EDITED);
+  });
+});
+
+test("multipart read: CRLF inside and at the end of the file survive byte for byte", async () => {
+  const crlf1 = "// v1\r\nexport default {};\r\n";
+  const crlf2 = "// v2\r\nexport default { a: 1 };\r\n\r\n";
+  const repo = makeRepo(crlf1, crlf2);
+  await withApi({ content: crlf1, multipart: true, d1n: 1 }, async (base, state) => {
+    const r = await run(DEPLOY_BOOK, base, repo);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(state.content, crlf2);
+    assert.equal(readFileSync(join(r.save, "previous_book.js"), "utf8"), crlf1);
+  });
+});
+
+test("multipart read: a reply that cannot be parsed is exit 3 and nothing is uploaded", async () => {
+  const repo = makeRepo();
+  // a server that answers a multipart Content-Type but a body with no closing boundary
+  const server = http.createServer((req, res) => {
+    req.resume();
+    if (req.method === "GET") {
+      res.writeHead(200, { "content-type": `multipart/form-data; boundary=${BOUNDARY}` });
+      return res.end(`--${BOUNDARY}\r\nContent-Disposition: form-data; name="worker.js"\r\n\r\n${V1}`);
+    }
+    res.writeHead(500); res.end("{}");
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const r = await run(DEPLOY_BOOK, `http://127.0.0.1:${server.address().port}`, repo);
+    assert.equal(r.code, 3, r.out);
+    assert.match(r.out, /could not be parsed/);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test("the real saved reply (fixtures/multipart_reply.bin) is read: its main module is the committed file", async () => {
+  const fx = readFileSync(join(dirname(SCRIPT), "..", "tests", "hl_cf_deploy", "fixtures", "multipart_reply.bin"));
+  const text = fx.toString("utf8");
+  const start = text.indexOf("\r\n\r\n") + 4;
+  const end = text.lastIndexOf(`\r\n--${BOUNDARY}--`);
+  const extracted = text.slice(start, end);
+  assert.equal(createHash("sha256").update(extracted).digest("hex"), "8ab0265be4765a258a46aae612eef4f09d9cbfb559197e6b0071b7d20674d6cf");
+  assert.equal(multipartReply(extracted).toString("utf8"), text); // the fake speaks the real format
+  assert.ok(!/(^|[^A-Za-z])(acct|account)[ _]?id/i.test(text)); // only our own public code
+  const repo = makeRepo(extracted, V2);
+  await withApi({ content: extracted, multipart: true, d1n: 1 }, async (base, state) => {
+    const r = await run(DEPLOY_BOOK, base, repo);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /deployed sha256: 8ab0265be4765a258a46aae612eef4f09d9cbfb559197e6b0071b7d20674d6cf/);
+    assert.equal(readFileSync(join(r.save, "previous_book.raw"), "utf8"), text);
+    assert.equal(state.content, V2);
   });
 });
 

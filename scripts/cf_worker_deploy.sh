@@ -21,9 +21,15 @@
 # Steps:
 #   1 preflight: required variables present and well formed, else exit 3.
 #   2 resolve the Worker: book = `name` in cloudflare/hl-book-collector/wrangler.toml; ctx = the
-#     ONE script on that account (listed; zero or several is exit 3). The name is never printed.
-#   3 read the deployed content (GET .../workers/scripts/<name>, raw text); not 200 is exit 3.
-#     It is saved as previous_<worker>.js in the save folder (the workflow keeps it 7 days).
+#     ONE script on that account whose deployed content hash-equals some committed version of
+#     cloudflare/hl-ctx-collector/worker.js (every script is listed and read; zero or several
+#     matches, or an unreadable script, is exit 3). The name is never printed.
+#   3 read the deployed content (GET .../workers/scripts/<name>); not 200 is exit 3. The API
+#     answers multipart/form-data (one part per module), not raw text: the main module (the part
+#     named worker.js, else the only part) is extracted byte for byte, and EVERY hash, the guard,
+#     the skip-when-equal, the read-back and the restore use the extracted bytes. A reply that
+#     cannot be parsed is exit 3. Saved in the save folder (kept 7 days by the workflow):
+#     previous_<worker>.js (extracted, what a restore uploads) and previous_<worker>.raw (reply).
 #   verify mode: compare sha256 with the repo file: equal 0, differ 1 (a dashboard edit, or a
 #     deploy that did not happen), unreadable 3. Writes nothing.
 #   deploy mode:
@@ -102,6 +108,7 @@ trap 'rm -rf "$WORK"' EXIT
 SAVE_DIR="${CF_SAVE_DIR:-$WORK/saved}"
 mkdir -p "$SAVE_DIR"
 SAVE_FILE="$SAVE_DIR/previous_$WORKER.js"
+SAVE_RAW="$SAVE_DIR/previous_$WORKER.raw"
 
 # The token goes into a header file (mode 600), never into an argument list.
 HDR="$WORK/auth.hdr"
@@ -113,7 +120,7 @@ STATUS=""
 api() {
   local method="$1" path="$2" out="$3"
   shift 3
-  STATUS="$(curl -s --max-time 60 -o "$out" -w '%{http_code}' -X "$method" -H "@$HDR" "$@" "$BASE$path" 2>/dev/null)"
+  STATUS="$(curl -s --max-time 60 -D "$WORK/resp.hdr" -o "$out" -w '%{http_code}' -X "$method" -H "@$HDR" "$@" "$BASE$path" 2>/dev/null)"
   [ -n "$STATUS" ] || STATUS=000
 }
 
@@ -124,38 +131,19 @@ sha() {
 # utc_fmt EPOCH FORMAT (GNU date, else BSD date)
 utc_fmt() { date -u -d "@$1" "+$2" 2>/dev/null || date -u -r "$1" "+$2"; }
 
-# ── 2 resolve the Worker ────────────────────────────────────────────
-if [ "$WORKER" = book ]; then
-  NAME="$(sed -n 's/^name *= *"\([A-Za-z0-9_-]*\)".*/\1/p' "$REPO/cloudflare/hl-book-collector/wrangler.toml" 2>/dev/null | head -n 1)"
-else
-  api GET "/accounts/$CF_ACCOUNT_ID/workers/scripts" "$WORK/list.json"
-  if [ "$STATUS" != 200 ]; then
-    echo "INDETERMINATE: listing the Workers failed (HTTP $STATUS)" >&2
-    exit 3
-  fi
-  count="$(jq -r '.result | length' "$WORK/list.json" 2>/dev/null)"
-  if [ "$count" != 1 ]; then
-    echo "INDETERMINATE: expected exactly one Worker on the account, found ${count:-an unreadable list}" >&2
-    exit 3
-  fi
-  NAME="$(jq -r '.result[0].id' "$WORK/list.json" 2>/dev/null)"
-fi
-case "$NAME" in
-  "" | null | *[!0-9A-Za-z_-]*) echo "INDETERMINATE: the Worker name could not be resolved" >&2; exit 3 ;;
-esac
-SP="/accounts/$CF_ACCOUNT_ID/workers/scripts/$NAME"
+command -v python3 >/dev/null 2>&1 || { echo "INDETERMINATE: python3 is not installed" >&2; exit 3; }
+EXTRACT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/cf_extract_main_module.py"
+[ -f "$EXTRACT" ] || { echo "INDETERMINATE: cf_extract_main_module.py is missing" >&2; exit 3; }
 
-# ── 3 read the deployed content ─────────────────────────────────────
-api GET "$SP" "$SAVE_FILE"
-echo "read deployed content: HTTP $STATUS"
-if [ "$STATUS" != 200 ]; then
-  echo "INDETERMINATE: the Worker does not exist or cannot be read (nothing is created or changed)" >&2
-  exit 3
-fi
-PREV_HASH="$(sha < "$SAVE_FILE")"
-REPO_HASH="$(sha < "$FILE")"
-echo "deployed sha256: $PREV_HASH"
-echo "repo file sha256: $REPO_HASH"
+# read_content PATH RAW OUT: GET the Worker; RAW gets the reply, OUT the main module's bytes
+# (the reply is multipart/form-data). Returns 0, 3 (HTTP status not 200; STATUS has it) or 4
+# (the reply cannot be parsed).
+read_content() {
+  api GET "$1" "$2"
+  [ "$STATUS" = 200 ] || return 3
+  python3 -I "$EXTRACT" "$2" "$WORK/resp.hdr" "$3" 2>/dev/null || return 4
+  return 0
+}
 
 # Whether a sha256 equals some committed version of the repo file: match | nomatch | unknown.
 history_state() {
@@ -171,6 +159,67 @@ history_state() {
   done
   echo nomatch
 }
+
+# ── 2 resolve the Worker ────────────────────────────────────────────
+if [ "$WORKER" = book ]; then
+  NAME="$(sed -n 's/^name *= *"\([A-Za-z0-9_-]*\)".*/\1/p' "$REPO/cloudflare/hl-book-collector/wrangler.toml" 2>/dev/null | head -n 1)"
+else
+  api GET "/accounts/$CF_ACCOUNT_ID/workers/scripts" "$WORK/list.json"
+  if [ "$STATUS" != 200 ]; then
+    echo "INDETERMINATE: listing the Workers failed (HTTP $STATUS)" >&2
+    exit 3
+  fi
+  IDS="$(jq -r '.result[].id' "$WORK/list.json" 2>/dev/null)" || { echo "INDETERMINATE: the Worker list is unreadable" >&2; exit 3; }
+  NAME=""
+  matches=0
+  total=0
+  for id in $IDS; do
+    case "$id" in
+      "" | null | *[!0-9A-Za-z_-]*) echo "INDETERMINATE: a Worker name has characters outside [0-9A-Za-z_-]" >&2; exit 3 ;;
+    esac
+    total=$((total + 1))
+    read_content "/accounts/$CF_ACCOUNT_ID/workers/scripts/$id" "$WORK/cand.raw" "$WORK/cand.js"
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+      echo "INDETERMINATE: a Worker on the account could not be read or parsed (rc $rc, HTTP $STATUS)" >&2
+      exit 3
+    fi
+    hs="$(history_state "$(sha < "$WORK/cand.js")")"
+    if [ "$hs" = unknown ]; then
+      echo "INDETERMINATE: the git history of $REL cannot be read (shallow clone?)" >&2
+      exit 3
+    fi
+    if [ "$hs" = match ]; then
+      matches=$((matches + 1))
+      NAME="$id"
+    fi
+  done
+  if [ "$matches" != 1 ]; then
+    echo "INDETERMINATE: expected exactly one Worker whose content is a committed version of $REL, found $matches among $total" >&2
+    exit 3
+  fi
+fi
+case "$NAME" in
+  "" | null | *[!0-9A-Za-z_-]*) echo "INDETERMINATE: the Worker name could not be resolved" >&2; exit 3 ;;
+esac
+SP="/accounts/$CF_ACCOUNT_ID/workers/scripts/$NAME"
+
+# ── 3 read the deployed content ─────────────────────────────────────
+read_content "$SP" "$SAVE_RAW" "$SAVE_FILE"
+rc=$?
+echo "read deployed content: HTTP $STATUS"
+if [ "$rc" -eq 3 ]; then
+  echo "INDETERMINATE: the Worker does not exist or cannot be read (nothing is created or changed)" >&2
+  exit 3
+fi
+if [ "$rc" -ne 0 ]; then
+  echo "INDETERMINATE: the read reply could not be parsed; nothing uploaded" >&2
+  exit 3
+fi
+PREV_HASH="$(sha < "$SAVE_FILE")"
+REPO_HASH="$(sha < "$FILE")"
+echo "deployed sha256: $PREV_HASH"
+echo "repo file sha256: $REPO_HASH"
 
 if [ "$MODE" = verify ]; then
   if [ "$PREV_HASH" = "$REPO_HASH" ]; then
@@ -207,12 +256,14 @@ put_content() {
 RB_HASH=""
 # readback: sets RB_HASH; returns 0, or 3 when the content could not be read.
 readback() {
-  api GET "$SP" "$WORK/rb.raw"
-  if [ "$STATUS" != 200 ]; then
-    echo "read-back: HTTP $STATUS"
+  local rrc
+  read_content "$SP" "$WORK/rb.raw" "$WORK/rb.js"
+  rrc=$?
+  if [ "$rrc" -ne 0 ]; then
+    echo "read-back: HTTP $STATUS (rc $rrc)"
     return 3
   fi
-  RB_HASH="$(sha < "$WORK/rb.raw")"
+  RB_HASH="$(sha < "$WORK/rb.js")"
   return 0
 }
 
