@@ -68,7 +68,7 @@ about 20 MB a day before deletion against 500 MB a database.
 
 ## Committed file hash
 
-sha256 of `worker.js`: `11548435331f397341d764db7eae5036dd77ba99b065757dbd2ec2084c92ee33`
+sha256 of `worker.js`: `3ed7ad78ef72037c4675841e3fb77067ebc5fcd8f7b85f47b7530493df3413bc`
 
 Recompute after any edit (macOS; on Linux use `sha256sum`) and update the line above:
 

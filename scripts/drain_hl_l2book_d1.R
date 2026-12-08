@@ -766,7 +766,15 @@ hl_book_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_book_")
         }
       }
     }
-    n_fail <- n_fail + r$unreadable + r$corrupt
+    # A reply that returned HTTP 200 but that the parser refuses is a failure to be SEEN (the raw
+    # text is preserved above, so nothing is lost and publication goes on). Measured 2026-12-08
+    # over the public ledger: 0 of ~30000 replies in 4 days (712 runs), so the threshold is 0:
+    # any refused reply means the reply shape changed (or the parser has a bug) and needs a look.
+    # HTTP failures (429, timeouts) carry no body and are covered by the coverage check.
+    if (r$unparsed > 0L) {
+      cli::cli_alert_danger("{d}: {r$unparsed} reply(ies) returned HTTP 200 but were refused by the parser; raw text preserved")
+    }
+    n_fail <- n_fail + r$unreadable + r$corrupt + r$unparsed
     if (length(new_runs) == 0L) {
       rows[[d]] <- as.data.frame(r)
       next
@@ -821,7 +829,14 @@ hl_book_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_book_")
   }
 
   # The buffer alert: the rows are deleted only after publication, so a stuck drain shows here.
-  bytes <- tryCatch(client$d1_bytes(), error = function(e) NA_real_)
+  # A failed size query is "could not check", never "under the limit": it is undecided (exit 3
+  # unless a failure already makes it 1), and the staging above is kept.
+  bytes <- tryCatch(client$d1_bytes(), error = function(e) {
+    why <- sprintf("the D1 buffer size could not be read (%s)", conditionMessage(e))
+    undecided <<- c(undecided, why)
+    cli::cli_alert_danger("{why}")
+    NA_real_
+  })
   if (!is.na(bytes) && bytes > alert_bytes) {
     n_fail <- n_fail + 1L
     cli::cli_alert_danger("D1 holds {round(bytes / 1e6)} MB of run rows (alert at {round(alert_bytes / 1e6)} MB)")
@@ -973,7 +988,7 @@ HL_BOOK_STAGE_MARKER <- ".hl_book_stage"
   if (is.null(res)) return(3L)
   if (nrow(res$days) > 0L) print(res$days, row.names = FALSE)
   cli::cli_alert_info("{length(res$staged)} file{?s} staged under {.file {out_dir}}")
-  if (res$status == 1L) message("FAIL: a run could not be read or was corrupt, a day's files disagree, a merge guard failed, or the D1 buffer is over its alert size")
+  if (res$status == 1L) message("FAIL: a run could not be read or was corrupt, a reply was refused by the parser (HTTP 200; raw text kept), a day's files disagree, a merge guard failed, or the D1 buffer is over its alert size")
   if (res$status == 1L && length(res$undecided) > 0L) message("INDETERMINATE as well: ", paste(res$undecided, collapse = "; "))
   if (res$status == 3L) message("INDETERMINATE: ", paste(res$undecided, collapse = "; "))
   res$status

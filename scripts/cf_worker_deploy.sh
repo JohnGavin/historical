@@ -23,13 +23,19 @@
 #   2 resolve the Worker: book = `name` in cloudflare/hl-book-collector/wrangler.toml; ctx = the
 #     ONE script on that account whose deployed content hash-equals some committed version of
 #     cloudflare/hl-ctx-collector/worker.js (every script is listed and read; zero or several
-#     matches, or an unreadable script, is exit 3). The name is never printed.
+#     matches, or an unreadable script, is exit 3). A script whose reply is well-formed
+#     multipart with no identifiable main module is skipped as a non-match. The name is never
+#     printed. Because ctx is found by content, a ctx Worker edited in the dashboard matches no
+#     committed version: verify then ends exit 3 ("expected exactly one Worker"), not 1.
 #   3 read the deployed content (GET .../workers/scripts/<name>); not 200 is exit 3. The API
 #     answers multipart/form-data (one part per module), not raw text: the main module (the part
 #     named worker.js, else the only part) is extracted byte for byte, and EVERY hash, the guard,
 #     the skip-when-equal, the read-back and the restore use the extracted bytes. A reply that
 #     cannot be parsed is exit 3. Saved in the save folder (kept 7 days by the workflow):
-#     previous_<worker>.js (extracted, what a restore uploads) and previous_<worker>.raw (reply).
+#     previous_<worker>.js (extracted, what a restore uploads) and previous_<worker>.raw (reply),
+#     and ONLY when the content hash-equals a committed version of the file (anything else is
+#     deleted from the save folder; the log keeps just its hash), so an artifact never carries
+#     unknown content.
 #   verify mode: compare sha256 with the repo file: equal 0, differ 1 (a dashboard edit, or a
 #     deploy that did not happen), unreadable 3. Writes nothing.
 #   deploy mode:
@@ -37,13 +43,17 @@
 #   5 guard: the deployed content must hash-equal SOME committed version of the repo file
 #     (git history; a shallow clone cannot answer). Matches none (a dashboard edit, another
 #     Worker's code) is exit 3 and NOTHING is uploaded.
-#   6 upload the repo file (multipart: metadata {"main_module":"worker.js"} + the file).
+#   6 upload the repo file (multipart: metadata {"main_module":"worker.js"} + the file). Book:
+#     the collector string the liveness query looks for is read from the repo file
+#     (`collector: "cf-N"` in worker.js, one home); not found is exit 3 BEFORE any upload.
 #   7 read back and compare sha256 with the repo file. Differs: restore the saved content, read
 #     back again, exit 1 (a `DESTRUCTIVE:` line is logged with hashes only).
 #   8 liveness: poll up to LIVENESS_TIMEOUT_S for a run slot newer than the deploy (book: a D1
-#     row of collector cf-2; ctx: a KV key ctx/<day>/<HHMM>). A hit is latched, so the drain
-#     deleting the row afterwards cannot turn a pass into a fail. None: restore, exit 1. Only
-#     failed queries: exit 3. This also catches a lost cron trigger.
+#     row of the collector string read from worker.js; ctx: a KV key ctx/<day>/<HHMM>). A hit
+#     is latched, so the drain deleting the row afterwards cannot turn a pass into a fail. Only
+#     the FINAL poll answers "none": an early "no new slot yet" (a 5-minute cron may not have
+#     fired) counts for nothing, so the final poll answering none restores and exits 1, and a
+#     final poll that failed is exit 3 with nothing restored. This also catches a lost cron.
 #
 # Output: only HTTP status codes and sha256 hashes (no account id, Worker name, host or token).
 # Exit status: 0 PASS (or skipped as equal) | 1 FAIL | 2 usage | 3 INDETERMINATE.
@@ -136,13 +146,17 @@ EXTRACT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/cf_extract_main_module.py
 [ -f "$EXTRACT" ] || { echo "INDETERMINATE: cf_extract_main_module.py is missing" >&2; exit 3; }
 
 # read_content PATH RAW OUT: GET the Worker; RAW gets the reply, OUT the main module's bytes
-# (the reply is multipart/form-data). Returns 0, 3 (HTTP status not 200; STATUS has it) or 4
-# (the reply cannot be parsed).
+# (the reply is multipart/form-data). Returns 0, 3 (HTTP status not 200; STATUS has it), 4 (the
+# reply cannot be parsed) or 5 (well-formed multipart with no identifiable main module).
 read_content() {
+  local prc
   api GET "$1" "$2"
   [ "$STATUS" = 200 ] || return 3
-  python3 -I "$EXTRACT" "$2" "$WORK/resp.hdr" "$3" 2>/dev/null || return 4
-  return 0
+  python3 -I "$EXTRACT" "$2" "$WORK/resp.hdr" "$3" 2>/dev/null
+  prc=$?
+  [ "$prc" -eq 0 ] && return 0
+  [ "$prc" -eq 3 ] && return 5
+  return 4
 }
 
 # Whether a sha256 equals some committed version of the repo file: match | nomatch | unknown.
@@ -180,6 +194,7 @@ else
     total=$((total + 1))
     read_content "/accounts/$CF_ACCOUNT_ID/workers/scripts/$id" "$WORK/cand.raw" "$WORK/cand.js"
     rc=$?
+    if [ "$rc" -eq 5 ]; then continue; fi # several modules, no main one: cannot match, not ours
     if [ "$rc" -ne 0 ]; then
       echo "INDETERMINATE: a Worker on the account could not be read or parsed (rc $rc, HTTP $STATUS)" >&2
       exit 3
@@ -221,12 +236,20 @@ REPO_HASH="$(sha < "$FILE")"
 echo "deployed sha256: $PREV_HASH"
 echo "repo file sha256: $REPO_HASH"
 
+# Content that is not a committed version never leaves this run (the workflow publishes the save
+# folder as an artifact in a public repo): delete it and keep only the hash in the log.
+STATE="$(history_state "$PREV_HASH")"
+if [ "$STATE" != match ]; then
+  rm -f "$SAVE_FILE" "$SAVE_RAW"
+  echo "the deployed content is not a committed version ($STATE): not kept in the save folder"
+fi
+
 if [ "$MODE" = verify ]; then
   if [ "$PREV_HASH" = "$REPO_HASH" ]; then
     echo "PASS: the deployed Worker equals the repo file"
     exit 0
   fi
-  echo "FAIL: the deployed Worker differs from the repo file ($(history_state "$PREV_HASH") against committed versions)"
+  echo "FAIL: the deployed Worker differs from the repo file ($STATE against committed versions)"
   exit 1
 fi
 
@@ -237,10 +260,18 @@ if [ "$PREV_HASH" = "$REPO_HASH" ]; then
 fi
 
 # ── 5 guard ─────────────────────────────────────────────────────────
-STATE="$(history_state "$PREV_HASH")"
 if [ "$STATE" != match ]; then
   echo "INDETERMINATE: the deployed content is not a committed version of $REL ($STATE); nothing uploaded" >&2
   exit 3
+fi
+
+# Book: the collector string the rows carry is read from the file being uploaded (one home).
+COLLECTOR=""
+if [ "$WORKER" = book ]; then
+  COLLECTOR="$(sed -n 's/^[[:space:]]*collector:[[:space:]]*"\(cf-[0-9A-Za-z._-]*\)".*/\1/p' "$FILE" | head -n 1)"
+  case "$COLLECTOR" in
+    "" | *[!0-9A-Za-z._-]*) echo "INDETERMINATE: no collector string (collector: \"cf-N\") found in $REL; nothing uploaded" >&2; exit 3 ;;
+  esac
 fi
 
 DEPLOY_EPOCH="$(date -u +%s)"
@@ -302,7 +333,7 @@ echo "read-back equals the repo file"
 live_check() {
   local body n days day names s
   if [ "$WORKER" = book ]; then
-    body="$(jq -n --arg t "$DEPLOY_ISO" '{sql: "SELECT COUNT(*) AS n FROM runs WHERE run_time > ? AND body LIKE ?", params: [$t, "{\"format\":\"hl-l2book-v1\",\"collector\":\"cf-2\"%"]}')"
+    body="$(jq -n --arg t "$DEPLOY_ISO" --arg c "$COLLECTOR" '{sql: "SELECT COUNT(*) AS n FROM runs WHERE run_time > ? AND body LIKE ?", params: [$t, ("{\"format\":\"hl-l2book-v1\",\"collector\":\"" + $c + "\"%")]}')"
     api POST "/accounts/$CF_ACCOUNT_ID/d1/database/$CF_D1_DATABASE_ID/query" "$WORK/live.json" \
       -H 'content-type: application/json' --data-binary "$body"
     [ "$STATUS" = 200 ] || return 3
@@ -328,13 +359,13 @@ live_check() {
 }
 
 deadline=$(( $(date +%s) + LIVENESS_TIMEOUT_S ))
-answered=0
 found=0
+last=3
 while :; do
   live_check
   rc=$?
+  last=$rc
   if [ "$rc" -eq 0 ]; then found=1; break; fi
-  if [ "$rc" -eq 1 ]; then answered=1; fi
   [ "$(date +%s)" -lt "$deadline" ] || break
   sleep "$LIVENESS_INTERVAL_S"
 done
@@ -342,7 +373,7 @@ if [ "$found" -eq 1 ]; then
   echo "PASS: a run slot newer than the deploy exists"
   exit 0
 fi
-if [ "$answered" -eq 1 ]; then
+if [ "$last" -eq 1 ]; then # only the final poll, made at or after the deadline, answers "none"
   RB_HASH="$REPO_HASH"
   restore "no run slot newer than the deploy within ${LIVENESS_TIMEOUT_S}s"
   echo "FAIL: no new run after the upload; the previous content was restored"

@@ -45,6 +45,16 @@ test_that("the job cannot overlap itself, stays inside the 6 hour limit and keep
   expect_identical(art$`if`, "always()")
 })
 
+test_that("the fetcher's offline cap is lower than the job timeout, so an outage ends in the fetcher's exit 3 (roborev 16381)", {
+  fetch <- .wf1_runs()[grep("fetch_hyperliquid.R", .wf1_runs())[1]]
+  code <- grep("^\\s*#", strsplit(fetch, "\n")[[1]], value = TRUE, invert = TRUE)   # a comment is not a flag
+  fetch <- paste(code, collapse = "\n")
+  m <- regmatches(fetch, regexpr("--max-offline-min=[0-9]+", fetch))
+  expect_length(m, 1L)
+  cap <- as.numeric(sub("--max-offline-min=", "", m, fixed = TRUE))
+  expect_lt(cap, .wf1()$jobs$`one-minute`$`timeout-minutes`)
+})
+
 test_that("the steps run in the order that makes the trade-set gate and the merge mean something", {
   runs <- .wf1_runs()
   at <- function(pat) grep(pat, runs)[1]

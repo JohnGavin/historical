@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -18,8 +18,9 @@ const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "script
 const ACCOUNT = "acct0123456789abcdef";
 const TOKEN = "tok-SECRET-0123456789";
 const NAME = "stub-worker-name";
-const V1 = "// version one\nexport default { async scheduled() {} };\n";
-const V2 = "// version two\nexport default { async scheduled() { /* new */ } };\n";
+// worker.js carries the collector string the book's liveness query looks for (one home).
+const V1 = '// version one\nconst row = {\n  collector: "cf-2",\n};\nexport default { async scheduled() {} };\n';
+const V2 = '// version two\nconst row = {\n  collector: "cf-2",\n};\nexport default { async scheduled() { /* new */ } };\n';
 const EDITED = "// edited in the dashboard\n";
 
 const git = (cwd, ...args) =>
@@ -82,9 +83,15 @@ async function withApi(cfg, fn) {
       const getScript = req.method === "GET" ? /^\/accounts\/[^/]+\/workers\/scripts\/([^/]+)$/.exec(url.pathname) : null;
       if (getScript && url.pathname.startsWith(pre)) {
         const id = getScript[1];
-        if (id !== NAME && !(cfg.others && id in cfg.others)) { res.writeHead(404); return res.end("{}"); }
+        if (id !== NAME && !(cfg.others && id in cfg.others) && !(cfg.multiModule && id in cfg.multiModule)) { res.writeHead(404); return res.end("{}"); }
         if (id === NAME && (cfg.getStatus ?? 200) !== 200) { res.writeHead(cfg.getStatus); return res.end("{}"); }
-        const content = id === NAME ? state.content : cfg.others[id];
+        const content = id === NAME ? state.content : cfg.others?.[id];
+        const modules = id === NAME ? cfg.multiTarget : cfg.multiModule?.[id]; // [[name, text], ...]
+        if (modules) {
+          const body = modules.map(([n, t]) => `--${BOUNDARY}\r\nContent-Disposition: form-data; name="${n}"\r\n\r\n${t}\r\n`).join("") + `--${BOUNDARY}--\r\n`;
+          res.writeHead(200, { "content-type": `multipart/form-data; boundary=${BOUNDARY}` });
+          return res.end(body);
+        }
         if (cfg.multipart) {
           res.writeHead(200, { "content-type": `multipart/form-data; boundary=${BOUNDARY}` });
           return res.end(multipartReply(content));
@@ -102,8 +109,12 @@ async function withApi(cfg, fn) {
         return json(200, { success: true });
       }
       if (req.method === "POST" && url.pathname.startsWith(`${pre}/d1/database/`) && url.pathname.endsWith("/query")) {
-        if ((cfg.d1Status ?? 200) !== 200) { res.writeHead(cfg.d1Status); return res.end("{}"); }
-        return json(200, { success: true, result: [{ success: true, results: [{ n: cfg.d1n ?? 0 }] }] });
+        state.d1Queries = (state.d1Queries ?? 0) + 1;
+        // d1First: the FIRST query answers "no new row" (200), every later one fails with this status
+        if (cfg.d1First !== undefined && state.d1Queries > 1) { res.writeHead(cfg.d1First); return res.end("{}"); }
+        if (cfg.d1First === undefined && (cfg.d1Status ?? 200) !== 200) { res.writeHead(cfg.d1Status); return res.end("{}"); }
+        state.liveBody = body.toString("utf8");
+        return json(200, { success: true, result: [{ success: true, results: [{ n: cfg.d1First !== undefined ? 0 : (cfg.d1n ?? 0) }] }] });
       }
       if (req.method === "GET" && url.pathname.includes("/storage/kv/namespaces/") && url.pathname.endsWith("/keys")) {
         return json(200, { success: true, result: (cfg.kv ?? []).map((name) => ({ name })) });
@@ -326,8 +337,8 @@ test("multipart read with the wrong content: exit 3 and nothing is uploaded", as
 });
 
 test("multipart read: CRLF inside and at the end of the file survive byte for byte", async () => {
-  const crlf1 = "// v1\r\nexport default {};\r\n";
-  const crlf2 = "// v2\r\nexport default { a: 1 };\r\n\r\n";
+  const crlf1 = '// v1\r\n  collector: "cf-2",\r\nexport default {};\r\n';
+  const crlf2 = '// v2\r\n  collector: "cf-2",\r\nexport default { a: 1 };\r\n\r\n';
   const repo = makeRepo(crlf1, crlf2);
   await withApi({ content: crlf1, multipart: true, d1n: 1 }, async (base, state) => {
     const r = await run(DEPLOY_BOOK, base, repo);
@@ -426,5 +437,92 @@ test("a shallow clone cannot answer the guard: exit 3, nothing uploaded", async 
     const r = await run(DEPLOY_BOOK, base, join(shallow, "r"));
     assert.equal(r.code, 3, r.out);
     assert.equal(puts(state).length, 0);
+  });
+});
+
+// ── review fixes (roborev 16778, 16831) ─────────────────────────────
+
+test("liveness: an early 'no new row' followed by failing queries is INDETERMINATE (3), not a restore", async () => {
+  const repo = makeRepo();
+  await withApi({ content: V1, d1First: 500 }, async (base, state) => {
+    const r = await run(DEPLOY_BOOK, base, repo);
+    assert.equal(r.code, 3, r.out);
+    assert.ok(state.d1Queries >= 2, "the later queries were made");
+    assert.equal(puts(state).length, 1, "only the upload: nothing was restored");
+    assert.equal(state.content, V2);
+    assert.ok(!/DESTRUCTIVE/.test(r.out));
+  });
+});
+
+test("liveness: the collector string asked for is the one in the uploaded worker.js, not a constant", async () => {
+  const v1 = '// v1\n  collector: "cf-2",\n';
+  const v2 = '// v2\n  collector: "cf-7",\n';
+  const repo = makeRepo(v1, v2);
+  await withApi({ content: v1, d1n: 1 }, async (base, state) => {
+    const r = await run(DEPLOY_BOOK, base, repo);
+    assert.equal(r.code, 0, r.out);
+    const sql = JSON.parse(state.liveBody);
+    assert.ok(sql.params[1].includes('"collector":"cf-7"'), state.liveBody);
+    assert.ok(!sql.params[1].includes("cf-2"));
+  });
+});
+
+test("a worker.js with no collector string is exit 3 before any upload", async () => {
+  const v1 = "// v1\nexport default {};\n";
+  const v2 = "// v2\nexport default {};\n";
+  const repo = makeRepo(v1, v2);
+  await withApi({ content: v1, d1n: 1 }, async (base, state) => {
+    const r = await run(DEPLOY_BOOK, base, repo);
+    assert.equal(r.code, 3, r.out);
+    assert.match(r.out, /no collector string/);
+    assert.equal(puts(state).length, 0);
+  });
+});
+
+test("artifact: content that is not a committed version is never left in the save folder (verify and deploy)", async () => {
+  const repo = makeRepo();
+  for (const mode of ["verify", "deploy"]) {
+    await withApi({ content: EDITED, multipart: true }, async (base) => {
+      const r = await run(["--worker", "book", "--mode", mode], base, repo);
+      assert.ok(r.code === 1 || r.code === 3, r.out);
+      assert.deepEqual(readdirSync(r.save), [], `${mode}: the save folder must be empty`);
+      assert.match(r.out, /not kept in the save folder/);
+    });
+  }
+  // a committed version IS kept (the recovery trail)
+  await withApi({ content: V1, multipart: true }, async (base) => {
+    const r = await run(["--worker", "book", "--mode", "verify"], base, repo);
+    assert.equal(r.code, 1, r.out);
+    assert.equal(readFileSync(join(r.save, "previous_book.js"), "utf8"), V1);
+  });
+});
+
+test("ctx: an unrelated Worker with several modules and no worker.js is skipped, the matching one still resolves", async () => {
+  const repo = makeRepo();
+  const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const multiModule = { "another-worker": [["index.js", "// a\n"], ["helper.js", "// b\n"]] };
+  await withApi({ content: V1, multipart: true, scripts: ["another-worker", NAME], multiModule, kv: [`ctx/${tomorrow}/0000`] }, async (base, state) => {
+    const r = await run(["--worker", "ctx", "--mode", "deploy"], base, repo);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(state.content, V2);
+  });
+});
+
+test("a Worker we are about to change must still be read strictly: several modules and no worker.js is exit 3", async () => {
+  const repo = makeRepo();
+  await withApi({ content: V1, multiTarget: [["index.js", "// a\n"], ["helper.js", "// b\n"]], d1n: 1 }, async (base, state) => {
+    const r = await run(DEPLOY_BOOK, base, repo);
+    assert.equal(r.code, 3, r.out);
+    assert.equal(puts(state).length, 0);
+  });
+});
+
+test("ctx verify after a dashboard edit: INDETERMINATE (3), documented, and nothing is written", async () => {
+  const repo = makeRepo();
+  await withApi({ content: EDITED, scripts: [NAME] }, async (base, state) => {
+    const r = await run(["--worker", "ctx", "--mode", "verify"], base, repo);
+    assert.equal(r.code, 3, r.out);
+    assert.match(r.out, /expected exactly one Worker/);
+    assert.equal(state.requests.filter((q) => q.method !== "GET").length, 0);
   });
 });

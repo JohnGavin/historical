@@ -14,6 +14,5 @@ test_that("the Worker's node tests pass (exchange list, key, framing, 429, marke
   out <- suppressWarnings(system2(node, c("--test", shQuote(test_file)), stdout = TRUE, stderr = TRUE))
   status <- attr(out, "status") %||% 0L
   expect_equal(status, 0L, info = paste(out, collapse = "\n"))
-  expect_match(paste(out, collapse = "\n"), "pass 13", fixed = TRUE)  # all 13 ran, none cancelled
-  expect_match(paste(out, collapse = "\n"), "fail 0", fixed = TRUE)
+  expect_node_summary(out)   # "fail 0" and a pass count above 0, parsed (the count is not hard-coded)
 })
