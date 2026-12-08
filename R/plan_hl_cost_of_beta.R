@@ -14,6 +14,32 @@ source(here::here("R/hl_cob_inputs.R"))
 source(here::here("R/hl_cob_table.R"))
 source(here::here("R/hl_t0_inputs.R"))
 
+# TRUE only for the error of a MISSING object at the URL: an HTTP 404 status (as "HTTP 404"
+# or "404 (Not Found)") or DuckDB's "No files found that match". A bare "404" inside another
+# number, or a generic "not found" (a missing extension or symbol), is NOT a missing table.
+.hl_cob_is_not_published <- function(reason) {
+  !is.na(reason) && grepl("HTTP 404\\b|\\b404 \\(Not Found\\)|\\b404 Not Found|No files found that match",
+                          reason)
+}
+
+# The Hugging Face dataset revision (commit SHA) from the repo's API reply. Anything but a
+# 40-hex SHA aborts: a refresh signal that cannot be read must not look like "no change".
+.hl_cob_parse_hf_sha <- function(text) {
+  sha <- tryCatch(jsonlite::fromJSON(text, simplifyVector = FALSE)[["sha"]], error = function(e) NULL)
+  if (!is.character(sha) || length(sha) != 1L || !grepl("^[0-9a-f]{40}$", sha)) {
+    cli::cli_abort(c("x" = "The Hugging Face reply has no 40-character revision (sha)."))
+  }
+  sha
+}
+
+# The revision the five Hugging Face-backed targets depend on. This target has the "always"
+# cue (one small request per tar_make()); the five rebuild only when the dataset has a new
+# commit, so new bars, funding or a first perp_dex_params are read, and an unchanged dataset
+# costs nothing. A failed request aborts the build rather than serving stale data.
+.hl_cob_hf_revision <- function(repo = .HL_COB_HF_REPO) {
+  .hl_cob_parse_hf_sha(.hl_get_text(paste0("https://huggingface.co/api/datasets/", repo)))
+}
+
 # A read that may legitimately find nothing (a table not published yet): returns the data
 # frame, or NULL with the stated reason. Only a missing object is "nothing"; any other
 # failure is rethrown.
@@ -22,7 +48,7 @@ source(here::here("R/hl_t0_inputs.R"))
     list(data = dplyr::collect(duckplyr::read_parquet_duckdb(url)), reason = NA_character_),
     error = function(e) list(data = NULL, reason = conditionMessage(e))
   )
-  if (is.null(out$data) && !grepl("404|No files found|does not exist|not found", out$reason, ignore.case = TRUE)) {
+  if (is.null(out$data) && !.hl_cob_is_not_published(out$reason)) {
     cli::cli_abort(c("x" = "Reading {.url {url}} failed for a reason other than 'not published'.",
                      "i" = out$reason))
   }
@@ -34,7 +60,8 @@ source(here::here("R/hl_t0_inputs.R"))
 .hl_cob_fetch_raw_ctx <- function(today = as.Date(Sys.time(), tz = "UTC"), back = 3L) {
   attempts <- character()
   for (d in as.character(today - 0:back)) {
-    url <- sprintf("https://huggingface.co/datasets/JohnGavin/finance-data/resolve/main/hyperliquid/raw/ctx_poll/date=%s/cf-1.jsonl.gz", d)
+    url <- sprintf("https://huggingface.co/datasets/%s/resolve/main/hyperliquid/raw/ctx_poll/date=%s/cf-1.jsonl.gz",
+                   .HL_COB_HF_REPO, d)
     f <- tempfile(fileext = ".jsonl.gz")
     res <- tryCatch({
       utils::download.file(url, f, quiet = TRUE, mode = "wb")
@@ -95,17 +122,23 @@ plan_hl_cost_of_beta <- function() {
     targets::tar_target(hl_cob_config_files, hl_cob_config_paths(), format = "file"),
     targets::tar_target(hl_cob_config, hl_cob_read_config(stats::setNames(hl_cob_config_files,
                                                                          names(HL_COB_CONFIG_FILES)))),
+    # The revision of the Hugging Face dataset: the five reads below name it, so they refresh
+    # when (and only when) it changes (see .hl_cob_hf_revision()).
+    targets::tar_target(hl_cob_hf_rev, .hl_cob_hf_revision(), cue = targets::tar_cue(mode = "always")),
     targets::tar_target(hl_cob_daily, {
+      hl_cob_hf_rev
       dplyr::collect(duckplyr::read_parquet_duckdb(paste0(.HL_COB_HF_BASE, "/perp_daily.parquet"))) |>
         dplyr::select(dex, coin, date, close, volume_base, traded)
     }),
     targets::tar_target(hl_cob_markets, {
+      hl_cob_hf_rev
       dplyr::collect(duckplyr::read_parquet_duckdb(paste0(.HL_COB_HF_BASE, "/perp_markets.parquet"))) |>
         dplyr::select(dex, coin, is_delisted)
     }),
     targets::tar_target(hl_cob_set, hl_liquid_set(hl_cob_daily, hl_cob_markets)),
     targets::tar_target(hl_cob_missing_legs, hl_liquid_set_missing_legs(hl_cob_set, hl_cob_daily, hl_cob_markets)),
     targets::tar_target(hl_cob_funding_raw, {
+      hl_cob_hf_rev
       coins <- hl_cob_set$coin
       dplyr::collect(
         duckplyr::read_parquet_duckdb(paste0(.HL_COB_HF_BASE, "/perp_funding.parquet")) |>
@@ -114,6 +147,7 @@ plan_hl_cost_of_beta <- function() {
       )
     }, tidy_eval = FALSE),
     targets::tar_target(hl_cob_ctx_raw, {
+      hl_cob_hf_rev
       coins <- hl_cob_set$coin
       dplyr::collect(
         duckplyr::read_parquet_duckdb(paste0(.HL_COB_HF_BASE, "/perp_ctx_5m/date=*/cf-1.parquet")) |>
@@ -121,7 +155,10 @@ plan_hl_cost_of_beta <- function() {
           dplyr::select(dex, coin, fetched_at, mid_px, impact_bid_px, impact_ask_px)
       )
     }, tidy_eval = FALSE),
-    targets::tar_target(hl_cob_dex_params_raw, .hl_cob_read_optional(paste0(.HL_COB_HF_BASE, "/perp_dex_params.parquet"))),
+    targets::tar_target(hl_cob_dex_params_raw, {
+      hl_cob_hf_rev
+      .hl_cob_read_optional(paste0(.HL_COB_HF_BASE, "/perp_dex_params.parquet"))
+    }),
     targets::tar_target(hl_cob_ctx_params_raw, .hl_cob_fetch_raw_ctx(), cue = targets::tar_cue(mode = "always")),
     targets::tar_target(hl_cob_etf_raw, .hl_cob_etf_target(unique(hl_cob_config$perp_etf_map$etf)),
                         cue = targets::tar_cue(mode = "always")),
@@ -150,9 +187,17 @@ plan_hl_cost_of_beta <- function() {
       rf_date = hl_cob_etf_raw$rf_date, funding_end = max(hl_cob_windows_tbl$end),
       daily_end = max(hl_cob_daily$date),
       missing_legs = hl_cob_missing_legs,
-      min_capital_usd = hl_min_capital(trade_share = 0.10, leg_weight = 0.5),
+      min_capital_usd = hl_min_capital(trade_share = .HL_COB_TRADE_SHARE, leg_weight = .HL_COB_LEG_WEIGHT),
       min_order_usd = .HL_COB_MIN_ORDER_USD,
-      top_n = .HL_COB_TOP_N
+      top_n = .HL_COB_TOP_N,
+      # Every number or date the page's prose states, from its one home (never retyped there).
+      trade_share = .HL_COB_TRADE_SHARE, leg_weight = .HL_COB_LEG_WEIGHT,
+      min_funding_days = .HL_COB_MIN_FUNDING_DAYS, min_weekday_days = .HL_COB_MIN_WEEKDAY_DAYS,
+      liq_window_days = .HL_COB_LIQ_WINDOW_DAYS, hours_per_year = .HL_COB_HOURS_PER_YEAR,
+      boot_level = .HL_COB_BOOT_LEVEL,
+      default_interest_per_8h = .HL_COB_DEFAULT_INTEREST_PER_8H,
+      funding_change = hl_cob_config$funding_change,
+      futures_funds = sort(unique(hl_cob_config$perp_etf_map$etf[hl_cob_config$perp_etf_map$etf_kind == "futures_fund"]))
     ))
   )
 }

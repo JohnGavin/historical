@@ -74,6 +74,7 @@ keeps only the most recent 5000 bars per interval (`HL_CANDLE_PAGE_MAX` in
 | `perp_oi_snapshot.parquet` | open interest, one snapshot per run | **Backup only** | the API has no open-interest history: only the current value exists |
 | `perp_ctx_5m/date=YYYY-MM-DD/<collector>.parquet` (before PR #1086: one file `perp_ctx_5m.parquet`) | 5-minute mid, oracle and mark prices, funding, open interest, volume per market | **Backup only** for the laptop's `laptop-1` files; the Worker's `cf-1` files are on HF (restore from there) | `metaAndAssetCtxs` has no history. Can be rebuilt from its raw files (below), not from the API |
 | `perp_dexs.parquet` | exchange reference table | Refetch: `fetch_hyperliquid.R` | current list only |
+| `perp_dex_params.parquet` | per-market funding parameters (multiplier, interest rate, clamp), one row per change seen | Refetch gives the **current** values only (the same `perpDexs` request) | **Past values are backup only**: the venue records no change date, so a value replaced since the last weekly run cannot be fetched again. Restore it from the Hugging Face copy or a backup of this file. Used by the cost-of-beta page (#1105) |
 | `perp_markets.parquet` | market long names, categories, definitions | Refetch the current page: `scripts/fetch_hl_market_reference.R` | a market that drops off the exchange's page keeps its last text only here. **Names of delisted markets are backup only** |
 | `hl_progress.txt` | resume marker of a running fetch | not data | delete freely when no fetch is running |
 
@@ -120,7 +121,7 @@ seed and then every week by `.github/workflows/hl-weekly.yml`:
 
 | Path | What |
 |---|---|
-| `hyperliquid/<table>.parquet` | one file per table: `perp_daily`, `perp_hourly`, `perp_15m`, `spot_daily`, `spot_hourly`, `perp_funding`, `perp_funding_daily`, `perp_oi_snapshot`, and `perp_dexs`, `perp_markets` (the list is `HL_HIST_TABLES` in `scripts/hl_history_guard.R`) |
+| `hyperliquid/<table>.parquet` | one file per table: `perp_daily`, `perp_hourly`, `perp_15m`, `spot_daily`, `spot_hourly`, `perp_funding`, `perp_funding_daily`, `perp_oi_snapshot`, and `perp_dexs`, `perp_markets`, `perp_dex_params` (its past values exist only in the stored copies, see above; the list is `HL_HIST_TABLES` in `scripts/hl_history_guard.R`) |
 | `hyperliquid/_seeded.json` | the seed marker: tables with row counts and date ranges at seed time. The weekly job refuses to run without it |
 | `hyperliquid/raw/weekly/date=YYYY-MM-DD/<run id>.tar` (`seed.tar` for the seed) | that UTC day's raw replies, each gzipped on its own inside one tar. Packed because a day holds about 10,000 files and Hugging Face allows under 10,000 per folder |
 

@@ -65,6 +65,8 @@ hl_cob_funding_all <- function(funding, windows, reps = .HL_COB_BOOT_REPS) {
 }
 
 #' Volatility and last price of every market
+#'
+#' Volatility is annualised over the market's WHOLE traded history, not per funding window.
 #' @param daily Daily bars: dex, coin, date, close, traded.
 #' @param set Liquid set.
 #' @return Tibble: dex, coin, vol_365, vol_252_weekday, last_close, n_bars.
@@ -146,6 +148,11 @@ hl_cob_build_table <- function(set, funding_all, vol, params, dex_params, spread
     dplyr::left_join(dex_params, by = "coin") |>
     dplyr::left_join(spread, by = c("dex", "coin")) |>
     dplyr::left_join(etf, by = "coin")
+  # A market with no snapshot row has no spread status after the join: say so.
+  base$spread_status[is.na(base$spread_status)] <- "INDETERMINATE: no 5-minute snapshots for this market"
+  base$vol_status <- ifelse(!is.na(base$vol_365), "ok",
+                            ifelse(is.na(base$n_bars), "NA: no traded daily bar for this market",
+                                   "NA: fewer than 2 consecutive daily returns"))
   is_builder <- base$dex != ""
   base$fee_multiplier <- hl_fee_multiplier(is_builder, base$deployer_fee_scale,
                                            ifelse(is.na(base$growth_mode), FALSE, base$growth_mode))
@@ -158,6 +165,9 @@ hl_cob_build_table <- function(set, funding_all, vol, params, dex_params, spread
                                       "not stated for builder-deployed markets", "contract specifications")
   mn <- hl_min_notional(base$sz_decimals, base$last_close)
   base$min_notional_usd <- mn$min_notional_usd
+  base$min_order_status <- ifelse(!is.na(base$min_notional_usd), "ok",
+                                  ifelse(is.na(base$sz_decimals), "NA: market parameters not read",
+                                         "NA: no traded close to price one size step"))
   base$baseline_long <- ifelse(is.na(base$multiplier), NA_real_,
                                hl_cob_interest_baseline(base$multiplier, base$interest_per_8h))
   base$baseline_status <- ifelse(
@@ -173,7 +183,13 @@ hl_cob_build_table <- function(set, funding_all, vol, params, dex_params, spread
   # A market with no funding rows is kept, with its window and status stated, not dropped.
   nofund <- is.na(full$window)
   full$window[nofund] <- "since_listing"
-  full$funding_status[nofund] <- "INDETERMINATE: no funding rows for this market"
+  full$funding_status[nofund] <- "INDETERMINATE: no traded bar for this market, so no funding window"
+  # A window that starts before the market's dex changed its funding multiplier mixes two
+  # formulas (hl_cob_windows() calls them not comparable), so the baseline is not subtracted.
+  # The date has one home: the funding_change config.
+  fc <- cfg$funding_change
+  full$change_date <- as.Date(fc$change_date)[match(full$dex, fc$dex)]
+  full$pre_change <- !is.na(full$change_date) & !is.na(full$start) & full$start < full$change_date
   both <- lapply(c("long", "short"), function(side) {
     x <- full
     x$side <- side
@@ -185,7 +201,14 @@ hl_cob_build_table <- function(set, funding_all, vol, params, dex_params, spread
     x$funding_paid_hi <- hi
     x$funding_median_paid <- sgn * x$median
     x$baseline_paid <- sgn * x$baseline_long
-    x$funding_above_baseline <- x$funding_paid - x$baseline_paid
+    x$funding_above_baseline <- ifelse(x$pre_change, NA_real_, x$funding_paid - x$baseline_paid)
+    x$above_baseline_status <- ifelse(
+      x$baseline_status != "ok", x$baseline_status,
+      ifelse(x$pre_change,
+             paste0("NA: window starts before the funding multiplier change of ", format(x$change_date)),
+             ifelse(!is.na(x$funding_above_baseline), "ok",
+                    ifelse(grepl("^INDETERMINATE", x$funding_status), x$funding_status,
+                           "NA: funding mean not available"))))
     x$carry_per_vol <- x$funding_paid / x$vol_365
     x$carry_per_vol_lo <- lo / x$vol_365
     x$carry_per_vol_hi <- hi / x$vol_365
@@ -218,23 +241,81 @@ hl_cob_page_table <- function(tbl, side = c("long", "short"), window = "since_li
   num <- function(v, d = 2) ifelse(is.na(v), NA_character_, formatC(v, format = "f", digits = d))
   rng <- function(lo, hi) ifelse(is.na(lo) | is.na(hi), NA_character_,
                                  sprintf("%.1f%% to %.1f%%", 100 * lo, 100 * hi))
+  # Why a funding figure is missing: the INDETERMINATE reason, else a generic one.
+  funding_why <- ifelse(grepl("^INDETERMINATE", x$funding_status), x$funding_status,
+                        "NA: funding not available")
+  spread <- function(v, what) {
+    ifelse(x$spread_status != "ok", x$spread_status,
+           ifelse(is.na(v), paste0("NA: no ", what, " snapshots"), num(v, 1)))
+  }
   out <- data.frame(
     market = x$coin, rank = x$rank, selection = x$selection,
     days = x$n_days,
     funding_a_year = ifelse(grepl("^INDETERMINATE", x$funding_status), x$funding_status, pct(x$funding_paid)),
-    funding_90pct_interval = rng(x$funding_paid_lo, x$funding_paid_hi),
-    volatility = pct(x$vol_365),
-    funding_per_volatility = num(x$carry_per_vol),
-    above_interest_baseline = ifelse(is.na(x$funding_above_baseline), x$baseline_status, pct(x$funding_above_baseline)),
+    funding_90pct_interval = ifelse(is.na(x$funding_paid_lo) | is.na(x$funding_paid_hi), funding_why,
+                                    rng(x$funding_paid_lo, x$funding_paid_hi)),
+    volatility = ifelse(is.na(x$vol_365), x$vol_status, pct(x$vol_365)),
+    funding_per_volatility = ifelse(is.na(x$carry_per_vol),
+                                    ifelse(is.na(x$vol_365), x$vol_status, funding_why),
+                                    num(x$carry_per_vol)),
+    above_interest_baseline = ifelse(is.na(x$funding_above_baseline), x$above_baseline_status,
+                                     pct(x$funding_above_baseline)),
     round_trip_taker_bps = ifelse(is.na(x$round_trip_taker_bps), x$fee_status, num(x$round_trip_taker_bps, 1)),
-    spread_weekday_bps = ifelse(x$spread_status == "ok", num(x$spread_weekday_bps, 1), x$spread_status),
-    spread_weekend_bps = ifelse(x$spread_status == "ok", num(x$spread_weekend_bps, 1), x$spread_status),
+    spread_weekday_bps = spread(x$spread_weekday_bps, "weekday"),
+    spread_weekend_bps = spread(x$spread_weekend_bps, "weekend"),
     impact_notional_usd = ifelse(is.na(x$impact_notional_usd), x$impact_notional_note,
                                  formatC(x$impact_notional_usd, format = "d", big.mark = ",")),
-    min_order_usd = num(x$min_notional_usd, 2),
-    etf = x$etf,
+    min_order_usd = ifelse(is.na(x$min_notional_usd), x$min_order_status, num(x$min_notional_usd, 2)),
+    etf = ifelse(is.na(x$etf), "no ETF mapped", x$etf),
     etf_cost_a_year = ifelse(x$etf_status == "ok", pct(x$etf_cost), x$etf_status),
     stringsAsFactors = FALSE
   )
   out[order(out$rank), ]
+}
+
+# ── Page prose helpers: every statement is read from a target, never typed ───
+
+# "negative", "positive" or "zero"; NA stays "not available".
+.hl_cob_sign_word <- function(v) {
+  ifelse(is.na(v), "not available", ifelse(v < 0, "negative", ifelse(v > 0, "positive", "zero")))
+}
+
+#' The CMR sentence of the page, from the verdict and the cost-sensitivity target
+#'
+#' The strategy's verdict and the signs of its leaderboard and own-cost net CAGR are read
+#' from the targets, so the text cannot contradict them.
+#' @param cmr The `cmr_cost_sensitivity` target (basis, net_cagr).
+#' @param verdict The `strategy_verdict` target (strategy_id, verdict), or NULL.
+#' @param id The strategy's `code_name`.
+#' @return Character scalar.
+#' @noRd
+hl_cob_cmr_sentence <- function(cmr, verdict, id = "cmr") {
+  v <- if (is.null(verdict)) NA_character_ else verdict$verdict[match(id, verdict$strategy_id)]
+  lb <- cmr$net_cagr[match("leaderboard", cmr$basis)]
+  own <- cmr$net_cagr[match("own_cost", cmr$basis)]
+  fmt <- function(x) if (is.na(x)) "n/a" else sprintf("%.1f%%", 100 * x)
+  sprintf(
+    "CMR (commodity mean reversion) has the verdict %s. Its leaderboard net CAGR is %s (%s) while its own-cost series is %s (%s).",
+    if (is.na(v)) "not available" else v, fmt(lb), .hl_cob_sign_word(lb), fmt(own), .hl_cob_sign_word(own))
+}
+
+#' The multiplier-change sentence of the page, from the config table
+#' @param funding_change The `funding_change` config: dex, change_date.
+#' @return Character scalar (empty when there is no row).
+#' @noRd
+hl_cob_change_sentence <- function(funding_change) {
+  if (is.null(funding_change) || nrow(funding_change) == 0L) return("")
+  paste(sprintf("Before %s the `%s` exchange computed funding with a different multiplier,",
+                format(as.Date(funding_change$change_date)), funding_change$dex), collapse = " ")
+}
+
+#' Strategy legs missing from the liquid set, for the page
+#' @param missing_legs `hl_cob_notes$missing_legs`: coin, reason.
+#' @return Data frame (coin, reason); zero rows when every leg is present.
+#' @noRd
+hl_cob_missing_legs_table <- function(missing_legs) {
+  if (is.null(missing_legs) || nrow(missing_legs) == 0L) {
+    return(data.frame(coin = character(), reason = character(), stringsAsFactors = FALSE))
+  }
+  data.frame(coin = missing_legs$coin, reason = missing_legs$reason, stringsAsFactors = FALSE)
 }

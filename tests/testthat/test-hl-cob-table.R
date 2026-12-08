@@ -187,3 +187,108 @@ test_that("the plan file parses and exposes the documented targets", {
                  function(x) x$cue$mode, character(1))
   expect_true(all(cues == "always"))
 })
+
+test_that("the five Hugging Face reads depend on the tracked dataset revision, which is always re-read", {
+  suppressMessages(pkgload::load_all(here::here("packages/historicaldata"), quiet = TRUE))
+  source(here::here("R/plan_hl_cost_of_beta.R"))
+  tg <- plan_hl_cost_of_beta()
+  nm <- vapply(tg, function(x) x$settings$name, character(1))
+  expect_equal(tg[[match("hl_cob_hf_rev", nm)]]$cue$mode, "always")
+  five <- c("hl_cob_daily", "hl_cob_markets", "hl_cob_funding_raw", "hl_cob_ctx_raw",
+            "hl_cob_dex_params_raw")
+  for (n in five) {
+    expect_true("hl_cob_hf_rev" %in% all.vars(tg[[match(n, nm)]]$command$expr), info = n)
+  }
+})
+
+test_that("the revision reply must carry a 40-hex sha; a 404 means 'not published', nothing else does", {
+  source(here::here("R/plan_hl_cost_of_beta.R"))
+  sha <- strrep("a1", 20)
+  expect_equal(.hl_cob_parse_hf_sha(sprintf('{"sha":"%s","id":"x"}', sha)), sha)
+  expect_error(.hl_cob_parse_hf_sha('{"id":"x"}'), "revision")
+  expect_error(.hl_cob_parse_hf_sha('{"sha":"abc"}'), "revision")
+  expect_error(.hl_cob_parse_hf_sha("not json"), "revision")
+  expect_true(.hl_cob_is_not_published("HTTP Error: HTTP GET error on 'u' (HTTP 404)"))
+  expect_true(.hl_cob_is_not_published("IO Error: No files found that match the pattern 'u'"))
+  expect_false(.hl_cob_is_not_published("Catalog Error: extension httpfs not found"))
+  expect_false(.hl_cob_is_not_published("failed after reading 4040 rows"))
+  expect_false(.hl_cob_is_not_published(NA_character_))
+})
+
+test_that("a window that starts before the multiplier change has no above-baseline figure, with the reason", {
+  fa <- .fa
+  fa$start[2] <- as.Date("2025-06-01")                       # before 2025-12-19 for xyz
+  t <- .build(funding_all = fa)
+  g <- t[t$coin == "xyz:GOLD", ]
+  expect_true(all(is.na(g$funding_above_baseline)))
+  expect_match(g$above_baseline_status[1], "before the funding multiplier change of 2025-12-19")
+  # the funding itself is unchanged, and a window wholly after the change keeps its figure
+  expect_equal(g$funding_paid[g$side == "long"], 0.05)
+  expect_equal(.build()$funding_above_baseline[.build()$coin == "xyz:GOLD" & .build()$side == "long"],
+               0.05 - 0.05475)
+  p <- hl_cob_page_table(t, "long", "since_listing")
+  expect_match(p$above_interest_baseline[2], "before the funding multiplier change of 2025-12-19")
+  # one home: moving the configured date moves the text and the cut-off
+  cfg2 <- cfg
+  cfg2$funding_change$change_date <- "2026-10-01"           # after the default window's start
+  t2 <- .build(cfg = cfg2)
+  expect_match(t2$above_baseline_status[t2$coin == "xyz:GOLD"][1], "2026-10-01")
+  expect_true(all(is.na(t2$funding_above_baseline[t2$coin == "xyz:GOLD"])))
+})
+
+test_that("a published baseline with no funding mean shows the funding reason, not 'ok'", {
+  fa <- .fa
+  fa[2, c("mean", "mean_lo", "mean_hi", "median", "median_lo", "median_hi")] <- NA_real_
+  fa$status[2] <- "INDETERMINATE: 12 days of funding, fewer than 30"
+  t <- .build(funding_all = fa)
+  expect_equal(t$baseline_status[t$coin == "xyz:GOLD"][1], "ok")
+  p <- hl_cob_page_table(t, "long", "since_listing")
+  expect_match(p$above_interest_baseline[2], "12 days of funding")
+  expect_false(identical(p$above_interest_baseline[2], "ok"))
+  expect_match(p$funding_90pct_interval[2], "12 days of funding")
+  expect_match(p$funding_per_volatility[2], "12 days of funding")
+})
+
+test_that("every unknown cell states its reason: spread, minimum order, volatility, ETF", {
+  # no snapshot row for GOLD, no szDecimals for GOLD, no volatility row for GOLD
+  t <- .build(spread = .spread[1, ], params = .params[1, ], vol = .vol[1, ])
+  p <- hl_cob_page_table(t, "long", "since_listing")
+  g <- p[p$market == "xyz:GOLD", ]
+  expect_match(g$spread_weekday_bps, "INDETERMINATE: no 5-minute snapshots")
+  expect_match(g$spread_weekend_bps, "INDETERMINATE: no 5-minute snapshots")
+  expect_match(g$min_order_usd, "market parameters not read")
+  expect_match(g$volatility, "no traded daily bar")
+  expect_match(g$funding_per_volatility, "no traded daily bar")
+  expect_equal(p$etf[p$market == "BTC"], "no ETF mapped")
+  # a short history: the volatility exists as a row but is NA
+  v2 <- .vol; v2$vol_365[2] <- NA_real_
+  p2 <- hl_cob_page_table(.build(vol = v2), "long", "since_listing")
+  expect_match(p2$volatility[2], "fewer than 2 consecutive")
+  # available values render as before
+  expect_equal(p$volatility[p$market == "BTC"], "50.0%")
+})
+
+test_that("a market with no traded bar is kept on both sides with its real reason", {
+  fa <- .fa[1, ]                                              # GOLD is absent from funding_all
+  t <- .build(funding_all = fa)
+  g <- t[t$coin == "xyz:GOLD", ]
+  expect_equal(sort(g$side), c("long", "short"))
+  expect_match(g$funding_status, "no traded bar for this market, so no funding window", all = TRUE)
+  expect_equal(t$funding_paid[t$coin == "BTC" & t$side == "long"], 0.10)
+})
+
+test_that("page prose helpers read the verdict, signs, change date and missing legs", {
+  cmr <- tibble::tibble(basis = c("own_cost", "leaderboard"), net_cagr = c(0.02, -0.03))
+  vd <- tibble::tibble(strategy_id = c("cmr", "x"), verdict = c("Watch", "Keep"))
+  s <- hl_cob_cmr_sentence(cmr, vd)
+  expect_match(s, "verdict Watch")
+  expect_match(s, "leaderboard net CAGR is -3.0% (negative)", fixed = TRUE)
+  expect_match(s, "own-cost series is 2.0% (positive)", fixed = TRUE)
+  cmr$net_cagr <- c(-0.02, 0.03)                               # flip the signs: the text follows
+  expect_match(hl_cob_cmr_sentence(cmr, vd), "net CAGR is 3.0% (positive)", fixed = TRUE)
+  expect_match(hl_cob_cmr_sentence(cmr, NULL), "verdict not available")
+  expect_match(hl_cob_change_sentence(cfg$funding_change), "Before 2025-12-19 the `xyz` exchange")
+  expect_equal(nrow(hl_cob_missing_legs_table(tibble::tibble(coin = character(), reason = character()))), 0L)
+  ml <- hl_cob_missing_legs_table(tibble::tibble(coin = "xyz:NATGAS", reason = "delisted"))
+  expect_equal(ml$reason, "delisted")
+})
