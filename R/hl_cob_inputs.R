@@ -36,6 +36,12 @@
 # holding this share of capital (#1105: the two-leg variant is half and half).
 .HL_COB_TRADE_SHARE <- 0.10
 .HL_COB_LEG_WEIGHT  <- 0.5
+# The committed distribution-yield snapshot (written by scripts/fetch_t0_inputs.R, not by hand):
+# used for SPY and GLD only when Yahoo fails at build, and only while it is at most this many
+# days old. One home for the age limit, the largest plausible yield and the file name.
+.HL_COB_SNAPSHOT_MAX_AGE_DAYS  <- 45
+.HL_COB_MAX_DISTRIBUTION_YIELD <- 0.2
+.HL_COB_SNAPSHOT_FILE          <- "etf_yield_snapshot.csv"
 
 # ── Committed hand-entered inputs (data/hl_cob/) ────────────────────────────
 
@@ -533,6 +539,184 @@ hl_distribution_yield <- function(prices, dividends, symbol, asof) {
   d <- dividends[dividends$symbol == symbol & dividends$date > asof - .HL_COB_DAYS_PER_YEAR &
                    dividends$date <= asof, ]
   sum(d$dividend) / last$close
+}
+
+# ── The distribution-yield snapshot (fallback when Yahoo fails at build) ─────
+
+#' TRUE where a distribution yield is finite and in [0, 0.2] (GLD legitimately pays 0)
+#' @param y Numeric vector.
+#' @return Logical vector, FALSE for NA.
+#' @noRd
+.hl_cob_yield_ok <- function(y) {
+  !is.na(y) & is.finite(y) & y >= 0 & y <= .HL_COB_MAX_DISTRIBUTION_YIELD
+}
+
+#' Read the committed yield snapshot, validating it
+#'
+#' Not a MANUAL file (it is written by `scripts/fetch_t0_inputs.R --yield-snapshot=`), so it
+#' has its own reader. A row with an unreadable yield or date is kept with NA so that the
+#' picker can say so; a missing file, missing columns or duplicated ETFs give no data.
+#' @param path The CSV path.
+#' @return List: `data` (tibble etf, distribution_yield, asof, source; or NULL) and `reason`.
+#' @noRd
+.hl_cob_read_yield_snapshot <- function(path = here::here("data/hl_cob", .HL_COB_SNAPSHOT_FILE)) {
+  bad <- function(why) list(data = NULL, reason = why)
+  if (!file.exists(path)) return(bad("no snapshot file"))
+  d <- tryCatch(utils::read.csv(path, comment.char = "#", stringsAsFactors = FALSE,
+                                colClasses = "character"),
+                error = function(e) e)
+  if (inherits(d, "error")) return(bad(paste0("snapshot unreadable: ", conditionMessage(d))))
+  need <- c("etf", "distribution_yield", "asof", "source")
+  if (!all(need %in% names(d)) || nrow(d) == 0L) return(bad("snapshot has no rows or lacks a column"))
+  if (anyDuplicated(d$etf) > 0L) return(bad("snapshot lists an ETF twice"))
+  num_ok <- grepl("^[0-9]+(\\.[0-9]+)?([eE]-?[0-9]+)?$", d$distribution_yield)
+  y <- rep(NA_real_, nrow(d))
+  y[num_ok] <- as.numeric(d$distribution_yield[num_ok])
+  date_ok <- grepl("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", d$asof)
+  dt <- rep(as.Date(NA), nrow(d))
+  dt[date_ok] <- as.Date(d$asof[date_ok], format = "%Y-%m-%d")
+  list(data = tibble::tibble(etf = d$etf, distribution_yield = y, asof = dt, source = d$source),
+       reason = NA_character_)
+}
+
+#' The usable snapshot yield of one ETF, or why there is none
+#' @param snap Result of [.hl_cob_read_yield_snapshot()].
+#' @param sym The ETF.
+#' @param today The build date.
+#' @param max_age Oldest snapshot (days) still used.
+#' @return List: `yield` (NA when unusable), `asof` (Date), `why` (NA when usable).
+#' @noRd
+.hl_cob_snapshot_pick <- function(snap, sym, today, max_age = .HL_COB_SNAPSHOT_MAX_AGE_DAYS) {
+  no <- function(why) list(yield = NA_real_, asof = as.Date(NA), why = why)
+  if (is.null(snap$data)) return(no(snap$reason))
+  r <- snap$data[snap$data$etf == sym, ]
+  if (nrow(r) == 0L) return(no(paste0("no row for ", sym)))
+  if (!.hl_cob_yield_ok(r$distribution_yield) || is.na(r$asof)) {
+    return(no(paste0("the row for ", sym, " is invalid")))
+  }
+  age <- as.numeric(today - r$asof)
+  if (age < 0) return(no(paste0("snapshot of ", format(r$asof), " is dated after the build")))
+  if (age > max_age) {
+    return(no(sprintf("snapshot of %s is older than %d days", format(r$asof), as.integer(max_age))))
+  }
+  list(yield = r$distribution_yield, asof = r$asof, why = NA_character_)
+}
+
+#' A short, cell-sized cause from an error message
+#'
+#' No cli glyphs or "Host:" lines reach a cell: an HTTP status becomes a fixed phrase,
+#' anything else its first sentence, cut at 80 characters.
+#' @param msg The error message text.
+#' @return One character string.
+#' @noRd
+.hl_cob_short_cause <- function(msg) {
+  m <- trimws(gsub("[[:space:]]+", " ", cli::ansi_strip(paste(msg, collapse = " "))))
+  m <- trimws(gsub("[✖ℹ✔•!]", " ", m))
+  m <- trimws(gsub("[[:space:]]+", " ", m))
+  code <- regmatches(m, regexpr("HTTP [0-9]{3}", m))
+  if (length(code) == 1L) {
+    n <- as.integer(sub("HTTP ", "", code))
+    return(if (n >= 400L && n < 500L) sprintf("Yahoo refused the request (HTTP %d)", n)
+           else sprintf("Yahoo failed (HTTP %d)", n))
+  }
+  first <- sub("\\. .*$", "", m)
+  first <- sub("\\.$", "", first)
+  if (!nzchar(first)) first <- "unknown cause"
+  if (nchar(first) > 80L) first <- paste0(substr(first, 1L, 77L), "...")
+  paste0("Yahoo failed (", first, ")")
+}
+
+#' Distribution yields of the ETFs, Yahoo first, the committed snapshot as fallback
+#'
+#' Only SPY and GLD are ever fetched. When Yahoo fails for one of them, a usable snapshot row
+#' (see [.hl_cob_snapshot_pick()]) supplies the yield and the source is recorded as
+#' "snapshot" with its date; otherwise the yield is NA and the reason carries the actual cause.
+#' @param symbols ETF tickers wanted.
+#' @param asof The build date.
+#' @param fetch Function(symbol) returning the raw Yahoo chart text.
+#' @param snapshot Result of [.hl_cob_read_yield_snapshot()].
+#' @param fetched Tickers that are fetched at all.
+#' @return Tibble: etf, distribution_yield, reason, yield_source ("yahoo", "snapshot" or NA),
+#'   snapshot_asof (Date, set only for a snapshot).
+#' @noRd
+.hl_cob_etf_yields <- function(symbols, asof = Sys.Date(), fetch = hl_fetch_yahoo_chart,
+                               snapshot = .hl_cob_read_yield_snapshot(),
+                               fetched = c("SPY", "GLD")) {
+  na_date <- as.Date(NA)
+  one <- function(sym) {
+    res <- tryCatch(
+      list(parsed = hl_parse_yahoo_chart(fetch(sym), sym), reason = NA_character_),
+      error = function(e) list(parsed = NULL, reason = conditionMessage(e))
+    )
+    if (is.null(res$parsed)) {
+      cause <- .hl_cob_short_cause(res$reason)
+      pk <- .hl_cob_snapshot_pick(snapshot, sym, asof)
+      if (!is.na(pk$yield)) {
+        return(list(yield = pk$yield, reason = NA_character_, source = "snapshot", asof = pk$asof))
+      }
+      return(list(yield = NA_real_, asof = na_date, source = NA_character_,
+                  reason = paste0(cause, " at build; no usable snapshot (", pk$why, ")")))
+    }
+    y <- hl_distribution_yield(res$parsed$prices, res$parsed$dividends, sym, asof)
+    list(yield = y, source = if (is.na(y)) NA_character_ else "yahoo", asof = na_date,
+         reason = if (is.na(y)) "Yahoo history shorter than 365 days" else NA_character_)
+  }
+  got <- stats::setNames(lapply(intersect(fetched, symbols), one), intersect(fetched, symbols))
+  pick <- function(field, type) {
+    vapply(symbols, function(s) if (s %in% names(got)) got[[s]][[field]] else type, type)
+  }
+  tibble::tibble(
+    etf = symbols,
+    distribution_yield = unname(pick("yield", NA_real_)),
+    reason = unname(vapply(symbols, function(s) {
+      if (s %in% names(got)) got[[s]]$reason else "no Yahoo history fetched for this ETF"
+    }, character(1))),
+    yield_source = unname(pick("source", NA_character_)),
+    snapshot_asof = as.Date(unname(pick("asof", NA_real_)))
+  )
+}
+
+#' The ETFs whose yield came from the snapshot, with its date (for the page's note)
+#' @param yields Result of [.hl_cob_etf_yields()].
+#' @return Tibble: etf, snapshot_asof (zero rows when none).
+#' @noRd
+.hl_cob_snapshot_used <- function(yields) {
+  k <- !is.na(yields$yield_source) & yields$yield_source == "snapshot"
+  tibble::tibble(etf = yields$etf[k], snapshot_asof = yields$snapshot_asof[k])
+}
+
+#' Write the yield snapshot from prices and dividends already validated
+#'
+#' Computes [hl_distribution_yield()] per symbol (no second fetch). Writes only when every
+#' yield is finite and in [0, 0.2]; otherwise nothing is written.
+#' @param prices,dividends The validated T0 tables.
+#' @param path Output CSV path.
+#' @param asof The date the yields are computed to (default today).
+#' @param symbols The ETFs.
+#' @return List: `status` (0 written, 3 refused) and `message`.
+#' @noRd
+hl_cob_write_yield_snapshot <- function(prices, dividends, path, asof = Sys.Date(),
+                                        symbols = c("SPY", "GLD")) {
+  y <- vapply(symbols, function(s) hl_distribution_yield(prices, dividends, s, asof), numeric(1))
+  if (!all(.hl_cob_yield_ok(y))) {
+    return(list(status = 3L, message = paste0(
+      "refused: yield(s) not finite or outside [0, ", .HL_COB_MAX_DISTRIBUTION_YIELD, "]: ",
+      paste0(symbols, "=", format(y), collapse = ", "))))
+  }
+  last_day <- vapply(symbols, function(s) {
+    as.numeric(max(prices$date[prices$symbol == s & prices$date <= asof]))
+  }, numeric(1))
+  snap_asof <- as.Date(min(last_day))
+  dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+  lines <- c(
+    "# Written by scripts/fetch_t0_inputs.R --yield-snapshot=PATH; do not edit by hand (not a MANUAL file).",
+    "# Trailing 12-month distributions over the last close, fraction a year; asof = date of the last close used.",
+    "etf,distribution_yield,asof,source",
+    paste(symbols, format(y, digits = 10, trim = TRUE), format(snap_asof),
+          "Yahoo v8 chart via scripts/fetch_t0_inputs.R", sep = ",")
+  )
+  writeLines(lines, path)
+  list(status = 0L, message = paste0("wrote ", path))
 }
 
 # ── The liquid set ──────────────────────────────────────────────────────────

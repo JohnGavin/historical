@@ -21,22 +21,27 @@
 #' The directory is REQUIRED. A default under tempdir() would report OK and
 #' then be deleted when R exits, so the data would be lost silently.
 #'
-#' @param args Character: the trailing command-line arguments.
+#' @param args Character: the trailing command-line arguments: one OUT_DIR and,
+#'   optionally, `--yield-snapshot=PATH` (any other option is a usage error).
 #' @return List: `status` (0 usable, 2 usage), `out_dir` (the created
-#'   directory, or NULL) and `usage` (the usage line).
+#'   directory, or NULL), `yield_snapshot` (the path of the option, or NULL) and
+#'   `usage` (the usage line).
 #' @noRd
 hl_t0_resolve_out_dir <- function(args) {
-  usage <- "Usage: Rscript scripts/fetch_t0_inputs.R OUT_DIR"
-  if (length(args) != 1L || is.na(args[[1L]]) || !nzchar(args[[1L]]) ||
-        args[[1L]] %in% c("-h", "--help")) {
-    return(list(status = 2L, out_dir = NULL, usage = usage))
-  }
-  out_dir <- args[[1L]]
+  usage <- "Usage: Rscript scripts/fetch_t0_inputs.R OUT_DIR [--yield-snapshot=PATH]"
+  fail <- function() list(status = 2L, out_dir = NULL, yield_snapshot = NULL, usage = usage)
+  if (anyNA(args)) return(fail())
+  opt <- startsWith(args, "--") & args != "--help"
+  snap_opt <- startsWith(args, "--yield-snapshot=")
+  if (any(opt & !snap_opt) || sum(snap_opt) > 1L) return(fail())
+  yield_snapshot <- if (any(snap_opt)) sub("^--yield-snapshot=", "", args[snap_opt]) else NULL
+  if (!is.null(yield_snapshot) && !nzchar(yield_snapshot)) return(fail())
+  pos <- args[!snap_opt]
+  if (length(pos) != 1L || !nzchar(pos[[1L]]) || pos[[1L]] %in% c("-h", "--help")) return(fail())
+  out_dir <- pos[[1L]]
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
-  if (!dir.exists(out_dir)) {
-    return(list(status = 2L, out_dir = NULL, usage = usage))
-  }
-  list(status = 0L, out_dir = out_dir, usage = usage)
+  if (!dir.exists(out_dir)) return(fail())
+  list(status = 0L, out_dir = out_dir, yield_snapshot = yield_snapshot, usage = usage)
 }
 
 # Largest plausible DTB3 discount rate, in percent a year: the validator's upper bound and

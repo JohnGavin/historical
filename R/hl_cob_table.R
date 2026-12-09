@@ -108,7 +108,13 @@ hl_cob_etf_inputs <- function(map, expense, yields, rf, rf_reason = NA_character
   m$distribution_yield <- yields$distribution_yield[match(m$etf, yields$etf)]
   m$yield_reason <- yields$reason[match(m$etf, yields$etf)]
   m$rf <- rf
+  # A futures fund never shows a cost (owner, 2026-12-09): its price embeds the roll, so its
+  # carry is not comparable to a spot ETF's. Its inputs are blanked so no cost can be computed.
+  fut <- m$etf_kind %in% "futures_fund"
+  m$expense_ratio[fut] <- NA_real_
+  m$distribution_yield[fut] <- NA_real_
   m$etf_reason <- dplyr::case_when(
+    fut ~ "not compared: futures fund",
     is.na(m$expense_ratio) ~ "no expense ratio read for this ETF",
     is.na(m$distribution_yield) & !is.na(m$yield_reason) ~ m$yield_reason,
     is.na(m$distribution_yield) ~ "distribution yield not computed for this ETF",
@@ -116,6 +122,16 @@ hl_cob_etf_inputs <- function(map, expense, yields, rf, rf_reason = NA_character
     TRUE ~ NA_character_
   )
   m[c("coin", "etf", "etf_kind", "expense_ratio", "distribution_yield", "rf", "etf_reason")]
+}
+
+#' The page's note on a snapshot-sourced distribution yield
+#' @param used [.hl_cob_snapshot_used()]: etf, snapshot_asof.
+#' @return One character string; "" when no yield came from the snapshot.
+#' @noRd
+hl_cob_snapshot_sentence <- function(used) {
+  if (is.null(used) || nrow(used) == 0L) return("")
+  sprintf("Yahoo did not answer at build, so the distribution yield of %s comes from the committed snapshot (date of each in brackets).",
+          paste0(used$etf, " (", format(used$snapshot_asof), ")", collapse = ", "))
 }
 
 #' The cost-of-beta table

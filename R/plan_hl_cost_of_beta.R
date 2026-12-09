@@ -80,27 +80,9 @@ source(here::here("R/hl_t0_inputs.R"))
 
 # ETF route inputs with an explicit status per source (no silent fallback).
 .hl_cob_etf_target <- function(symbols, asof = Sys.Date()) {
-  one <- function(sym) {
-    res <- tryCatch(
-      list(parsed = hl_parse_yahoo_chart(hl_fetch_yahoo_chart(sym), sym), reason = NA_character_),
-      error = function(e) list(parsed = NULL, reason = conditionMessage(e))
-    )
-    if (is.null(res$parsed)) {
-      msg <- trimws(gsub("[[:space:]]+", " ", cli::ansi_strip(res$reason)))
-      return(list(yield = NA_real_, reason = paste0("Yahoo: ", msg)))
-    }
-    y <- hl_distribution_yield(res$parsed$prices, res$parsed$dividends, sym, asof)
-    list(yield = y, reason = if (is.na(y)) "Yahoo history shorter than 365 days" else NA_character_)
-  }
-  fetched <- c("SPY", "GLD")
-  got <- stats::setNames(lapply(fetched, one), fetched)
-  yields <- tibble::tibble(
-    etf = symbols,
-    distribution_yield = vapply(symbols, function(s) if (s %in% fetched) got[[s]]$yield else NA_real_, numeric(1)),
-    reason = vapply(symbols, function(s) {
-      if (s %in% fetched) got[[s]]$reason else "no Yahoo history fetched for this ETF"
-    }, character(1))
-  )
+  # Yahoo first; on a Yahoo failure the committed snapshot (data/hl_cob/etf_yield_snapshot.csv,
+  # written by scripts/fetch_t0_inputs.R) while it is young enough (see .hl_cob_etf_yields()).
+  yields <- .hl_cob_etf_yields(symbols, asof)
   rf_res <- tryCatch(
     list(d = hl_parse_fred_dtb3(hl_fetch_fred_dtb3()), reason = NA_character_),
     error = function(e) list(d = NULL, reason = conditionMessage(e))
@@ -183,7 +165,11 @@ plan_hl_cost_of_beta <- function() {
       ctx_params_date = hl_cob_ctx_params_raw$date,
       dex_params_published = !is.null(hl_cob_dex_params_raw$data),
       dex_params_reason = hl_cob_dex_params_raw$reason,
-      etf_asof = hl_cob_etf_raw$asof, rf = hl_cob_etf_raw$rf, rf_reason = hl_cob_etf_raw$rf_reason,
+      etf_asof = hl_cob_etf_raw$asof,
+      # ETFs whose distribution yield came from the committed snapshot, with its date
+      # (zero rows when Yahoo answered): the cell reason is empty then, so the date travels here.
+      etf_yield_fallback = .hl_cob_snapshot_used(hl_cob_etf_raw$yields),
+      rf = hl_cob_etf_raw$rf, rf_reason = hl_cob_etf_raw$rf_reason,
       rf_date = hl_cob_etf_raw$rf_date, funding_end = max(hl_cob_windows_tbl$end),
       daily_end = max(hl_cob_daily$date),
       missing_legs = hl_cob_missing_legs,

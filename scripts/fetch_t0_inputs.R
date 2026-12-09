@@ -20,7 +20,12 @@
 # increasing and unique per series, close and adjusted close > 0, DTB3 in
 # [0, 20]); a failed check writes NOTHING for that table.
 #
-# Usage: Rscript scripts/fetch_t0_inputs.R OUT_DIR
+# Optional --yield-snapshot=PATH (#1105): also write the trailing 12-month distribution yield of
+# SPY and GLD, computed from the prices and dividends validated above (no second fetch), to the
+# small CSV the cost-of-beta build reads when Yahoo refuses it (data/hl_cob/etf_yield_snapshot.csv).
+# Written only when both yields are finite and in [0, 0.2]; otherwise nothing is written (exit 3).
+#
+# Usage: Rscript scripts/fetch_t0_inputs.R OUT_DIR [--yield-snapshot=PATH]
 #
 # Exit status: 0 all three files written | 2 usage (no OUT_DIR: nothing is written) | 3 INDETERMINATE (a fetch or
 #   a validation failed: the cause is printed, files already written are kept
@@ -39,6 +44,7 @@ suppressPackageStartupMessages({
   file.path(getwd(), "scripts")
 }
 source(file.path(dirname(.find_script_dir()), "R", "hl_t0_inputs.R"))
+source(file.path(dirname(.find_script_dir()), "R", "hl_cob_inputs.R"))
 
 args <- commandArgs(trailingOnly = TRUE)
 resolved <- hl_t0_resolve_out_dir(args)
@@ -92,6 +98,17 @@ if (length(charts) == length(SYMBOLS)) {
     arrow::write_parquet(divs, file.path(out_dir, "t0_etf_dividends.parquet"))
     cli::cli_alert_success("wrote t0_etf_dividends.parquet ({nrow(divs)} rows)")
   }
+  if (!is.null(resolved$yield_snapshot) && !is.null(ok_p) && !is.null(ok_d)) {
+    .step("yield snapshot", {
+      w <- hl_cob_write_yield_snapshot(prices, divs, resolved$yield_snapshot, symbols = SYMBOLS)
+      if (w$status != 0L) cli::cli_abort("{w$message}")
+      cli::cli_alert_success("{w$message}")
+    })
+  } else if (!is.null(resolved$yield_snapshot)) {
+    failures <- c(failures, "yield snapshot (prices or dividends not validated)")
+  }
+} else if (!is.null(resolved$yield_snapshot)) {
+  failures <- c(failures, "yield snapshot (a Yahoo fetch failed)")
 }
 
 # ── FRED: DTB3 ──────────────────────────────────────────────────────────────
