@@ -319,6 +319,7 @@ test("a stalled l2Book request is aborted by a timeout: it becomes status 0, ok 
   const h = harness({ setReply: setOk([{ coin: "A1" }, { coin: "A2" }]) });
   const inner = globalThis.fetch;
   const signals = [];
+  let timedOut = false;
   globalThis.fetch = (url, init) => {
     if (url !== INFO) return inner(url, init);
     signals.push(init.signal);
@@ -326,10 +327,17 @@ test("a stalled l2Book request is aborted by a timeout: it becomes status 0, ok 
     if (b.coin !== "A1") return inner(url, init);
     // a connection that never answers: only the abort signal ends it. AbortSignal.timeout's timer
     // does not keep the Node event loop alive, so hold the loop open with a ref'd timer until abort.
+    // Without a signal the request cannot be aborted: reject at once (the assertions below then fail).
+    // With one, a ref'd 5 s timer is the fallback: it sets timedOut AND rejects, so a worker whose
+    // timeout never fires fails the assertion instead of hanging the run.
     return new Promise((_, reject) => {
-      const keepAlive = setInterval(() => {}, 1000);
-      init.signal?.addEventListener("abort", () => {
-        clearInterval(keepAlive);
+      if (!init.signal || timedOut) return reject(new Error("no abort signal on the request, or the worker's timeout already failed once"));
+      const keepAlive = setTimeout(() => {
+        timedOut = true;
+        reject(new Error("the worker's own timeout never aborted the request"));
+      }, 5000);
+      init.signal.addEventListener("abort", () => {
+        clearTimeout(keepAlive);
         reject(new Error("aborted"));
       });
     });
@@ -341,6 +349,7 @@ test("a stalled l2Book request is aborted by a timeout: it becomes status 0, ok 
     globalThis.fetch = inner;
   }
   assert.ok(signals.length > 0 && signals.every((s) => s instanceof AbortSignal), "every l2Book request carries an abort signal");
+  assert.equal(timedOut, false, "the worker's own timeout aborted the request, not the test's fallback timer");
   assert.equal(h.s.batches.length, 1, "the single D1 write happened");
   const { header } = unframe(h.s.batches[0][0].args[1]);
   const a1 = header.replies.filter((x) => x.coin === "A1");
