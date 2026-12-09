@@ -160,6 +160,12 @@ cat(sprintf("Risk-free rate used: %s (DTB3, read for %s).\n",
 if (!is.na(notes$rf_reason)) cat(sprintf("\nRisk-free rate unavailable: %s\n", notes$rf_reason))
 ```
 
+```{r}
+#| results: asis
+s <- hl_cob_snapshot_sentence(notes$etf_yield_fallback)
+if (nzchar(s)) cat(s, "\n")
+```
+
 ## CMR: how much of its sign is the cost model
 
 ```{r}
