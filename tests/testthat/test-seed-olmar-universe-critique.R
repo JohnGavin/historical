@@ -85,6 +85,9 @@ test_that("script appends two critiques on the newest results row, then exits 1"
   expect_match(f977, "size unknown")
   expect_match(f977, "issues/977")
   expect_no_match(f977, "significant", ignore.case = TRUE)
+  # The two recorded findings are prose a reviewer must be able to read.
+  expect_snapshot(cat(f976, "\n"))
+  expect_snapshot(cat(f977, "\n"))
 
   # Append-only: hypotheses and results untouched.
   expect_equal(hd_rlog_query("hypotheses", base_dir = lg$dir), hyp_before)
@@ -119,6 +122,9 @@ test_that("script exits 3 and writes nothing when the OLMAR lineage is absent", 
   r <- .run_uc(lg$dir)
   expect_equal(r$status, 3L)
   expect_true(any(grepl("INDETERMINATE", r$out)))
+  # Only the script's own verdict line: the rest of r$out is package start-up
+  # noise and a temp path, which are not deterministic.
+  expect_snapshot(cat(grep("^seed_olmar", r$out, value = TRUE), sep = "\n"))
   expect_false(dir.exists(file.path(lg$dir, "critiques")) &&
                  length(list.files(file.path(lg$dir, "critiques"))) > 0L)
 })

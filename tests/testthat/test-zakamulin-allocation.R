@@ -80,8 +80,15 @@ test_that(
                 info = "max_dd is a drawdown — must be non-positive")
     expect_true(all(result$max_dd_allocated <= 0),
                 info = "max_dd_allocated must be non-positive")
+
+    # Output schema, checkable against the documented return contract.
+    expect_snapshot(names(result))
   }
 )
+
+test_that("summarize_regime_allocation() signature is stable", {
+  expect_snapshot(args(summarize_regime_allocation))
+})
 
 test_that(
   "summarize_regime_allocation() max_dd correct for known drawdown (#489 Cluster D)",

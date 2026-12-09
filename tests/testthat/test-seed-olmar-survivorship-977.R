@@ -86,6 +86,9 @@ test_that("appends exactly one survivorship-bias critique, then does nothing", {
   expect_match(after$finding, sprintf("%d of %d", n_abs, sum(mc$n)), fixed = TRUE)
   expect_no_match(after$finding, "[0-9]th percentile")
   expect_match(after$finding, "issues/977", fixed = TRUE)
+  # Prose frame of the finding. Digits are masked: the numbers are derived from
+  # the committed CSVs (asserted above), so they are not re-typed here.
+  expect_snapshot(cat(gsub("[0-9]+(\\.[0-9]+)?", "<n>", after$finding), "\n"))
 
   second <- .run_sv(lg$dir)
   expect_equal(second$status, 1L)
@@ -136,6 +139,9 @@ test_that("exits 3 and writes nothing when the OLMAR lineage is absent", {
   r <- .run_sv(lg$dir)
   expect_equal(r$status, 3L)
   expect_true(any(grepl("INDETERMINATE", r$out)))
+  # Only the script's own verdict lines: the rest of r$out is package start-up
+  # noise and a temp path, which are not deterministic.
+  expect_snapshot(cat(grep("^seed_olmar|nothing was written", r$out, value = TRUE), sep = "\n"))
   expect_false(dir.exists(file.path(lg$dir, "critiques")) &&
                  length(list.files(file.path(lg$dir, "critiques"))) > 0L)
 })
