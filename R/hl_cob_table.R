@@ -84,6 +84,9 @@ hl_cob_vol_all <- function(daily, set) {
   dplyr::bind_rows(rows)
 }
 
+# Column name of the book-depth figure `what` ("med", "p90", "status") at a size in USD.
+.hl_cob_book_col <- function(what, size_usd) sprintf("book_%s_%s", what, format(size_usd, scientific = FALSE, trim = TRUE))
+
 # Impact notional of a market from the committed table: BTC and ETH by name, other core
 # coins OTHER_CORE, a builder market has none.
 .hl_cob_impact_notional <- function(coin, dex, tbl) {
@@ -149,10 +152,14 @@ hl_cob_snapshot_sentence <- function(used) {
 #' @param cfg Named list from [hl_cob_read_config()].
 #' @param etf [hl_cob_etf_inputs()].
 #' @param borrow Borrow cost of a short ETF, or NA when there is no source.
+#' @param depth [hl_book_depth_summary()], or NULL when no order-book snapshot is published yet.
+#'   A long pays the BUY cost to open and a short the SELL cost, so each side's rows carry the
+#'   opening direction's median and percentile per size (`book_med_<size>`, `book_p90_<size>`,
+#'   `book_status_<size>`) and the market's quoted spread (`book_spread_bps`).
 #' @return Tibble.
 #' @noRd
 hl_cob_build_table <- function(set, funding_all, vol, params, dex_params, spread, cfg, etf,
-                               borrow = NA_real_) {
+                               borrow = NA_real_, depth = NULL) {
   taker <- cfg$fee_schedule$taker_rate[cfg$fee_schedule$tier == 0]
   if (length(taker) != 1L) {
     cli::cli_abort(c("x" = "The fee schedule needs exactly one tier-0 row."))
@@ -209,6 +216,21 @@ hl_cob_build_table <- function(set, funding_all, vol, params, dex_params, spread
   both <- lapply(c("long", "short"), function(side) {
     x <- full
     x$side <- side
+    # Order-book depth of the OPENING trade: a long buys, a short sells. The book is collected
+    # for the liquid set only, so every market of this table is a candidate.
+    open_dir <- if (side == "long") "buy" else "sell"
+    key <- paste(x$dex, x$coin, sep = "\r")
+    x$book_spread_bps <- NA_real_
+    for (s in .HL_COB_DEPTH_SIZES_USD) {
+      d <- if (is.null(depth)) NULL else depth[depth$side == open_dir & depth$size_usd == s, ]
+      j <- if (is.null(d)) rep(NA_integer_, nrow(x)) else match(key, paste(d$dex, d$coin, sep = "\r"))
+      x[[.hl_cob_book_col("med", s)]] <- if (is.null(d)) NA_real_ else d$cost_median_bps[j]
+      x[[.hl_cob_book_col("p90", s)]] <- if (is.null(d)) NA_real_ else d$cost_p90_bps[j]
+      x[[.hl_cob_book_col("status", s)]] <- if (is.null(d)) {
+        "NA: order-book snapshots not published yet"
+      } else ifelse(is.na(j), "NA: no order-book snapshots for this market", d$status[j])
+      if (!is.null(d) && s == .HL_COB_DEPTH_SIZES_USD[1L]) x$book_spread_bps <- d$spread_median_bps[j]
+    }
     sgn <- if (side == "long") 1 else -1
     lo <- if (side == "long") x$mean_lo else -x$mean_hi
     hi <- if (side == "long") x$mean_hi else -x$mean_lo
@@ -286,6 +308,21 @@ hl_cob_page_table <- function(tbl, side = c("long", "short"), window = "since_li
     etf_cost_a_year = ifelse(x$etf_status == "ok", pct(x$etf_cost), x$etf_status),
     stringsAsFactors = FALSE
   )
+  # Order-book columns (#1103), after the 5-minute spreads: the quoted spread, then the cost of
+  # the opening trade at each fixed size, "median (90th percentile)" in bps against mid.
+  book <- data.frame(book_spread_bps = ifelse(is.na(x$book_spread_bps), x[[.hl_cob_book_col("status", .HL_COB_DEPTH_SIZES_USD[1L])]],
+                                              num(x$book_spread_bps, 2)),
+                     stringsAsFactors = FALSE)
+  for (s in .HL_COB_DEPTH_SIZES_USD) {
+    med <- x[[.hl_cob_book_col("med", s)]]
+    p90 <- x[[.hl_cob_book_col("p90", s)]]
+    book[[sprintf("book_cost_%s_usd_bps", format(s, scientific = FALSE, trim = TRUE))]] <- ifelse(
+      is.na(med), x[[.hl_cob_book_col("status", s)]],
+      ifelse(is.na(p90), paste0(num(med, 1), " (90th pct: book too thin)"),
+             paste0(num(med, 1), " (90th pct ", num(p90, 1), ")")))
+  }
+  at <- match("spread_weekend_bps", names(out))
+  out <- cbind(out[seq_len(at)], book, out[-seq_len(at)])
   out[order(out$rank), ]
 }
 

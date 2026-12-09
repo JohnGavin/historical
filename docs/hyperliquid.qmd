@@ -83,6 +83,14 @@ cat(sprintf(
   market's published deployer fee scale and growth mode.
 - **Spread** is the width of the impact quote in basis points, split weekday and weekend. It needs `r notes$min_weekday_days`
   weekday days of 5-minute snapshots; fewer shows INDETERMINATE.
+- **Book spread** is the median width between the best bid and best ask, in basis points of the mid price,
+  from the recorded order books. **Book cost at a size** (`r paste0("$", format(notes$depth_sizes_usd, big.mark = ",", scientific = FALSE), collapse = ", ")`
+  a side) is what opening a trade of that size costs against the mid price, in basis points: a long buys
+  (walks the asks), a short sells (walks the bids), filled at the volume-weighted price across the levels it uses. Each cell is the
+  median over snapshots and, in brackets, the `r round(100 * notes$depth_pctl)`th percentile (one in ten snapshots was worse than that).
+  A snapshot too thin to fill the size counts as infinitely costly, so a figure is never taken over only the deep books; when
+  the median or percentile falls on such a snapshot the cell says so. A market needs `r notes$min_book_snapshots` full-precision
+  snapshots, over the last `r notes$book_window_days` days, to show a figure.
 - **Impact notional** is the size the quote is taken at. It is stated for the core markets only.
 - **Min order** is the larger of `r usd(notes$min_order_usd)` and one size step at the latest price.
 
