@@ -31,11 +31,11 @@
 #     answers multipart/form-data (one part per module), not raw text: the main module (the part
 #     named worker.js, else the only part) is extracted byte for byte, and EVERY hash, the guard,
 #     the skip-when-equal, the read-back and the restore use the extracted bytes. A reply that
-#     cannot be parsed is exit 3. Saved in the save folder (kept 7 days by the workflow):
-#     previous_<worker>.js (extracted, what a restore uploads) and previous_<worker>.raw (reply),
-#     and ONLY when the content hash-equals a committed version of the file (anything else is
-#     deleted from the save folder; the log keeps just its hash), so an artifact never carries
-#     unknown content.
+#     cannot be parsed is exit 3. The reply itself (which may hold other modules) is read into the
+#     scratch folder only and never saved. The save folder (kept 7 days by the workflow) gets
+#     previous_<worker>.js (the extracted main module, what a restore uploads) ONLY when its
+#     content hash-equals a committed version of the file (anything else is never written there;
+#     the log keeps just its hash), so a public artifact never carries unknown content.
 #   verify mode: compare sha256 with the repo file: equal 0, differ 1 (a dashboard edit, or a
 #     deploy that did not happen), unreadable 3. Writes nothing.
 #   deploy mode:
@@ -52,8 +52,10 @@
 #     row of the collector string read from worker.js; ctx: a KV key ctx/<day>/<HHMM>). A hit
 #     is latched, so the drain deleting the row afterwards cannot turn a pass into a fail. Only
 #     the FINAL poll answers "none": an early "no new slot yet" (a 5-minute cron may not have
-#     fired) counts for nothing, so the final poll answering none restores and exits 1, and a
-#     final poll that failed is exit 3 with nothing restored. This also catches a lost cron.
+#     fired) counts for nothing. When the final (deadline) poll fails, it is retried up to 3 more
+#     times, LIVENESS_INTERVAL_S apart: a retry that finds a slot passes, a retry answering none
+#     restores and exits 1 (this also catches a lost cron), and only when no retry answers is it
+#     exit 3 with nothing restored.
 #
 # Output: only HTTP status codes and sha256 hashes (no account id, Worker name, host or token).
 # Exit status: 0 PASS (or skipped as equal) | 1 FAIL | 2 usage | 3 INDETERMINATE.
@@ -118,7 +120,8 @@ trap 'rm -rf "$WORK"' EXIT
 SAVE_DIR="${CF_SAVE_DIR:-$WORK/saved}"
 mkdir -p "$SAVE_DIR"
 SAVE_FILE="$SAVE_DIR/previous_$WORKER.js"
-SAVE_RAW="$SAVE_DIR/previous_$WORKER.raw"
+PREV_RAW="$WORK/previous.raw"
+PREV_JS="$WORK/previous.js"
 
 # The token goes into a header file (mode 600), never into an argument list.
 HDR="$WORK/auth.hdr"
@@ -220,7 +223,7 @@ esac
 SP="/accounts/$CF_ACCOUNT_ID/workers/scripts/$NAME"
 
 # ── 3 read the deployed content ─────────────────────────────────────
-read_content "$SP" "$SAVE_RAW" "$SAVE_FILE"
+read_content "$SP" "$PREV_RAW" "$PREV_JS"
 rc=$?
 echo "read deployed content: HTTP $STATUS"
 if [ "$rc" -eq 3 ]; then
@@ -231,16 +234,17 @@ if [ "$rc" -ne 0 ]; then
   echo "INDETERMINATE: the read reply could not be parsed; nothing uploaded" >&2
   exit 3
 fi
-PREV_HASH="$(sha < "$SAVE_FILE")"
+PREV_HASH="$(sha < "$PREV_JS")"
 REPO_HASH="$(sha < "$FILE")"
 echo "deployed sha256: $PREV_HASH"
 echo "repo file sha256: $REPO_HASH"
 
-# Content that is not a committed version never leaves this run (the workflow publishes the save
-# folder as an artifact in a public repo): delete it and keep only the hash in the log.
+# Only the extracted main module, and only when it is a committed version, is copied into the save
+# folder (the workflow publishes it as an artifact in a public repo); the raw reply never is.
 STATE="$(history_state "$PREV_HASH")"
-if [ "$STATE" != match ]; then
-  rm -f "$SAVE_FILE" "$SAVE_RAW"
+if [ "$STATE" = match ]; then
+  cp "$PREV_JS" "$SAVE_FILE"
+else
   echo "the deployed content is not a committed version ($STATE): not kept in the save folder"
 fi
 
@@ -369,6 +373,16 @@ while :; do
   [ "$(date +%s)" -lt "$deadline" ] || break
   sleep "$LIVENESS_INTERVAL_S"
 done
+# The deadline poll failed: retry it up to 3 more times; any answer (slot or none) is final.
+retries=0
+while [ "$found" -eq 0 ] && [ "$last" -eq 3 ] && [ "$retries" -lt 3 ]; do
+  retries=$((retries + 1))
+  sleep "$LIVENESS_INTERVAL_S"
+  live_check
+  rc=$?
+  last=$rc
+  if [ "$rc" -eq 0 ]; then found=1; fi
+done
 if [ "$found" -eq 1 ]; then
   echo "PASS: a run slot newer than the deploy exists"
   exit 0
@@ -379,5 +393,5 @@ if [ "$last" -eq 1 ]; then # only the final poll, made at or after the deadline,
   echo "FAIL: no new run after the upload; the previous content was restored"
   exit 1
 fi
-echo "INDETERMINATE: the liveness queries failed for the whole window (HTTP $STATUS at the last one)" >&2
+echo "INDETERMINATE: the liveness query failed at the deadline and at all $retries retries (HTTP $STATUS at the last one)" >&2
 exit 3

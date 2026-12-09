@@ -110,6 +110,13 @@ async function withApi(cfg, fn) {
       }
       if (req.method === "POST" && url.pathname.startsWith(`${pre}/d1/database/`) && url.pathname.endsWith("/query")) {
         state.d1Queries = (state.d1Queries ?? 0) + 1;
+        // d1Seq: answers per query in order ("500" fails, "none" = no new row, "slot" = a new row); the last one repeats
+        if (cfg.d1Seq) {
+          const a = cfg.d1Seq[Math.min(state.d1Queries, cfg.d1Seq.length) - 1];
+          if (a === "500") { res.writeHead(500); return res.end("{}"); }
+          state.liveBody = body.toString("utf8");
+          return json(200, { success: true, result: [{ success: true, results: [{ n: a === "slot" ? 1 : 0 }] }] });
+        }
         // d1First: the FIRST query answers "no new row" (200), every later one fails with this status
         if (cfg.d1First !== undefined && state.d1Queries > 1) { res.writeHead(cfg.d1First); return res.end("{}"); }
         if (cfg.d1First === undefined && (cfg.d1Status ?? 200) !== 200) { res.writeHead(cfg.d1Status); return res.end("{}"); }
@@ -310,7 +317,7 @@ test("multipart read: the main module is extracted, so the guard matches, the up
     assert.equal(state.content, V2);
     assert.match(r.out, /read-back equals the repo file/);
     assert.equal(readFileSync(join(r.save, "previous_book.js"), "utf8"), V1);
-    assert.equal(readFileSync(join(r.save, "previous_book.raw")).toString("utf8"), multipartReply(V1).toString("utf8"));
+    assert.deepEqual(readdirSync(r.save), ["previous_book.js"], "the raw reply is never saved");
     quiet(r.out);
   });
 });
@@ -383,7 +390,8 @@ test("the real saved reply (fixtures/multipart_reply.bin) is read: its main modu
     const r = await run(DEPLOY_BOOK, base, repo);
     assert.equal(r.code, 0, r.out);
     assert.match(r.out, /deployed sha256: 8ab0265be4765a258a46aae612eef4f09d9cbfb559197e6b0071b7d20674d6cf/);
-    assert.equal(readFileSync(join(r.save, "previous_book.raw"), "utf8"), text);
+    assert.deepEqual(readdirSync(r.save), ["previous_book.js"], "the raw reply is never saved");
+    assert.equal(readFileSync(join(r.save, "previous_book.js"), "utf8"), extracted);
     assert.equal(state.content, V2);
   });
 });
@@ -524,5 +532,95 @@ test("ctx verify after a dashboard edit: INDETERMINATE (3), documented, and noth
     assert.equal(r.code, 3, r.out);
     assert.match(r.out, /expected exactly one Worker/);
     assert.equal(state.requests.filter((q) => q.method !== "GET").length, 0);
+  });
+});
+
+// ── review fixes (roborev 16895) ────────────────────────────────────
+
+function saveFolderText(dir) {
+  return readdirSync(dir).map((f) => readFileSync(join(dir, f), "utf8")).join("\n");
+}
+
+test("artifact: a reply with a second module never puts that module's bytes in the save folder", async () => {
+  const repo = makeRepo();
+  const EXTRA = "// SECOND-MODULE-BYTES-0123\n";
+  for (const mode of ["verify", "deploy"]) {
+    await withApi({ content: V1, multiTarget: [["worker.js", V1], ["extra.js", EXTRA]], d1n: 1 }, async (base) => {
+      const r = await run(["--worker", "book", "--mode", mode], base, repo);
+      assert.ok(r.code === 1 || r.code === 0, `${mode}: ${r.out}`);
+      assert.deepEqual(readdirSync(r.save), ["previous_book.js"], `${mode}: only the extracted main module`);
+      const text = saveFolderText(r.save);
+      assert.ok(!text.includes("SECOND-MODULE-BYTES"), `${mode}: the second module leaked`);
+      assert.equal(text, V1);
+    });
+  }
+});
+
+test("artifact: the save folder is empty after exit 3 on a 404 and after exit 3 on an unparsable reply", async () => {
+  const repo = makeRepo();
+  await withApi({ content: V1, getStatus: 404 }, async (base) => {
+    const r = await run(DEPLOY_BOOK, base, repo);
+    assert.equal(r.code, 3, r.out);
+    assert.deepEqual(readdirSync(r.save), []);
+  });
+  const server = http.createServer((req, res) => {
+    req.resume();
+    res.writeHead(200, { "content-type": `multipart/form-data; boundary=${BOUNDARY}` });
+    res.end(`--${BOUNDARY}\r\nContent-Disposition: form-data; name="worker.js"\r\n\r\n${V1}`);
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const r = await run(DEPLOY_BOOK, `http://127.0.0.1:${server.address().port}`, repo);
+    assert.equal(r.code, 3, r.out);
+    assert.deepEqual(readdirSync(r.save), []);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+// ── review fixes (roborev 16895 #2): the deadline poll is retried ───
+
+const liveRun = () => async (base, state) => {
+  const repo = makeRepo();
+  const r = await run(DEPLOY_BOOK, base, repo, { LIVENESS_TIMEOUT_S: "0", LIVENESS_INTERVAL_S: "0" });
+  return { r, state };
+};
+
+test("liveness retry: the deadline poll fails, a retry answers none: restore and exit 1", async () => {
+  await withApi({ content: V1, d1Seq: ["500", "none"] }, async (base, state) => {
+    const { r } = await liveRun()(base, state);
+    assert.equal(r.code, 1, r.out);
+    assert.equal(puts(state).length, 2);
+    assert.equal(state.content, V1);
+    assert.match(r.out, /DESTRUCTIVE/);
+  });
+});
+
+test("liveness retry: the deadline poll fails, a retry finds a slot: pass, nothing restored", async () => {
+  await withApi({ content: V1, d1Seq: ["500", "slot"] }, async (base, state) => {
+    const { r } = await liveRun()(base, state);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(puts(state).length, 1);
+    assert.equal(state.content, V2);
+  });
+});
+
+test("liveness retry: the deadline poll and all 3 retries fail: exit 3, nothing restored, honest message", async () => {
+  await withApi({ content: V1, d1Seq: ["500"] }, async (base, state) => {
+    const { r } = await liveRun()(base, state);
+    assert.equal(r.code, 3, r.out);
+    assert.equal(state.d1Queries, 4, "1 deadline poll + 3 retries");
+    assert.equal(puts(state).length, 1);
+    assert.ok(!/DESTRUCTIVE/.test(r.out));
+    assert.ok(!/whole window/.test(r.out));
+    assert.match(r.out, /at the deadline and at all 3 retries/);
+  });
+});
+
+test("liveness retry: a slot at the deadline poll passes with no retry", async () => {
+  await withApi({ content: V1, d1Seq: ["slot"] }, async (base, state) => {
+    const { r } = await liveRun()(base, state);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(state.d1Queries, 1);
   });
 });
