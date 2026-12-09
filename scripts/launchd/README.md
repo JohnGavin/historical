@@ -5,7 +5,7 @@ These are templates. Nothing in the repo installs or loads them; the owner does.
 | Template | Runs | Log |
 |---|---|---|
 | `io.github.johngavin.historical.hyperliquid-weekly.plist` | `scripts/run_hyperliquid_weekly.sh` (the candle fetch, the market reference step, then the backup freshness check, below), Sunday 03:00 local, and at load | `~/Library/Logs/historical/hyperliquid_weekly.log` |
-| `io.github.johngavin.historical.hyperliquid-ctx-poll.plist` | `scripts/run_hyperliquid_ctx_poll.sh` (every exchange, one run), every 300 s, and at load | `~/Library/Logs/historical/hyperliquid_ctx_poll.log` |
+| `io.github.johngavin.historical.hyperliquid-ctx-poll.plist` | `scripts/run_hyperliquid_ctx_poll.sh` (every exchange, one run), every 300 s, and at load | `~/Library/Logs/historical/hyperliquid_ctx_poll.log` — **retired 2026-12-09**: stopped and disabled (`launchctl disable`); the Worker cf-1 is the collector; laptop-1 days 2026-11-22 to 2026-12-08 are on Hugging Face |
 
 The plists call the wrappers with no arguments. Changing what a wrapper runs
 (#1084: the poller covers all exchanges by default, the weekly wrapper adds the

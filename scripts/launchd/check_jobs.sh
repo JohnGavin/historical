@@ -86,8 +86,6 @@ check_job() {
   fi
 }
 
-check_job io.github.johngavin.historical.hyperliquid-ctx-poll \
-  "$LOG_DIR/hyperliquid_ctx_poll.log" 900
 check_job io.github.johngavin.historical.hyperliquid-weekly \
   "$LOG_DIR/hyperliquid_weekly.log" 691200
 
