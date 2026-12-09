@@ -13,6 +13,10 @@
 # (R/plan_qa_gates.R::.s11_exempt_periods(), #668 P2-2). Pinned by
 # tests/testthat/test-period-norm-characterisation-668.R.
 
+# The perp_etf_ticker entity (Hyperliquid xyz: market -> comparator ETF, #870)
+# has NO block here on purpose: load_entity_resolution() derives it from
+# data/hl_cob/perp_etf_map.csv, its one home, so the pairs cannot drift.
+
 period_label:
   - alias: "Full"
     canonical: "Full Period"
