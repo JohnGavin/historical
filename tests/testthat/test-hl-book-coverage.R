@@ -156,7 +156,10 @@ test_that("a known outage turns only its own failing hour into KNOWN", {
 })
 
 test_that("known_outages.tsv: the committed file reads, a bad one is an error", {
-  expect_equal(nrow(hl_bkcov_read_outages()), 0L)
+  committed <- hl_bkcov_read_outages()
+  expect_s3_class(committed, "data.frame")
+  expect_true(all(committed$start < committed$end))
+  expect_true(all(nzchar(committed$reason)))
   f <- withr::local_tempfile(fileext = ".tsv")
   writeLines(c("# a comment", "start_utc\tend_utc\treason",
                "2026-12-07T06:00Z\t2026-12-07T08:30Z\twrong code in the collector (manual redeploy)"), f)
