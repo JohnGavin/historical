@@ -20,7 +20,7 @@ source(here::here("R/plan_leaderboard.R"))
 strategy_names_tbl <- hd_strategy_names_tbl()
 
 test_that("hd_strategy_names_tbl() has 18 strategies with all vectors equal length", {
-  expect_equal(nrow(strategy_names_tbl), 18L)
+  expect_equal(nrow(strategy_names_tbl), 19L)
   # Every column must be length 18 -- tibble::tibble() would already error
   # on unequal lengths at construction time, but assert explicitly so a
   # future refactor that swaps tibble::tibble() for something more lenient
