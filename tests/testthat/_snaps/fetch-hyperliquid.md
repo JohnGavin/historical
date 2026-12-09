@@ -151,7 +151,8 @@
 # snapshot: perp market table from allPerpMetas
 
     Code
-      print(hl_parse_perp_markets(.apm))
+      print(hl_parse_perp_markets(.apm)[setdiff(names(hl_parse_perp_markets(.apm)),
+      .nm)])
     Output
         dex       coin symbol market_class instrument_type is_delisted day_ntl_vlm
       1            BTC    BTC    main_perp            perp       FALSE          NA
@@ -171,7 +172,8 @@
 # snapshot: spot market table and out-of-scope counts
 
     Code
-      print(s$markets)
+      print(s$markets[setdiff(names(s$markets), c("pair_name", "base_token",
+        "quote_token"))])
     Output
         dex      coin    symbol market_class instrument_type is_delisted day_ntl_vlm
       1     PURR/USDC PURR/USDC    spot_pair            spot       FALSE   2254455.9
@@ -309,6 +311,7 @@
        [5] "instrument_type" "source"          "open"            "high"           
        [9] "low"             "close"           "volume_base"     "n_trades"       
       [13] "traded"          "close_time"      "market_class"    "is_delisted"    
+      [17] "pair_name"       "base_token"      "quote_token"    
 
 ---
 
