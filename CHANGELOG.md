@@ -1,5 +1,44 @@
 # Changelog
 
+## 2026-12-07 to 2026-12-09 (Cloudflare collectors to CI, cost-of-beta fixes, roborev triage)
+
+### Completed
+- #1146: month-end trials p1 and p2 pre-registered through the admission gate; trial count K = 16;
+  all 20 strategy-register rows PASS after the post-merge build.
+- #1147: reading notes on Robot Wealth's stat arb book (quantifying and combining alphas) with a
+  gap table against our code; planning kept outside this repo, as for #1120.
+- #1148, #1149, #1152: the two Hyperliquid collector Workers are deployed and verified from
+  GitHub Actions (`.github/workflows/cloudflare-workers.yml`, `scripts/cf_worker_deploy.sh`):
+  tests first, content-only upload, guard against unknown deployed code, skip when equal,
+  read-back hash, liveness poll, restore on failure, daily verify. The owner's only steps were
+  adding Workers Scripts Edit to the two existing tokens. First live deploys passed
+  (runs 48043853795 and 48116758735).
+- #1148: `scripts/check_hl_book_coverage.R` gates the last 6 drained hours from the public ledger.
+- #1150, #1151: cost-of-beta table refreshes when the Hugging Face dataset changes; baseline is NA
+  with a reason before the 2025-12-19 multiplier change; every NA cell states a reason; T0 parser
+  rejects implausible discounts and drops today's unfinished Yahoo bar; 6 pages re-rendered.
+- roborev: 8 of 9 open reviews closed, each citing its fixing PR.
+
+### Failed Approaches
+- A manual dashboard redeploy put the ctx collector code into the order-book Worker on 2026-12-07;
+  about 47 runs (16:20 to 20:15 UTC) are lost and cannot be fetched again. Now in
+  `cloudflare/hl-book-collector/known_outages.tsv`. Deploys now go through CI only.
+- The first CI deploy stopped with exit 3 (nothing written): Cloudflare returns a module Worker's
+  code as multipart, and the ctx account holds a second Worker. Fixed in #1149.
+- A D1 console query assumed `runs.body` was JSON; it is one JSON header line, a newline, then raw
+  replies. Extract the header with `substr(body, 1, instr(body, char(10)) - 1)`.
+- A node test passed locally but was cancelled on CI Node 22: `AbortSignal.timeout` does not keep
+  the event loop alive. The stalled fake fetch now holds a ref'd timer.
+
+### Accuracy / Metrics
+- Order-book collector: 12 of 12 runs an hour on 2026-12-07 outside the outage and on 2026-12-08.
+- verify.sh: root failures match the 3-failure baseline; package suite matches its 1-failure baseline.
+
+### Known Limitations
+- KV storage for the ctx collector is about 621 MB of the 1 GB free limit; a shorter TTL is planned.
+- roborev 16378 open (two low findings in the laptop upload script); three new reviews of the
+  merged PRs (16894 to 16896) not yet triaged.
+
 ## 2026-11-16 (commodity momentum trades CMR's position pool; refs #1061, #808)
 
 This changes the commodity momentum numbers (every strategy's Sharpe) once `scripts/build.sh` re-runs the chain.

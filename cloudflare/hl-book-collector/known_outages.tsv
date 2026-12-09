@@ -5,3 +5,4 @@
 # YYYY-MM-DDTHH:MMZ. Every row needs a reason. Add a row only after the public ledger shows
 # the gap; never to silence a failure that has not been explained.
 start_utc	end_utc	reason
+2026-12-07T16:20Z	2026-12-07T20:15Z	wrong Worker code: a manual dashboard redeploy put the ctx collector code into hl-book-collector until it was redeployed by hand; ledger shows 4, 0, 0, 0, 9 runs in hours 16 to 20
