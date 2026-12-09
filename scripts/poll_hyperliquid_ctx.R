@@ -9,7 +9,9 @@
 #   (the core exchange, dex "", and every add-on exchange): one `perpDexs`
 #   request lists the exchanges, then one `metaAndAssetCtxs` request each
 #   (1 + 11 = 12 requests today, weight 20 each = 240 of the 1200 per minute the
-#   API allows per IP). launchd runs it every 5 minutes (scripts/launchd/).
+#   API allows per IP). The laptop's launchd job that ran it every 5
+#   minutes was retired on 2026-12-09 (the Cloudflare Worker is the collector);
+#   this file is still library code used by the drain and migration scripts.
 #   These are PERPETUAL FUTURES, not tokenised shares.
 #
 # Output (under --out-dir, default data/dist; gitignored, never committed), one

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Is there a Time Machine snapshot at least as new as the newest data file?
-# (RECOVERY.md; run at the end of scripts/run_hyperliquid_weekly.sh.)
+# (RECOVERY.md; no scheduled job runs it any more; run it by hand.)
 #
 # Read-only. It reads the Time Machine preferences with `defaults read` (the
 # snapshot dates the machine has recorded for its destinations) and the modification
