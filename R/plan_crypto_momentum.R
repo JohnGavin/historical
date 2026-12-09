@@ -84,7 +84,7 @@ plan_crypto_momentum <- function() {
     }),
 
 
-    # ── Signals: Three momentum variants ──────────────────────────────
+    # ── Signals: Two momentum variants ───────────────────────────────
     targets::tar_target(crypto_signals, {
       library(dplyr)
       source(here::here("R/crypto_momentum.R"))
@@ -129,59 +129,35 @@ plan_crypto_momentum <- function() {
     }),
 
 
-    # ── Backtest: Residual-only momentum ──────────────────────────────
-    targets::tar_target(crypto_bt_residual, {
-      library(dplyr)
-      source(here::here("R/crypto_momentum.R"))
-
-      signals_residual <- crypto_signals |>
-        select(date, ticker, signal = mom_residual)
-
-      backtest_crypto_momentum(
-        signals_residual,
-        crypto_returns,
-        cost_bps = crypto_mom_params$cost_bps,
-        n_long = crypto_mom_params$n_long,
-        n_short = crypto_mom_params$n_short
-      )
-    }),
-
-
     # ── Summary Table: Performance by strategy ────────────────────────
     targets::tar_target(crypto_performance_summary, {
       library(dplyr)
 
       tibble::tibble(
-        strategy = c("Baseline (Total Mom)", "BTC-Adjusted", "Residual-Only"),
+        strategy = c("Baseline (Total Mom)", "BTC-Adjusted"),
         gross_sharpe = c(
           crypto_bt_baseline$summary$gross_sharpe,
-          crypto_bt_btc_adj$summary$gross_sharpe,
-          crypto_bt_residual$summary$gross_sharpe
+          crypto_bt_btc_adj$summary$gross_sharpe
         ),
         net_sharpe = c(
           crypto_bt_baseline$summary$net_sharpe,
-          crypto_bt_btc_adj$summary$net_sharpe,
-          crypto_bt_residual$summary$net_sharpe
+          crypto_bt_btc_adj$summary$net_sharpe
         ),
         gross_annual_ret = c(
           crypto_bt_baseline$summary$gross_annual_ret,
-          crypto_bt_btc_adj$summary$gross_annual_ret,
-          crypto_bt_residual$summary$gross_annual_ret
+          crypto_bt_btc_adj$summary$gross_annual_ret
         ),
         net_annual_ret = c(
           crypto_bt_baseline$summary$net_annual_ret,
-          crypto_bt_btc_adj$summary$net_annual_ret,
-          crypto_bt_residual$summary$net_annual_ret
+          crypto_bt_btc_adj$summary$net_annual_ret
         ),
         max_drawdown = c(
           crypto_bt_baseline$summary$max_drawdown,
-          crypto_bt_btc_adj$summary$max_drawdown,
-          crypto_bt_residual$summary$max_drawdown
+          crypto_bt_btc_adj$summary$max_drawdown
         ),
         avg_turnover = c(
           crypto_bt_baseline$summary$avg_turnover,
-          crypto_bt_btc_adj$summary$avg_turnover,
-          crypto_bt_residual$summary$avg_turnover
+          crypto_bt_btc_adj$summary$avg_turnover
         )
       ) |>
         mutate(across(where(is.numeric), ~ round(.x, 3)))
@@ -194,14 +170,12 @@ plan_crypto_momentum <- function() {
       library(ggplot2)
       library(scales)
 
-      # Combine all three backtests
+      # Combine both backtests
       combined <- bind_rows(
         crypto_bt_baseline$performance |>
           mutate(strategy = "Baseline (Total Mom)"),
         crypto_bt_btc_adj$performance |>
-          mutate(strategy = "BTC-Adjusted"),
-        crypto_bt_residual$performance |>
-          mutate(strategy = "Residual-Only")
+          mutate(strategy = "BTC-Adjusted")
       ) |>
         select(date, strategy, cum_ret_net)
 
@@ -210,7 +184,7 @@ plan_crypto_momentum <- function() {
         geom_line(linewidth = 0.7) +
         geom_hline(yintercept = 1, color = "grey50", linetype = "dashed") +
         scale_y_continuous(labels = scales::comma) +
-        scale_color_manual(values = hd_palette(3)) +
+        scale_color_manual(values = hd_palette(2)) +
         labs(
           x = NULL,
           y = "Cumulative return (net of costs)",
@@ -244,14 +218,12 @@ plan_crypto_momentum <- function() {
           filter(!is.na(roll_sharpe))
       }
 
-      # Compute for all three strategies
+      # Compute for both strategies
       combined <- bind_rows(
         rolling_sharpe(crypto_bt_baseline$performance) |>
           mutate(strategy = "Baseline (Total Mom)"),
         rolling_sharpe(crypto_bt_btc_adj$performance) |>
-          mutate(strategy = "BTC-Adjusted"),
-        rolling_sharpe(crypto_bt_residual$performance) |>
-          mutate(strategy = "Residual-Only")
+          mutate(strategy = "BTC-Adjusted")
       ) |>
         select(date, strategy, roll_sharpe)
 
@@ -259,7 +231,7 @@ plan_crypto_momentum <- function() {
       ggplot(combined, aes(date, roll_sharpe, color = strategy)) +
         geom_line(linewidth = 0.7) +
         geom_hline(yintercept = 0, color = "grey50", linetype = "dashed") +
-        scale_color_manual(values = hd_palette(3)) +
+        scale_color_manual(values = hd_palette(2)) +
         labs(
           x = NULL,
           y = "Rolling Sharpe ratio (36-month windows)",
@@ -276,23 +248,18 @@ plan_crypto_momentum <- function() {
     targets::tar_target(crypto_rescue_test, {
       library(dplyr)
 
-      # Check if ANY decomposed variant has positive net Sharpe
-      any_positive <- any(c(
-        crypto_bt_btc_adj$summary$net_sharpe > 0,
-        crypto_bt_residual$summary$net_sharpe > 0
-      ))
+      # Check if the decomposed (BTC-adjusted) variant has positive net Sharpe
+      any_positive <- isTRUE(crypto_bt_btc_adj$summary$net_sharpe > 0)
 
       best_sharpe <- max(c(
         crypto_bt_baseline$summary$net_sharpe,
-        crypto_bt_btc_adj$summary$net_sharpe,
-        crypto_bt_residual$summary$net_sharpe
+        crypto_bt_btc_adj$summary$net_sharpe
       ), na.rm = TRUE)
 
-      best_strategy <- c("Baseline (Total Mom)", "BTC-Adjusted", "Residual-Only")[
+      best_strategy <- c("Baseline (Total Mom)", "BTC-Adjusted")[
         which.max(c(
           crypto_bt_baseline$summary$net_sharpe,
-          crypto_bt_btc_adj$summary$net_sharpe,
-          crypto_bt_residual$summary$net_sharpe
+          crypto_bt_btc_adj$summary$net_sharpe
         ))
       ]
 
@@ -301,11 +268,11 @@ plan_crypto_momentum <- function() {
         best_strategy = best_strategy,
         best_sharpe = best_sharpe,
         interpretation = if (any_positive) {
-          "SUCCESS: At least one decomposed variant has positive Sharpe. Recommend Phase 2 (perps + funding rates)."
+          "SUCCESS: The decomposed variant has positive Sharpe. Recommend Phase 2 (perps + funding rates)."
         } else if (best_sharpe > 0) {
-          "PARTIAL: Baseline positive but decomposed variants fail. Decomposition does not help in crypto."
+          "PARTIAL: Baseline positive but decomposed variant fails. Decomposition does not help in crypto."
         } else {
-          "FAILURE: All variants have negative Sharpe. If commodities also fail (Issue #134), GLOBAL ABANDON justified."
+          "FAILURE: Both variants have negative Sharpe. If commodities also fail (Issue #134), GLOBAL ABANDON justified."
         }
       )
     })
