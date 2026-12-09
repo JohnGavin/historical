@@ -19,20 +19,25 @@ cannot, and their only backup is Time Machine. That is one failure domain with n
 off-site copy; see [Residual risks](#residual-risks).
 
 `scripts/check_backup.sh` says whether the newest Time Machine snapshot is newer than
-the newest data file. The weekly Hyperliquid job runs it and logs the result.
+the newest data file. No scheduled job runs it any more (the laptop's weekly job was
+retired, see below): run it by hand, for example at session start.
 
 **5-minute Hyperliquid snapshots (#1088).** These no longer depend on this Mac. A
 Cloudflare Worker collects them every 5 minutes into Workers KV, which holds each
 value for 10 days. A daily GitHub Actions job (`.github/workflows/hl-ctx-drain.yml`)
 copies them to the public Hugging Face dataset under `hyperliquid/`, which is the
-**primary store**. The laptop's own 5-minute job is a temporary parallel collector
-and is unloaded once the gap report shows 7 full days at 99% or better. Section
+**primary store**. The laptop's own 5-minute job (launchd) was a temporary parallel
+collector. It was stopped and disabled on 2026-12-09 and its installed copy deleted; the
+laptop-1 days 2026-11-22 to 2026-12-08 are on Hugging Face (each read back identical).
+Section
 [5-minute snapshots](#5-minute-snapshots-primary-copy-on-hugging-face) has the details.
 
 **Weekly Hyperliquid history (#1088).** The bar, funding and open-interest tables are
 also primary on Hugging Face (`hyperliquid/<table>.parquet`), extended every week by
 `.github/workflows/hl-weekly.yml`, and the raw replies are published packed, one tar per
-UTC day. The laptop's weekly job stops once that workflow has run green twice. Section
+UTC day. The laptop's weekly job (launchd) was not loaded after about 6 December 2026 and
+its installed copy was deleted on 2026-12-09; that workflow replaced it (scheduled run
+green on 2026-12-06). Section
 [Weekly history tables and packed raw](#weekly-history-tables-and-packed-raw-on-hugging-face)
 has the details.
 
@@ -72,7 +77,7 @@ keeps only the most recent 5000 bars per interval (`HL_CANDLE_PAGE_MAX` in
 | `perp_15m.parquet`, `spot_15m.parquet` | 15-minute bars | Refetch the last window only | about 52 days. **Older rows are backup only** |
 | `perp_funding.parquet`, `perp_funding_daily.parquet` | funding rows and their daily sums | Refetch: `fetch_hyperliquid.R --funding=true` | the API serves the full funding history |
 | `perp_oi_snapshot.parquet` | open interest, one snapshot per run | **Backup only** | the API has no open-interest history: only the current value exists |
-| `perp_ctx_5m/date=YYYY-MM-DD/<collector>.parquet` (before PR #1086: one file `perp_ctx_5m.parquet`) | 5-minute mid, oracle and mark prices, funding, open interest, volume per market | **Backup only** for the laptop's `laptop-1` files; the Worker's `cf-1` files are on HF (restore from there) | `metaAndAssetCtxs` has no history. Can be rebuilt from its raw files (below), not from the API |
+| `perp_ctx_5m/date=YYYY-MM-DD/<collector>.parquet` (before PR #1086: one file `perp_ctx_5m.parquet`) | 5-minute mid, oracle and mark prices, funding, open interest, volume per market | The laptop's `laptop-1` days 2026-11-22 to 2026-12-08 and the Worker's `cf-1` files are on HF (restore from there); the laptop collector stopped on 2026-12-09 | `metaAndAssetCtxs` has no history. Can be rebuilt from its raw files (below), not from the API |
 | `perp_dexs.parquet` | exchange reference table | Refetch: `fetch_hyperliquid.R` | current list only |
 | `perp_dex_params.parquet` | per-market funding parameters (multiplier, interest rate, clamp), one row per change seen | Refetch gives the **current** values only (the same `perpDexs` request) | **Past values are backup only**: the venue records no change date, so a value replaced since the last weekly run cannot be fetched again. Restore it from the Hugging Face copy or a backup of this file. Used by the cost-of-beta page (#1105) |
 | `perp_markets.parquet` | market long names, categories, definitions | Refetch the current page: `scripts/fetch_hl_market_reference.R` | a market that drops off the exchange's page keeps its last text only here. **Names of delisted markets are backup only** |
@@ -173,8 +178,9 @@ Nothing in it needs the Mac. Its recovery copy is an artifact of the run (14 day
 | The eight datasets in the HF row above | Public Hugging Face dataset `finance-data` | Different provider | Hugging Face's, with git history of the dataset |
 | Fetcher and pipeline code | `git` remote | Different provider | full history |
 
-Not backed up anywhere else: the laptop's own 5-minute snapshots and raw replies (the
-Worker's `cf-1` ones are on Hugging Face, above), the open-interest snapshots and the
+Not backed up anywhere else: the laptop's own 5-minute raw replies (the parsed
+`laptop-1` days 2026-11-22 to 2026-12-08 and the Worker's `cf-1` ones are on Hugging Face,
+above), the open-interest snapshots and the
 older hourly and 15-minute bars (the open-interest snapshots and the older bars are also on
 Hugging Face once the seed has been applied). Terms on redistribution of Hyperliquid's data: not located by the owner
 (2026-11-22); the owner decided on 2026-11-22 to publish the data, raw replies included, to
@@ -193,7 +199,7 @@ Maximum data loss on a full disaster of this Mac:
 |---|---|---|
 | Refetchable files | none for the source's retained window | fetch again |
 | 5-minute snapshots collected by the Worker (`cf-1`) | up to 1 day plus the drain's lateness; none for what KV still holds (10 days) | the daily drain publishes to HF; KV is the buffer |
-| Unrecoverable files (laptop 5-minute, open interest, market names, old bars) | the age of the newest snapshot at the time of the loss | Time Machine runs hourly **while a backup drive is connected**. A drive is not always connected, so in practice the RPO is the time since the last connection: days, sometimes more. `scripts/check_backup.sh` measures exactly this gap |
+| Unrecoverable files (laptop 5-minute raw replies, open interest, market names, old bars) | the age of the newest snapshot at the time of the loss | Time Machine runs hourly **while a backup drive is connected**. A drive is not always connected, so in practice the RPO is the time since the last connection: days, sometimes more. `scripts/check_backup.sh` (run by hand) measures exactly this gap |
 | The eight HF datasets | the last upload to Hugging Face | uploads are manual (`scripts/upload_hf.sh`) |
 
 The 5-minute poller adds a row set every 5 minutes, so every hour without a snapshot
@@ -277,8 +283,8 @@ Run from the repository root. Check out the repository with `git` first, then:
    DAY=2026-11-20 nix develop . --command Rscript -e 'source("scripts/poll_hyperliquid_ctx.R"); r <- hl_ctx_replay_day(as.Date(Sys.getenv("DAY")), "data/raw/hyperliquid", "data/dist/perp_ctx_5m"); str(r)'
    ```
 
-6. **Verify** (next section). Do not resume the launchd jobs' normal reporting until
-   the checks pass.
+6. **Verify** (next section). The laptop's launchd jobs were retired on 2026-12-09, so
+   there is nothing to resume on this Mac; do not reinstall them.
 
 ## Verification
 
@@ -338,7 +344,8 @@ Stated so they are decided, not discovered:
   collection; the data already on HF stays. A drain that does not run for 10 days loses
   the oldest undrained days.
 - **Time Machine is only as current as the last connection.** `scripts/check_backup.sh`
-  makes that visible weekly; it does not make a backup happen.
+  makes that visible when you run it by hand (no job runs it now); it does not make a
+  backup happen.
 - **The check reads recorded dates, not a restore.** A PASS means a snapshot newer than
   the data is recorded; only a drill proves it can be read back.
 - **The 15-minute and hourly windows keep shrinking history.** Each week the API drops
