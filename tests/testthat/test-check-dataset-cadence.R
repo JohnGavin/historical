@@ -1,0 +1,112 @@
+testthat::local_edition(3)
+
+# scripts/check_dataset_cadence.R (#863 slices 1-2). The judging functions are
+# tested with an injected reader and a fixed `today`, so no network and no
+# clock. A planted overdue dataset must go red; a dataset with no date column
+# must be COULD-NOT-DECIDE, never a pass.
+
+.repo <- normalizePath(here::here())
+source(file.path(.repo, "scripts", "check_dataset_cadence.R"))
+
+.today <- as.Date("2026-12-09")
+.reader <- function(dates) {
+  function(dataset, date_column) dates[[dataset]]
+}
+.entry <- function(days, col = "date") {
+  list(expected_update_days = days, date_column = col)
+}
+
+test_that("a dataset inside its cadence is WITHIN-CADENCE", {
+  r <- cdc_judge("a", .entry(1L), .reader(list(a = as.Date("2026-12-08"))), .today)
+  expect_equal(r$verdict, "WITHIN-CADENCE")
+  expect_equal(r$age_days, 1)
+})
+
+test_that("the one-day grace is inclusive and no more", {
+  edge <- .today - (30L + CDC_GRACE_DAYS)
+  expect_equal(cdc_judge("a", .entry(30L), .reader(list(a = edge)), .today)$verdict,
+               "WITHIN-CADENCE")
+  expect_equal(cdc_judge("a", .entry(30L), .reader(list(a = edge - 1L)), .today)$verdict,
+               "OLDER-THAN-CADENCE")
+})
+
+test_that("a planted overdue dataset is OLDER-THAN-CADENCE and the run exits 1", {
+  reg <- list(fresh = .entry(1L), overdue = .entry(1L))
+  rd <- .reader(list(fresh = as.Date("2026-12-08"), overdue = as.Date("2026-11-01")))
+  out <- utils::capture.output(status <- cdc_run(reg, rd, .today))
+  expect_equal(status, 1L)
+  expect_match(paste(out, collapse = "\n"), "overdue +OLDER-THAN-CADENCE")
+  # The wording must not claim a cause.
+  expect_false(any(grepl("fetch broke|broken", out)))
+  expect_match(paste(out, collapse = "\n"), "cause unknown")
+})
+
+test_that("a dataset with no date column is COULD-NOT-DECIDE and the run exits 3", {
+  reg <- list(fresh = .entry(1L), nodate = .entry(1L, col = NA_character_))
+  rd <- .reader(list(fresh = as.Date("2026-12-08")))
+  out <- utils::capture.output(status <- cdc_run(reg, rd, .today))
+  expect_equal(status, 3L)
+  expect_match(paste(out, collapse = "\n"), "nodate +COULD-NOT-DECIDE")
+  expect_match(paste(out, collapse = "\n"), "no date column")
+})
+
+test_that("an NA cadence and an unreadable dataset are COULD-NOT-DECIDE with a reason", {
+  na_c <- cdc_judge("a", .entry(NA_integer_), .reader(list()), .today)
+  expect_equal(na_c$verdict, "COULD-NOT-DECIDE")
+  expect_match(na_c$reason, "no update cadence")
+  boom <- function(dataset, date_column) stop("network down")
+  bad <- cdc_judge("a", .entry(1L), boom, .today)
+  expect_equal(bad$verdict, "COULD-NOT-DECIDE")
+  expect_match(bad$reason, "network down")
+  empty <- cdc_judge("a", .entry(1L), .reader(list(a = as.Date(NA))), .today)
+  expect_equal(empty$verdict, "COULD-NOT-DECIDE")
+})
+
+test_that("an archived dataset is not judged and is not read", {
+  boom <- function(dataset, date_column) stop("must not be read")
+  r <- cdc_judge("a", .entry("archived"), boom, .today)
+  expect_equal(r$verdict, "ARCHIVED")
+})
+
+test_that("older-than-cadence outranks could-not-decide in the exit status", {
+  reg <- list(overdue = .entry(1L), nodate = .entry(1L, col = NA_character_))
+  rd <- .reader(list(overdue = as.Date("2020-01-01")))
+  utils::capture.output(status <- cdc_run(reg, rd, .today))
+  expect_equal(status, 1L)
+})
+
+test_that("an unknown dataset name is a usage error (exit 2)", {
+  utils::capture.output(status <- cdc_run(list(a = .entry(1L)), .reader(list()), .today,
+                                          datasets = "nope"))
+  expect_equal(status, 2L)
+})
+
+# End to end through the package's own read path, on the bundled fixtures.
+.run_script <- function(args) {
+  out <- suppressWarnings(system2(
+    file.path(R.home("bin"), "Rscript"),
+    c(file.path(.repo, "scripts", "check_dataset_cadence.R"), args),
+    stdout = TRUE, stderr = TRUE, env = "HD_USE_SAMPLE_DATA=1"))
+  list(status = attr(out, "status") %||% 0L, text = paste(out, collapse = "\n"))
+}
+`%||%` <- function(a, b) if (is.null(a)) b else a
+
+test_that("the real registry on sample fixtures: crypto_daily is overdue far in the future", {
+  skip_if_not_installed("pkgload")
+  r <- .run_script(c("--today=2099-01-01", "--datasets=crypto_daily,equity_daily"))
+  expect_equal(r$status, 1L)
+  expect_match(r$text, "crypto_daily +OLDER-THAN-CADENCE")
+  expect_match(r$text, "equity_daily +ARCHIVED")
+})
+
+test_that("the real registry: metadata has no date column -> exit 3", {
+  skip_if_not_installed("pkgload")
+  r <- .run_script("--datasets=metadata,equity_daily")
+  expect_equal(r$status, 3L)
+  expect_match(r$text, "metadata +COULD-NOT-DECIDE")
+})
+
+test_that("a bad argument is exit 2", {
+  skip_if_not_installed("pkgload")
+  expect_equal(.run_script("--bogus")$status, 2L)
+})
