@@ -439,7 +439,7 @@ test_that("the convention check recognises each convention and refuses to guess"
   alt <- .conv_data("starting")
   mix$hourly$premium <- 0.5 * mix$hourly$premium + 0.5 * alt$hourly$premium
   expect_identical(cm_convention_check(mix$hourly, mix$five)$outcome, "could_not_decide")
-  expect_error(cm_convention_check(e$hourly[c("coin", "time")], e$five), "needs columns")
+  expect_error(cm_convention_check(e$hourly[c("coin", "time")], e$five), "need columns")
 })
 
 test_that("an undecided convention makes the verdict INDETERMINATE end to end", {
