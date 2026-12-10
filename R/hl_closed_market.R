@@ -25,9 +25,43 @@ cm_prereg <- function() {
     min_closed_bars  = 2000L,  # minimum usable closed-session bars
     min_clusters     = 200L,   # minimum distinct closed hours
     premium_window_h = 24L,    # signal = premium minus mean of the prior 24 hours
-    premium_min_n    = 12L     # ... needing at least 12 of those 24 present
+    premium_min_n    = 12L,    # ... needing at least 12 of those 24 present
+    conv_min_rows    = 500L,   # funding-hour convention check: hourly rows needed to decide
+    conv_min_slots   = 9L,     # ... of the 12 five-minute slots in each window
+    conv_margin      = 0.9     # ... smaller mean abs difference must be below 0.9 x the larger
   )
 }
+
+#' The pre-registered constants for the 5-minute test (#1090; one home)
+#'
+#' Two signals (S1 premium-to-oracle, S2 own 15-minute return). The XYZ100 lead
+#' signal (the former S3) is dropped: it is the same number for every market in
+#' a slot, so a per-slot cross-market rank correlation is undefined for it and a
+#' shuffle across markets changes nothing.
+#'
+#' @return A named list. `tail` is the one-sided tail probability applied to
+#'   every null-based test of the family: `alpha / n_signals`.
+#' @noRd
+cm_prereg_1090 <- function() {
+  p <- list(
+    alpha            = 0.01,   # family-wise level over the signals
+    n_signals        = 2L,     # S1 and S2
+    ic_closed_min    = 0.03,   # closed-session rank IC, at least
+    ic_gap_min       = 0.02,   # closed minus regular rank IC, at least
+    min_weeks        = 8L,     # weeks of data before a verdict
+    min_weekend_blocks = 8L,   # complete weekend blocks before a verdict
+    min_coverage     = 0.9,    # slot coverage in the closed blocks
+    n_shuffles       = 2000L   # shuffles of the signal across markets within a slot
+  )
+  p$tail <- p$alpha / p$n_signals
+  p
+}
+
+#' A percentile as text without trailing zeros (for sealed text and the document)
+#' @param x Fraction in (0, 1).
+#' @return e.g. `"99.5th"`.
+#' @noRd
+cm_pct_label <- function(x) paste0(format(100 * x, digits = 6, trim = TRUE), "th")
 
 # ---- 1. Which xyz markets are US-listed ------------------------------------
 
@@ -185,6 +219,58 @@ cm_build_panel <- function(funding, bars, skip = 0L,
 
 # ---- 3. The statistic -------------------------------------------------------
 
+.cm_block_id <- function(bar_open, closed) {
+  h <- as.numeric(bar_open)
+  u <- sort(unique(h))
+  cl <- as.logical(closed)[match(u, h)]
+  new <- c(TRUE, diff(u) > 3600 | cl[-1] != cl[-length(cl)])
+  cumsum(new)[match(h, u)]
+}
+
+#' The time-half cut: the median of the distinct closed bar-open hours
+#'
+#' Fixed by the sample (hours, not values). The SAME cut splits open and closed
+#' bars: half 1 is `bar_open <= cut`, half 2 is `bar_open > cut`.
+#' @param panel Needs `bar_open`, `closed`.
+#' @return Numeric (seconds since epoch), `NA` if no closed bar.
+#' @export
+cm_half_cut <- function(panel) {
+  hrs <- sort(unique(as.numeric(panel$bar_open[panel$closed %in% TRUE])))
+  if (!length(hrs)) NA_real_ else stats::median(hrs)
+}
+
+#' The most liquid third of markets
+#'
+#' Rank by the median number of trades per hourly bar over ALL of a market's
+#' bars in the sample, BEFORE the minimum-trades filter and before the 09:30
+#' drop, an untraded or missing `n_trades` counting as 0. The third is
+#' `ceiling(n_markets / 3)` markets; ties in the median break by coin name
+#' (ascending), so the set is deterministic.
+#' @param bars Data frame with `coin`, `n_trades`.
+#' @return Character vector of coins.
+#' @export
+cm_liquid_markets <- function(bars) {
+  nt <- ifelse(is.na(bars$n_trades), 0, bars$n_trades)
+  med <- tapply(nt, bars$coin, stats::median)
+  coins <- names(med)
+  k <- ceiling(length(coins) / 3)
+  ord <- order(-as.numeric(med), coins, method = "radix")
+  coins[ord][seq_len(k)]
+}
+
+#' The five fits of the verdict, as sub-panels
+#' @param panel Output of [cm_build_panel()] at skip 0.
+#' @param liquid Coins from [cm_liquid_markets()].
+#' @return Named list `all`, `half1`, `half2`, `liquid` of data frames.
+#' @export
+cm_subsets <- function(panel, liquid) {
+  cut <- cm_half_cut(panel)
+  b <- as.numeric(panel$bar_open)
+  list(all = panel, half1 = panel[b <= cut, , drop = FALSE],
+       half2 = panel[b > cut, , drop = FALSE],
+       liquid = panel[panel$coin %in% liquid, , drop = FALSE])
+}
+
 #' Interaction of premium and the closed-session flag
 #'
 #' Fits `y ~ z + z:closed + closed` with a separate intercept per market
@@ -193,12 +279,18 @@ cm_build_panel <- function(funding, bars, skip = 0L,
 #' independent unit is the hour). The prediction is NEGATIVE: a high premium is
 #' followed by a fall, more so when the cash market is shut.
 #'
+#' `cluster = "block"` clusters instead by run of consecutive hours with the same
+#' closed flag (a weeknight, a weekend, an open session). It is a NON-BINDING
+#' reported check: the verdict uses the hour-clustered fit only.
+#'
 #' @param panel Output of [cm_build_panel()] (needs `coin`, `bar_open`, `z`, `y`,
 #'   `closed`).
+#' @param cluster `"hour"` (binding) or `"block"` (reported check).
 #' @return One-row data frame: `estimate`, `se`, `t`, `n`, `n_clusters`,
 #'   `z_main_estimate`, `z_main_t`.
 #' @export
-cm_interaction <- function(panel) {
+cm_interaction <- function(panel, cluster = c("hour", "block")) {
+  cluster <- match.arg(cluster)
   need <- c("coin", "bar_open", "z", "y", "closed")
   if (!all(need %in% names(panel))) {
     cli::cli_abort(c("x" = "{.arg panel} needs columns {.field {need}}."))
@@ -207,7 +299,8 @@ cm_interaction <- function(panel) {
   na_row <- data.frame(estimate = NA_real_, se = NA_real_, t = NA_real_,
                        n = nrow(d), n_clusters = NA_integer_,
                        z_main_estimate = NA_real_, z_main_t = NA_real_)
-  cl <- as.numeric(d$bar_open)
+  cl <- if (cluster == "hour") as.numeric(d$bar_open) else
+    .cm_block_id(d$bar_open, d$closed)
   g <- length(unique(cl))
   if (nrow(d) < 10L || g < 3L || !any(d$closed) || all(d$closed)) return(na_row)
   X <- cbind(z = d$z, zc = d$z * d$closed, c = as.numeric(d$closed))
@@ -278,7 +371,8 @@ cm_sample_counts <- function(funding, bars, skip = 0L,
   cl <- pn[pn$closed, , drop = FALSE]
   hrs <- sort(unique(as.numeric(cl$bar_open)))
   run_len <- if (length(hrs)) as.numeric(table(cumsum(c(TRUE, diff(hrs) > 3600)))) else numeric()
-  mid <- if (length(hrs)) stats::median(hrs) else NA_real_
+  mid <- cm_half_cut(pn)
+  per_mkt <- as.numeric(table(cl$coin))
   data.frame(
     n_markets = length(unique(pn$coin)), n_bars = nrow(pn),
     n_closed_bars = nrow(cl), n_closed_hours = length(hrs),
@@ -287,6 +381,8 @@ cm_sample_counts <- function(funding, bars, skip = 0L,
     n_long_blocks = sum(run_len >= 24),     # weekends and holidays
     n_short_blocks = sum(run_len < 24),     # weeknights
     n_closed_hours_half1 = sum(hrs <= mid), n_closed_hours_half2 = sum(hrs > mid),
+    closed_bars_per_market_min = if (length(per_mkt)) min(per_mkt) else NA_real_,
+    closed_bars_per_market_median = if (length(per_mkt)) stats::median(per_mkt) else NA_real_,
     first = if (nrow(pn)) min(pn$bar_open) else as.POSIXct(NA),
     last  = if (nrow(pn)) max(pn$bar_open) else as.POSIXct(NA)
   )
@@ -321,14 +417,23 @@ cm_n_eff_interaction <- function(n_closed_hours, n_open_hours) {
 #'   at [cm_n_eff_interaction()]).
 #' @param oracle_known Logical: TRUE only when the oracle's closed-hours
 #'   behaviour has been determined and recorded before the run.
-#' @return A list: `verdict` (PASS / FAIL / INDETERMINATE) and `reason`.
+#' @param convention Outcome of [cm_convention_check()]: `"ending"` or
+#'   `"starting"`. Anything else (including `"could_not_decide"`) is INDETERMINATE.
+#' @return A list: `verdict` (PASS / FAIL / INDETERMINATE), `reason` and
+#'   `caveats` (character, possibly empty).
 #' @export
 cm_verdict <- function(main, skip1, half1, half2, liquid,
-                       n_closed_bars, n_closed_hours, mde, oracle_known) {
+                       n_closed_bars, n_closed_hours, mde, oracle_known,
+                       convention = NA_character_) {
   p <- cm_prereg()
-  out <- function(v, r) list(verdict = v, reason = r)
+  out <- function(v, r, caveats = character()) {
+    list(verdict = v, reason = r, caveats = caveats)
+  }
   if (!isTRUE(oracle_known)) {
     return(out("INDETERMINATE", "oracle behaviour in closed hours is unknown"))
+  }
+  if (!(length(convention) == 1L && convention %in% c("ending", "starting"))) {
+    return(out("INDETERMINATE", "the funding-hour convention could not be decided"))
   }
   if (is.na(n_closed_bars) || n_closed_bars < p$min_closed_bars) {
     return(out("INDETERMINATE", "fewer closed-session bars than the minimum"))
@@ -342,13 +447,183 @@ cm_verdict <- function(main, skip1, half1, half2, liquid,
     return(out("INDETERMINATE", "an estimate could not be computed"))
   }
   neg <- function(x) x$estimate < 0
+  # Pre-registered refutation branch: the wrong sign at or beyond the bar is a
+  # FAIL whatever the power. Without it FAIL is unreachable on this sample.
+  if (!neg(main) && main$t >= p$t_bar) {
+    return(out("FAIL", "refuted: the interaction is at or beyond the bar in the wrong sign"))
+  }
   pass <- neg(main) && main$t <= -p$t_bar &&
     all(vapply(list(skip1, half1, half2, liquid),
                function(x) neg(x) && x$t <= -p$t_bar_side, logical(1)))
-  if (pass) return(out("PASS", "all pre-registered conditions met"))
+  if (pass) {
+    return(out("PASS", "all pre-registered conditions met",
+               caveats = "survivor_only_population"))
+  }
   if (is.na(mde) || mde > p$target_effect) {
     return(out("INDETERMINATE",
                "underpowered: the smallest detectable effect exceeds the target effect, so a miss is not a refutation"))
   }
   out("FAIL", "adequately powered and a pre-registered condition was not met")
+}
+
+# ---- 6. Funding-hour convention check (compares premium with premium) ------
+
+#' Which hour does a funding row describe? (pre-registered decision rule)
+#'
+#' For each hourly funding row stamped `T`, compare its premium with the mean
+#' 5-minute premium over `[T - 1h, T)` ("ending", the pre-registered convention)
+#' and over `[T, T + 1h)` ("starting"). A window counts only with at least
+#' `conv_min_slots` of its 12 slots present. Uses premium only, never a return.
+#'
+#' Outcome: `"ending"` or `"starting"` when at least `conv_min_rows` rows have
+#' both windows and the smaller mean absolute difference is below
+#' `conv_margin` times the larger; otherwise `"could_not_decide"` (too few rows,
+#' a tie, or a gap inside the margin). `could_not_decide` makes the verdict
+#' INDETERMINATE ([cm_verdict()]).
+#'
+#' @param hourly Data frame `coin`, `time` (POSIXct), `premium`.
+#' @param five Data frame `coin`, `time` (POSIXct slot start), `premium`.
+#' @return A one-row data frame: `outcome`, `n_rows`, `mad_ending`,
+#'   `mad_starting`.
+#' @export
+cm_convention_check <- function(hourly, five) {
+  p <- cm_prereg()
+  H <- 3600
+  need <- c("coin", "time", "premium")
+  if (!all(need %in% names(hourly)) || !all(need %in% names(five))) {
+    cli::cli_abort(c("x" = "Both inputs need columns {.field {need}}."))
+  }
+  hs <- round(as.numeric(hourly$time) / H) * H
+  bucket <- floor(as.numeric(five$time) / H) * H     # the hour a slot starts in
+  key <- paste(five$coin, bucket, sep = "|")
+  ok <- !is.na(five$premium)
+  cnt <- tapply(ok, key, sum)
+  sm <- tapply(ifelse(ok, five$premium, 0), key, sum)
+  win <- function(coin, start) {
+    k <- paste(coin, start, sep = "|")
+    n <- as.numeric(cnt[k]); s <- as.numeric(sm[k])
+    ifelse(!is.na(n) & n >= p$conv_min_slots, s / n, NA_real_)
+  }
+  m_end   <- win(hourly$coin, hs - H)   # [T-1h, T)
+  m_start <- win(hourly$coin, hs)       # [T, T+1h)
+  use <- !is.na(hourly$premium) & !is.na(m_end) & !is.na(m_start)
+  n <- sum(use)
+  if (n == 0L) {
+    return(data.frame(outcome = "could_not_decide", n_rows = 0L,
+                      mad_ending = NA_real_, mad_starting = NA_real_,
+                      stringsAsFactors = FALSE))
+  }
+  mad_e <- mean(abs(hourly$premium[use] - m_end[use]))
+  mad_s <- mean(abs(hourly$premium[use] - m_start[use]))
+  outcome <- "could_not_decide"
+  if (n >= p$conv_min_rows) {
+    if (mad_e < p$conv_margin * mad_s) outcome <- "ending"
+    if (mad_s < p$conv_margin * mad_e) outcome <- "starting"
+  }
+  data.frame(outcome = outcome, n_rows = n, mad_ending = mad_e,
+             mad_starting = mad_s, stringsAsFactors = FALSE)
+}
+
+# ---- 7. Figures in the pre-registration document (generated, then checked) --
+
+#' Every derived figure the pre-registration states, from the committed inputs
+#'
+#' The document marks each such figure as `<!--fig:KEY-->value<!--/fig-->`;
+#' [cm_check_doc_figures()] compares them with this function, so a figure cannot
+#' drift from its source or be typed by hand.
+#'
+#' @param population Data frame read from `data/hl_xyz_us_markets.csv`.
+#' @param counts Data frame `key`, `value` read from
+#'   `data/hl_closed_market_counts.csv` (written by
+#'   `scripts/closed_market_sample_counts.R`; counts only).
+#' @param population_file Path of the population CSV (for its sha256).
+#' @return Named character vector.
+#' @export
+cm_doc_figures <- function(population, counts, population_file) {
+  p <- cm_prereg(); q <- cm_prereg_1090()
+  fmt <- function(x) format(x, big.mark = ",", scientific = FALSE, trim = TRUE)
+  cn <- stats::setNames(as.character(counts$value), counts$key)
+  num <- function(k) as.numeric(cn[[k]])
+  inscope <- population$in_scope %in% TRUE
+  delisted <- population$is_delisted %in% TRUE
+  n_eff <- cm_n_eff_interaction(num("closed_hours"), num("open_hours"))
+  mde <- cm_min_detectable_effect(n_eff)
+  open_bars <- num("usable_bars") - num("closed_bars")
+  n_eff_bars <- cm_n_eff_interaction(num("closed_bars"), open_bars)
+  need <- ((p$t_bar + stats::qnorm(p$power)) / p$target_effect)^2
+  w1090 <- ((p$t_bar + stats::qnorm(p$power)) / q$ic_closed_min)^2
+  const <- function(x, prefix) {
+    v <- vapply(x, function(e) format(e, big.mark = ",", trim = TRUE), character(1))
+    stats::setNames(v, paste0(prefix, names(x)))
+  }
+  c(
+    const(p, "c_"), const(q, "c1090_"),
+    n_xyz = fmt(nrow(population)),
+    n_in_scope = fmt(sum(inscope)),
+    n_us_stock_etf = fmt(sum(population$us_class %in% "us_stock_or_etf")),
+    n_us_index = fmt(sum(population$us_class %in% "us_index")),
+    n_out_scope = fmt(sum(population$in_scope %in% FALSE)),
+    n_unclassified = fmt(sum(is.na(population$in_scope))),
+    n_delisted = fmt(sum(delisted)),
+    n_delisted_unclassified = fmt(sum(delisted & is.na(population$in_scope))),
+    n_delisted_in_scope = fmt(sum(delisted & inscope)),
+    population_sha256 = digest::digest(file = population_file, algo = "sha256"),
+    data_end = cn[["data_end"]],
+    funding_first = cn[["funding_first"]],
+    funding_rows = fmt(num("funding_rows")),
+    bars_first = cn[["bars_first"]],
+    hourly_bars = fmt(num("hourly_bars")),
+    untraded_bars = fmt(num("untraded_bars")),
+    usable_bars = fmt(num("usable_bars")),
+    n_markets = fmt(num("markets")),
+    closed_bars = fmt(num("closed_bars")),
+    closed_hours = fmt(num("closed_hours")),
+    closed_hours_half = fmt(num("closed_hours_half1")),
+    open_hours = fmt(num("open_hours")),
+    closed_blocks = fmt(num("closed_blocks")),
+    long_blocks = fmt(num("long_blocks")),
+    short_blocks = fmt(num("short_blocks")),
+    per_market_min = fmt(num("closed_per_market_min")),
+    per_market_median = fmt(num("closed_per_market_median")),
+    closed_bars_skip1 = fmt(num("closed_bars_skip1")),
+    closed_bars_skip2 = fmt(num("closed_bars_skip2")),
+    closed_bars_mt10 = fmt(num("closed_bars_mt10")),
+    closed_bars_mt50 = fmt(num("closed_bars_mt50")),
+    n_eff = fmt(round(n_eff)),
+    mde = sprintf("%.3f", mde),
+    mde_bars = sprintf("%.4f", cm_min_detectable_effect(n_eff_bars)),
+    n_eff_needed = fmt(round(need)),
+    ratio_n = fmt(round(need / n_eff)),
+    ratio_effect = sprintf("%.1f", mde / p$target_effect),
+    shuffle_pct = cm_pct_label(1 - q$tail),
+    boot_pct = cm_pct_label(q$tail),
+    windows_1090 = fmt(round(w1090)),
+    slots_1090 = fmt(round(3 * w1090))
+  )
+}
+
+#' Compare the marked figures in the document with the generated ones
+#'
+#' @param doc_text Character vector (lines of the document).
+#' @param figures Output of [cm_doc_figures()].
+#' @return A data frame `key`, `problem` (`"differs"`, `"unknown key"` or
+#'   `"not in document"`) with one row per problem; zero rows means they agree.
+#' @export
+cm_check_doc_figures <- function(doc_text, figures) {
+  txt <- paste(doc_text, collapse = "\n")
+  m <- gregexpr("<!--fig:([a-z0-9_]+)-->(.*?)<!--/fig-->", txt, perl = TRUE)[[1]]
+  keys <- character(); vals <- character()
+  if (m[1] != -1L) {
+    hits <- regmatches(txt, list(m))[[1]]
+    keys <- sub("^<!--fig:([a-z0-9_]+)-->.*$", "\\1", hits, perl = TRUE)
+    vals <- sub("^<!--fig:[a-z0-9_]+-->(.*?)<!--/fig-->$", "\\1", hits, perl = TRUE)
+  }
+  bad <- data.frame(key = character(), problem = character(), stringsAsFactors = FALSE)
+  add <- function(k, pr) bad[nrow(bad) + 1L, ] <<- list(k, pr)
+  for (i in seq_along(keys)) {
+    if (!keys[i] %in% names(figures)) add(keys[i], "unknown key")
+    else if (!identical(vals[i], unname(figures[[keys[i]]]))) add(keys[i], "differs")
+  }
+  for (k in setdiff(names(figures), keys)) add(k, "not in document")
+  bad
 }

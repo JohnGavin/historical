@@ -257,12 +257,13 @@ test_that("cm_n_eff_interaction is n * p * (1 - p) and rejects non-counts", {
 # ---- the pre-registered verdict --------------------------------------------
 
 .res <- function(est, t) data.frame(estimate = est, t = t)
-.verd <- function(main = .res(-1, -3.5), skip1 = .res(-1, -2.5), h1 = .res(-1, -2.2),
-                  h2 = .res(-1, -2.4), liq = .res(-1, -2.1), nb = 5000, nh = 1000,
-                  mde = 0.01, oracle = TRUE) {
+.verd_full <- function(main = .res(-1, -3.5), skip1 = .res(-1, -2.5), h1 = .res(-1, -2.2),
+                       h2 = .res(-1, -2.4), liq = .res(-1, -2.1), nb = 5000, nh = 1000,
+                       mde = 0.01, oracle = TRUE, conv = "ending") {
   cm_verdict(main, skip1, h1, h2, liq, n_closed_bars = nb, n_closed_hours = nh,
-             mde = mde, oracle_known = oracle)$verdict
+             mde = mde, oracle_known = oracle, convention = conv)
 }
+.verd <- function(...) .verd_full(...)$verdict
 
 test_that("PASS needs every pre-registered condition", {
   expect_identical(.verd(), "PASS")
@@ -271,6 +272,34 @@ test_that("PASS needs every pre-registered condition", {
   expect_identical(.verd(h1 = .res(1, 2.5)), "FAIL")               # sign flips in a half
   expect_identical(.verd(liq = .res(-1, -1.9)), "FAIL")            # fails in the liquid third
   expect_identical(.verd(main = .res(1, 4)), "FAIL")               # significant, wrong sign
+})
+
+test_that("a PASS always carries the survivor-only caveat; no other verdict claims one", {
+  expect_identical(.verd_full()$caveats, "survivor_only_population")
+  expect_identical(.verd_full(main = .res(-1, -2.9))$caveats, character())
+  expect_identical(.verd_full(oracle = FALSE)$caveats, character())
+})
+
+test_that("a wrong-sign result at the bar is a FAIL whatever the power (refutation branch)", {
+  # underpowered (mde 0.2 > target 0.02): a mere miss is INDETERMINATE ...
+  expect_identical(.verd(main = .res(-1, -1), mde = 0.2), "INDETERMINATE")
+  # ... but the wrong sign at or beyond the bar refutes regardless
+  expect_identical(.verd(main = .res(1, 4), mde = 0.2), "FAIL")
+  expect_identical(.verd(main = .res(1, 3), mde = 0.2), "FAIL")              # exactly at the bar
+  expect_match(.verd_full(main = .res(1, 4), mde = 0.2)$reason, "wrong sign")
+  # wrong sign but short of the bar is not a refutation: still underpowered
+  expect_identical(.verd(main = .res(1, 2.9), mde = 0.2), "INDETERMINATE")
+  # the refutation does not override the gates that make the data unusable
+  expect_identical(.verd(main = .res(1, 4), mde = 0.2, oracle = FALSE), "INDETERMINATE")
+  expect_identical(.verd(main = .res(1, 4), mde = 0.2, nb = 100), "INDETERMINATE")
+  expect_identical(.verd(main = .res(1, 4), mde = 0.2, conv = "could_not_decide"), "INDETERMINATE")
+})
+
+test_that("the funding-hour convention must be decided before any verdict", {
+  expect_identical(.verd(conv = "could_not_decide"), "INDETERMINATE")
+  expect_identical(.verd(conv = NA_character_), "INDETERMINATE")
+  expect_identical(.verd(conv = "starting"), "PASS")   # decided either way is enough
+  expect_identical(.verd(oracle = FALSE, conv = "ending"), "INDETERMINATE")
 })
 
 test_that("INDETERMINATE is distinct from FAIL: unknown oracle, thin sample, low power, NA", {
@@ -286,11 +315,135 @@ test_that("INDETERMINATE is distinct from FAIL: unknown oracle, thin sample, low
   expect_identical(.verd(oracle = FALSE, main = .res(-1, -9)), "INDETERMINATE")
 })
 
-test_that("the pre-registered constants are the ones the document states", {
-  p <- cm_prereg()
-  expect_identical(p$t_bar, 3)
-  expect_identical(p$min_trades, 20L)
-  expect_identical(p$min_closed_bars, 2000L)
-  expect_identical(p$min_clusters, 200L)
-  expect_identical(p$target_effect, 0.02)
+test_that("every pre-registered constant is pinned (a change is a recorded deviation)", {
+  expect_identical(cm_prereg(), list(
+    t_bar = 3, t_bar_side = 2, power = 0.8, target_effect = 0.02,
+    min_trades = 20L, min_closed_bars = 2000L, min_clusters = 200L,
+    premium_window_h = 24L, premium_min_n = 12L,
+    conv_min_rows = 500L, conv_min_slots = 9L, conv_margin = 0.9))
+  expect_identical(cm_prereg_1090(), list(
+    alpha = 0.01, n_signals = 2L, ic_closed_min = 0.03, ic_gap_min = 0.02,
+    min_weeks = 8L, min_weekend_blocks = 8L, min_coverage = 0.9,
+    n_shuffles = 2000L, tail = 0.005))
+  expect_identical(cm_pct_label(1 - cm_prereg_1090()$tail), "99.5th")
+  expect_identical(cm_pct_label(cm_prereg_1090()$tail), "0.5th")
+})
+
+# ---- halves, liquid third, block clustering (F8, F12) -----------------------
+
+test_that("the time halves use ONE cut for open and closed bars", {
+  h <- seq(.utc("2026-03-02 00:00:00"), by = 3600, length.out = 10)
+  pn <- data.frame(coin = "a", bar_open = h, z = 0, y = 0,
+                   closed = c(TRUE, TRUE, FALSE, TRUE, TRUE, FALSE, TRUE, TRUE, FALSE, TRUE))
+  # distinct closed hours are h1 h2 h4 h5 h7 h8 h10: seven, median is h5
+  expect_equal(cm_half_cut(pn), as.numeric(h[5]))
+  s <- cm_subsets(pn, liquid = "a")
+  expect_equal(sort(as.numeric(c(s$half1$bar_open, s$half2$bar_open))), as.numeric(h))
+  expect_true(all(s$half1$bar_open <= h[5]) && all(s$half2$bar_open > h[5]))
+  expect_equal(nrow(s$half1) + nrow(s$half2), nrow(pn))     # open hour 3 and 6 split by the same cut
+  expect_true(h[3] %in% s$half1$bar_open && h[6] %in% s$half2$bar_open)
+  # an even count of closed hours: the cut lies between two hours, halves are equal
+  pn2 <- pn[pn$closed, ][1:6, ]
+  expect_equal(sum(pn2$bar_open <= cm_half_cut(pn2)), 3L)
+})
+
+test_that("the most liquid third is a ceiling, uses all bars before any filter, ties by name", {
+  mk <- function(coin, nt) data.frame(coin = coin, n_trades = nt, stringsAsFactors = FALSE)
+  # 7 markets: ceiling(7/3) = 3
+  bars <- rbind(mk("d", c(10, 10, 10)), mk("c", c(50, 50, 1)), mk("b", c(50, 50, 1)),
+                mk("a", c(5, 5, 5)), mk("e", c(100, 100, 100)), mk("f", c(0, 0, 0)),
+                mk("g", c(NA, NA, 7)))
+  # medians: d10 c50 b50 a5 e100 f0 g7 (NA counts as 0 -> median 0 for g's (0,0,7) = 0)
+  expect_identical(cm_liquid_markets(bars), c("e", "b", "c"))   # tie b/c broken by name
+  # the filter order matters: untraded (0 trades) bars stay in the median, so a market
+  # with many untraded hours ranks lower than one with the same busy hours only
+  busy <- rbind(mk("x", c(100, 100, 0, 0, 0)), mk("y", c(60, 60, 60, 60, 60)), mk("z", c(1, 1, 1, 1, 1)))
+  expect_identical(cm_liquid_markets(busy), "y")                 # ceiling(3/3) = 1; x median is 0
+  # a ceiling, never a floor: 4 markets -> 2
+  expect_length(cm_liquid_markets(rbind(mk("a", 1), mk("b", 2), mk("c", 3), mk("d", 4))), 2L)
+})
+
+test_that("block clustering equals an independent computation and responds to serial correlation", {
+  set.seed(8)
+  nh <- 80L
+  hrs <- .utc("2026-03-02 00:00:00") + 3600 * (0:(nh - 1))
+  pat <- rep(c(TRUE, TRUE, TRUE, FALSE, FALSE), length.out = nh)
+  d <- data.frame(coin = rep(c("a", "b"), each = nh), bar_open = rep(hrs, 2),
+                  closed = rep(pat, 2), stringsAsFactors = FALSE)
+  d$z <- stats::rnorm(nrow(d)); d$y <- stats::rnorm(nrow(d)) - 0.3 * d$z * d$closed
+  got <- cm_interaction(d, cluster = "block")
+  r <- rle(pat)
+  blk <- rep(rep(seq_along(r$lengths), r$lengths), 2)       # runs counted straight off the pattern
+  fit <- stats::lm(y ~ z + z:closed + closed + factor(coin), data = d)
+  X <- stats::model.matrix(fit); e <- stats::resid(fit)
+  bread <- solve(crossprod(X)); g <- length(unique(blk))
+  V <- (g / (g - 1)) * bread %*% crossprod(rowsum(X * e, blk)) %*% bread
+  expect_equal(got$se, unname(sqrt(V["z:closedTRUE", "z:closedTRUE"])), tolerance = 1e-8)
+  expect_equal(got$n_clusters, g)
+  expect_equal(got$estimate, cm_interaction(d)$estimate)    # same point estimate, different SE only
+  expect_false(isTRUE(all.equal(got$se, cm_interaction(d, cluster = "hour")$se)))
+
+  # [PLANTED] persistent shocks in z and y shared by all markets: the hour-clustered SE
+  # is too small and the block-clustered one is larger
+  set.seed(4)
+  ar <- function(n) as.numeric(stats::arima.sim(list(ar = 0.9), n))
+  nh2 <- 600L
+  hrs2 <- .utc("2026-03-02 00:00:00") + 3600 * (0:(nh2 - 1))
+  cl2 <- rep(rep(c(TRUE, FALSE), each = 20), length.out = nh2)
+  zz <- ar(nh2); ee <- ar(nh2)
+  d2 <- data.frame(coin = rep(c("a", "b", "c"), each = nh2), bar_open = rep(hrs2, 3),
+                   closed = rep(cl2, 3), z = rep(zz, 3), y = rep(ee, 3) + stats::rnorm(3 * nh2, 0, 0.1))
+  expect_gt(cm_interaction(d2, cluster = "block")$se, cm_interaction(d2, cluster = "hour")$se)
+})
+
+# ---- the funding-hour convention check (F9) ---------------------------------
+
+.conv_data <- function(mode, nh = 400L, ncoin = 3L, drop_slots = FALSE) {
+  set.seed(2)
+  t0 <- .utc("2026-12-01 00:00:00")
+  slots <- t0 + 300 * (0:(12 * (nh + 2) - 1))
+  coins <- paste0("xyz:C", seq_len(ncoin))
+  five <- do.call(rbind, lapply(coins, function(cn)
+    data.frame(coin = cn, time = slots, premium = stats::rnorm(length(slots)),
+               stringsAsFactors = FALSE)))
+  if (drop_slots) five <- five[(seq_len(nrow(five)) %% 12L) > 4L, ]   # 7 of 12 slots left per hour (< 9)
+  stamps <- t0 + 3600 * seq_len(nh)
+  w <- function(cn, lo, hi) {
+    f <- five[five$coin == cn & five$time >= lo & five$time < hi, ]
+    mean(f$premium)
+  }
+  hourly <- do.call(rbind, lapply(coins, function(cn) {
+    pr <- vapply(stamps, function(s) switch(mode,
+      ending   = w(cn, s - 3600, s),
+      starting = w(cn, s, s + 3600),
+      noise    = stats::rnorm(1)), numeric(1))
+    data.frame(coin = cn, time = stamps, premium = pr, stringsAsFactors = FALSE)
+  }))
+  list(hourly = hourly, five = five)
+}
+
+test_that("the convention check recognises each convention and refuses to guess", {
+  e <- .conv_data("ending");   expect_identical(cm_convention_check(e$hourly, e$five)$outcome, "ending")
+  s <- .conv_data("starting"); expect_identical(cm_convention_check(s$hourly, s$five)$outcome, "starting")
+  # [PLANTED] a premium unrelated to either window: the two differences tie -> could not decide
+  n <- .conv_data("noise");    expect_identical(cm_convention_check(n$hourly, n$five)$outcome, "could_not_decide")
+  # [PLANTED] a perfect match but fewer rows than the minimum
+  few <- .conv_data("ending", nh = 100L, ncoin = 3L)       # 300 rows < 500
+  r <- cm_convention_check(few$hourly, few$five)
+  expect_identical(r$outcome, "could_not_decide"); expect_equal(r$n_rows, 300L)
+  # [PLANTED] windows with too few 5-minute slots are unusable: no rows, no decision
+  sp <- .conv_data("ending", drop_slots = TRUE)
+  expect_identical(cm_convention_check(sp$hourly, sp$five)$outcome, "could_not_decide")
+  # [PLANTED] a margin: a half-and-half mixture of the two windows is inside the 0.9 margin
+  mix <- .conv_data("ending")
+  alt <- .conv_data("starting")
+  mix$hourly$premium <- 0.5 * mix$hourly$premium + 0.5 * alt$hourly$premium
+  expect_identical(cm_convention_check(mix$hourly, mix$five)$outcome, "could_not_decide")
+  expect_error(cm_convention_check(e$hourly[c("coin", "time")], e$five), "needs columns")
+})
+
+test_that("an undecided convention makes the verdict INDETERMINATE end to end", {
+  n <- .conv_data("noise")
+  conv <- cm_convention_check(n$hourly, n$five)$outcome
+  expect_identical(.verd(conv = conv), "INDETERMINATE")
 })
