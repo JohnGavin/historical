@@ -43,9 +43,9 @@ source(here::here("R/hl_t0_inputs.R"))
 # A read that may legitimately find nothing (a table not published yet): returns the data
 # frame, or NULL with the stated reason. Only a missing object is "nothing"; any other
 # failure is rethrown.
-.hl_cob_read_optional <- function(url) {
+.hl_cob_read_optional <- function(url, prep = identity) {
   out <- tryCatch(
-    list(data = dplyr::collect(duckplyr::read_parquet_duckdb(url)), reason = NA_character_),
+    list(data = dplyr::collect(prep(duckplyr::read_parquet_duckdb(url))), reason = NA_character_),
     error = function(e) list(data = NULL, reason = conditionMessage(e))
   )
   if (is.null(out$data) && !.hl_cob_is_not_published(out$reason)) {
@@ -141,6 +141,17 @@ plan_hl_cost_of_beta <- function() {
       hl_cob_hf_rev
       .hl_cob_read_optional(paste0(.HL_COB_HF_BASE, "/perp_dex_params.parquet"))
     }),
+    # Order books (#1103): may be absent until the collector has published (a missing object is
+    # "not published yet", any other failure aborts). Cut in the read: see hl_cob_book_prep().
+    targets::tar_target(hl_cob_book_raw, {
+      hl_cob_hf_rev
+      .hl_cob_read_optional(
+        paste0(.HL_COB_HF_BASE, "/perp_l2_book/date=*/cf-2.parquet"),
+        hl_cob_book_prep(hl_cob_set$coin,
+                         as.POSIXct(max(hl_cob_daily$date) - .HL_COB_BOOK_WINDOW_DAYS, tz = "UTC")))
+    }, tidy_eval = FALSE),
+    targets::tar_target(hl_cob_book_depth_tbl,
+                        if (is.null(hl_cob_book_raw$data)) NULL else hl_book_depth_summary(hl_cob_book_raw$data)),
     targets::tar_target(hl_cob_ctx_params_raw, .hl_cob_fetch_raw_ctx(), cue = targets::tar_cue(mode = "always")),
     targets::tar_target(hl_cob_etf_raw, .hl_cob_etf_target(unique(hl_cob_config$perp_etf_map$etf)),
                         cue = targets::tar_cue(mode = "always")),
@@ -158,7 +169,8 @@ plan_hl_cost_of_beta <- function() {
         set = hl_cob_set, funding_all = hl_cob_funding_stats_tbl, vol = hl_cob_vol_tbl,
         params = hl_parse_ctx_market_params(hl_cob_ctx_params_raw$lines),
         dex_params = hl_cob_latest_dex_params(hl_cob_dex_params_raw$data),
-        spread = hl_cob_spread_tbl, cfg = hl_cob_config, etf = etf
+        spread = hl_cob_spread_tbl, cfg = hl_cob_config, etf = etf,
+        depth = hl_cob_book_depth_tbl
       )
     }),
     targets::tar_target(hl_cob_notes, list(
@@ -181,6 +193,9 @@ plan_hl_cost_of_beta <- function() {
       min_funding_days = .HL_COB_MIN_FUNDING_DAYS, min_weekday_days = .HL_COB_MIN_WEEKDAY_DAYS,
       liq_window_days = .HL_COB_LIQ_WINDOW_DAYS, hours_per_year = .HL_COB_HOURS_PER_YEAR,
       boot_level = .HL_COB_BOOT_LEVEL,
+      depth_sizes_usd = .HL_COB_DEPTH_SIZES_USD, depth_pctl = .HL_COB_DEPTH_PCTL,
+      min_book_snapshots = .HL_COB_MIN_BOOK_SNAPSHOTS, book_window_days = .HL_COB_BOOK_WINDOW_DAYS,
+      book_published = !is.null(hl_cob_book_raw$data),
       default_interest_per_8h = .HL_COB_DEFAULT_INTEREST_PER_8H,
       funding_change = hl_cob_config$funding_change,
       futures_funds = sort(unique(hl_cob_config$perp_etf_map$etf[hl_cob_config$perp_etf_map$etf_kind == "futures_fund"]))
