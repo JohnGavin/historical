@@ -62,7 +62,11 @@
 #                               file per UTC day by scripts/hl_day_partitions.R.
 #   spot_daily.parquet / spot_hourly.parquet
 #                               spot pairs with non-zero 24h volume; same shape,
-#                               instrument_type = "spot"
+#                               instrument_type = "spot". Bar files also carry
+#                               pair_name, base_token, quote_token (the quote token
+#                               is the quote currency), resolved from spotMeta (#1099
+#                               G1); NA for perps and for an unresolvable token
+#                               index. `coin` ("@NNN") stays the key.
 #   perp_funding_daily.parquet  upsert on (dex, coin, date); sum of hourly
 #                               fundingRate + n_hours (partial days visible)
 #   perp_funding.parquet        RAW funding rows keyed (dex, coin, time_ms):
@@ -679,7 +683,9 @@ hl_empty_markets <- function() {
   data.frame(dex = character(), coin = character(), symbol = character(),
              market_class = character(), instrument_type = character(),
              is_delisted = logical(), day_ntl_vlm = numeric(),
-             traded_24h = logical(), stringsAsFactors = FALSE)
+             traded_24h = logical(), pair_name = character(),
+             base_token = character(), quote_token = character(),
+             stringsAsFactors = FALSE)
 }
 
 # allPerpMetas -> perp markets, all exchanges (one request). The list is one
@@ -713,9 +719,56 @@ hl_parse_perp_markets <- function(apm) {
     mutate(dex = ifelse(cls == "builder_perp", sub(":.*$", "", coin), ""),
            symbol = hl_bare_symbol(coin), market_class = cls,
            instrument_type = "perp", day_ntl_vlm = NA_real_,
-           traded_24h = NA) |>
+           traded_24h = NA, pair_name = NA_character_,
+           base_token = NA_character_, quote_token = NA_character_) |>
     select(dex, coin, symbol, market_class, instrument_type, is_delisted,
-           day_ntl_vlm, traded_24h)
+           day_ntl_vlm, traded_24h, pair_name, base_token, quote_token)
+}
+
+# G1 (#1099): resolve each spot pair to its base and quote token NAMES from
+# spotMeta. `universe[[k]]$tokens` is c(base_index, quote_index); the indices
+# point at `tokens[[j]]$index` (matched by that field, never by position). The
+# quote token IS the quote currency. A pair whose token index is not in
+# spotMeta$tokens (or whose `tokens` is not two indices) gets NA names and one
+# warning listing it: a name is never guessed. `@NNN` stays the key.
+hl_spot_names <- function(spot_meta, warn = TRUE) {
+  u <- spot_meta$universe
+  tk <- spot_meta$tokens
+  tok_idx <- vapply(tk, function(t) as.numeric(t$index %||% NA_real_), numeric(1))
+  tok_name <- vapply(tk, function(t) as.character(t$name %||% NA_character_),
+                     character(1))
+  name_of <- function(i) {
+    if (length(i) != 1L || is.na(i)) return(NA_character_)
+    hit <- which(tok_idx == i)
+    if (length(hit) != 1L) NA_character_ else tok_name[hit]
+  }
+  one <- function(r) {
+    ids <- unlist(r$tokens)
+    if (length(ids) != 2L) return(c(NA_character_, NA_character_))
+    c(name_of(as.numeric(ids[1])), name_of(as.numeric(ids[2])))
+  }
+  nm <- t(vapply(u, one, character(2)))
+  out <- data.frame(
+    coin = vapply(u, function(r) as.character(r$name), character(1)),
+    base_token = nm[, 1], quote_token = nm[, 2], stringsAsFactors = FALSE
+  )
+  out$pair_name <- ifelse(is.na(out$base_token) | is.na(out$quote_token),
+                          NA_character_,
+                          paste0(out$base_token, "/", out$quote_token))
+  if (warn) hl_warn_unresolved_spot(out$coin[is.na(out$pair_name)])
+  out
+}
+
+# One warning naming the pairs whose names could not be resolved. hl_run calls it
+# for the pairs it will fetch (a pair with no volume is not fetched, so its
+# missing name is not noise).
+hl_warn_unresolved_spot <- function(coins) {
+  if (length(coins) > 0L) {
+    cli::cli_warn(c("!" = "{length(coins)} spot pair{?s} with an unresolvable token index: names left NA",
+                    "i" = "{.val {utils::head(coins, 10)}}"),
+                  class = "hl_unknown_spot_token")
+  }
+  invisible(coins)
 }
 
 # spotMeta (pair universe) + spotMetaAndAssetCtxs (contexts) -> list(
@@ -744,6 +797,10 @@ hl_parse_spot_markets <- function(spot_meta, spot_ctxs) {
     day_ntl_vlm = unname(vlm[universe]), stringsAsFactors = FALSE
   ) |>
     mutate(traded_24h = day_ntl_vlm > 0)
+  nms <- hl_spot_names(spot_meta, warn = FALSE)
+  markets <- cbind(markets, nms[match(markets$coin, nms$coin),
+                                c("pair_name", "base_token", "quote_token")])
+  rownames(markets) <- NULL
   oos <- table(factor(ctx_class[!ctx_class %in% HL_IN_SCOPE_CLASSES],
                       levels = setdiff(HL_MARKET_CLASSES, HL_IN_SCOPE_CLASSES)))
   list(markets = markets,
@@ -1140,6 +1197,8 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
                        (!is.na(markets$traded_24h) & markets$traded_24h), ]
   if (!is.null(max_markets)) markets <- utils::head(markets, max_markets)
   if (nrow(markets) == 0L) return(indeterminate("empty market list"))
+  hl_warn_unresolved_spot(markets$coin[markets$instrument_type == "spot" &
+                                         is.na(markets$pair_name)])
   markets <- hl_shuffle_markets(markets, seed)
   failed <- list()
 
@@ -1205,7 +1264,10 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
         dp <- hl_drop_in_progress(c_raw, end_ms)
         out$n_dropped <- out$n_dropped + dp$n_dropped
         out$bars[[itv]] <- hl_parse_candles(dp$kept, dex, coin, itv, itype) |>
-          mutate(market_class = cls, is_delisted = delisted)
+          mutate(market_class = cls, is_delisted = delisted,
+                 pair_name = markets$pair_name[i],
+                 base_token = markets$base_token[i],
+                 quote_token = markets$quote_token[i])
       }
       if (funding && itype == "perp") {
         daily <- out$bars[["1d"]]
