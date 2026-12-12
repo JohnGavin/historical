@@ -182,6 +182,13 @@ jobs:
           Rscript scripts/fetch_hyperliquid.R --out-dir=hl_dist --raw-dir=hl_raw --intervals=1d,1h,15m,4h --start="$start"
           Rscript scripts/fetch_hl_market_reference.R --out-dir=hl_dist --raw-dir=hl_raw
 
+      # Asset-class coverage (#1111): shows a red step when a live market is unclassified,
+      # but never blocks the publish (an unclassified market is a to-do, not data loss).
+      - name: Asset-class coverage
+        if: ${{ !inputs.backfill_4h }}
+        continue-on-error: true
+        run: Rscript scripts/fetch_hl_market_reference.R --check-coverage --out-dir=hl_dist
+
       - name: Guard, nothing may be lost
         run: Rscript scripts/hl_history_guard.R guard --old-dir=hl_old --new-dir=hl_dist
 
