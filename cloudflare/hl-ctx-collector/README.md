@@ -16,7 +16,9 @@ on Hugging Face (prefix `hyperliquid/`). KV is only a 10-day buffer.
   the last good exchange list (key `meta/perpdexs`, written on every success, kept 30
   days) and the header says `perp_dexs.source: "cached"` with the failed status. With no
   stored list the value is the header alone, so a failed fetch is told apart from a
-  missing run (#1113).
+  missing run (#1113). Exchange requests that fail (mostly HTTP 429, a rate limit) are
+  retried once, together, after a 10 second pause; the retry's reply takes the failed
+  one's place, and a request that fails twice stays `ok:false`.
 - Expiry: 10 days (`expirationTtl` 864000), so there is no delete job.
 - Test: `node --test tests/hl_ctx_collector/worker.test.mjs` (also run by the R test
   suite, `tests/testthat/test-hl-ctx-collector.R`). It stubs `fetch` and the KV binding
@@ -25,9 +27,10 @@ on Hugging Face (prefix `hyperliquid/`). KV is only a 10-day buffer.
 ## Free-plan limits this stays inside
 
 Cloudflare docs, read 2026-11-22: 100,000 Worker requests a day (we use 288); 50
-subrequests per run, where KV calls count as well as fetches (we use at most 49, in
-the fallback run: `perpDexs`, one retry, one KV read, one KV write, plus 45 exchanges;
-more than 45 exchanges are cut off and `truncated:true` is recorded); 1,000 KV writes a
+subrequests per run, where KV calls count as well as fetches (we use at most 48, in
+the worst run: `perpDexs`, one retry, one KV read, one KV write, plus 22 exchanges each
+asked twice; more than 22 exchanges are cut off and `truncated:true` is recorded; the
+live count is 11); 1,000 KV writes a
 day (we use 576: the slot value and the stored exchange list, 288 each); 1 GB KV storage (10 days is about 0.7 GB); 10 ms CPU per
 cron run (the Worker only moves bytes). Reading values through the REST API is limited
 to 1,200 requests per 5 minutes; the drain paces itself under that.
@@ -67,7 +70,7 @@ to 1,200 requests per 5 minutes; the drain paces itself under that.
 
 ## Committed file hash
 
-sha256 of `worker.js`: `344b8099000826ee3dac5442b2b85ab47edd890ca35693ab8a3fa980aaea2b2a`
+sha256 of `worker.js`: `ccd28151d0f18429449883d30341855c7f4eab8bc104fd294aef79051223aa84`
 
 Recompute after any edit (macOS; on Linux use `sha256sum`) and update the line above:
 

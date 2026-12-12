@@ -11,7 +11,8 @@
 // reply bodies as raw bytes, back to back, in the header's `replies` order. Each
 // body's length is `bytes` in the header, so one bad body (an HTML rate-limit
 // page, say) cannot corrupt the others. A failed or non-200 reply has ok:false,
-// bytes:0 and no body. If `perpDexs` fails (twice: it is retried once after a short wait)
+// bytes:0 and no body. Exchange requests that fail (a 429 rate limit, mostly) are retried once,
+// together, after a 10 s pause; the retry's reply replaces the failed one in the same position. If `perpDexs` fails (twice: it is retried once after a short wait)
 // the Worker uses the last good exchange list, which it stores in KV on every success,
 // and marks the header `perp_dexs.source: "cached"` (a fresh list is "live"); the failed
 // status is kept. Only when there is no stored list either is the value the header alone.
@@ -23,12 +24,20 @@
 
 const INFO_URL = "https://api.hyperliquid.xyz/info";
 // 50 subrequests per run (fetches and KV calls both count). The worst case is the fallback
-// run: `perpDexs` (1) + retry (1) + stored-list read (1) + frame write (1) = 4, so 45 exchanges
-// make 49. A successful run uses `perpDexs` + list write + frame write = 3.
-const MAX_EXCHANGES = 45;
+// run in which every exchange also fails once and is retried: `perpDexs` (1) + retry (1) +
+// stored-list read (1) + frame write (1) = 4, plus 2 per exchange, so 22 exchanges make 48
+// (23 would make 50, over the 49 the test holds). A successful run uses `perpDexs` + list
+// write + frame write = 3, plus 2 per exchange if every one is retried.
+const MAX_EXCHANGES = 22;
 const LIST_KEY = "meta/perpdexs"; // last good exchange list; not under ctx/, so the drain ignores it
 const LIST_TTL_SECONDS = 2592000; // 30 days; refreshed on every success
 const RETRY_WAIT_MS = 2000; // wait before the one retry of `perpDexs`
+// Wait before the one retry pass over the exchange requests that failed. Measured 2026-12-07/08
+// (#1113): a rate-limited slot stayed limited for the 2 s between the two `perpDexs` tries and
+// the sub-second burst after them, and the next slot, 5 minutes later, was always fine. So the
+// window is longer than 2 s and shorter than 5 minutes; 10 s is well past the first and leaves
+// the whole run (about 15 s) far inside the 5-minute interval.
+const BACKOFF_MS = 10000;
 const PARALLEL = 6; // simultaneous connections allowed per invocation
 const TTL_SECONDS = 864000; // 10 days
 const encoder = new TextEncoder();
@@ -75,6 +84,19 @@ async function storedNames(env) {
   }
 }
 
+// metaAndAssetCtxs for each exchange, PARALLEL at a time; results in the order of `dexes`.
+async function fetchAll(dexes) {
+  const out = [];
+  for (let i = 0; i < dexes.length; i += PARALLEL) {
+    const batch = dexes.slice(i, i + PARALLEL);
+    const got = await Promise.all(
+      batch.map((dex) => info(dex === "" ? { type: "metaAndAssetCtxs" } : { type: "metaAndAssetCtxs", dex })),
+    );
+    out.push(...got);
+  }
+  return out;
+}
+
 function frame(header, bodies) {
   const head = encoder.encode(JSON.stringify(header) + "\n");
   const out = new Uint8Array(head.length + bodies.reduce((n, b) => n + b.length, 0));
@@ -118,23 +140,28 @@ export default {
     if (names !== null) {
       header.truncated = names.length > MAX_EXCHANGES;
       const todo = names.slice(0, MAX_EXCHANGES);
-      for (let i = 0; i < todo.length; i += PARALLEL) {
-        const batch = todo.slice(i, i + PARALLEL);
-        const got = await Promise.all(
-          batch.map((dex) => info(dex === "" ? { type: "metaAndAssetCtxs" } : { type: "metaAndAssetCtxs", dex })),
-        );
-        got.forEach((r, j) => {
-          const body = r.ok ? r.bytes : new Uint8Array(0);
-          header.replies.push({
-            dex: batch[j],
-            fetched_at_us: String(r.at * 1000),
-            status: r.status,
-            ok: r.ok,
-            bytes: body.length,
-          });
-          bodies.push(body);
+      const results = await fetchAll(todo);
+      const failed = todo.map((_, i) => i).filter((i) => !results[i].ok);
+      if (failed.length > 0) {
+        // One retry pass over the failed requests only, after a pause past the rate-limit window.
+        const backoff = Number(env.HL_BACKOFF_MS ?? BACKOFF_MS); // tests set 0; production leaves it unset
+        await new Promise((resolve) => setTimeout(resolve, backoff));
+        const again = await fetchAll(failed.map((i) => todo[i]));
+        failed.forEach((i, k) => {
+          results[i] = again[k];
         });
       }
+      results.forEach((r, i) => {
+        const body = r.ok ? r.bytes : new Uint8Array(0);
+        header.replies.push({
+          dex: todo[i],
+          fetched_at_us: String(r.at * 1000),
+          status: r.status,
+          ok: r.ok,
+          bytes: body.length,
+        });
+        bodies.push(body);
+      });
     }
     await env.HL_CTX.put(key, frame(header, bodies), { expirationTtl: TTL_SECONDS });
   },
