@@ -1,0 +1,15 @@
+# Hyperliquid asset-class mapping (#1111). Read by scripts/fetch_hl_market_reference.R.
+# One row per (dex, coin), or one row per exchange when coin is "*" (a default for
+# every market of that exchange the trade.xyz specification page does not describe).
+# A row for an exact coin beats the page-derived class; the page beats a "*" row.
+# dex "" is the core exchange. asset_class is one of: crypto, equity_index, stock,
+# commodity, fx, rates, leveraged_etf, pre_ipo, other. underlying may be empty.
+# source says where the row comes from; any hand entry says "MANUAL: no source".
+# Checked 2026-12-09: neither allPerpMetas (universe fields: szDecimals, name,
+# maxLeverage, marginTableId, isDelisted, growthMode, onlyIsolated, marginMode,
+# lastFeeScaleChangeTime, deployerFeeScale) nor perpDexs carries a class field.
+# A market with no row here and no page description is "unclassified", counted by
+# the coverage check, never guessed. Tracked in #1111.
+dex,coin,asset_class,underlying,source,source_date
+,*,crypto,,MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas),2026-12-09
+hyna,*,crypto,,MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs),2026-12-09
