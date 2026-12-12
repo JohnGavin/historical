@@ -23,6 +23,25 @@
 #' See `inst/COLUMN_NAMING.md` for the full canonical-column table and all
 #' source-system synonyms (GitHub issue \href{https://github.com/JohnGavin/historical/issues/316}{#316}).
 #'
+#' ## Update cadence (#863)
+#'
+#' Each entry also carries `expected_update_days` and `date_column`. They are
+#' separate from `frequency`, which describes the observation spacing of the
+#' series, not how often the source is refreshed.
+#'
+#' - `expected_update_days`: an integer (days between refreshes, taken from
+#'   the dataset's documented schedule), the string `"archived"` (no refresh
+#'   by decision, see `docs/DATA_SOURCING_LESSONS.md`; not judged for age),
+#'   or `NA_integer_` (no schedule is documented, so none is claimed).
+#' - `date_column`: the column holding the observation date, or
+#'   `NA_character_` where the dataset has no observation-date column:
+#'   `metadata` and `metadata_amendments` (per-ticker and change-log rows),
+#'   `jst_macrohistory` (an integer `year`), `fundamentals` (filing and
+#'   period dates, not observation dates) and `kraken_ohlcvt` (a bar `time`).
+#'
+#' `crypto_daily` is 1 because `.github/workflows/crypto-daily.yml` refreshes
+#' it once a day. No other dataset has a documented refresh schedule today.
+#'
 #' @return Named list of dataset metadata
 #' @family discovery
 #' @export
@@ -33,6 +52,8 @@ hd_datasets <- function() {
       schema = c("date", "open", "high", "low", "close", "adjusted_close",
                  "volume", "ticker", "source", "asset_class", "updated_at"),
       frequency = "daily",
+      expected_update_days = "archived",
+      date_column = "date",
       description = paste0(
         "US equities daily OHLCV (Yahoo Finance). ",
         "WARNING: survivorship-biased — universe reflects currently-listed ",
@@ -49,18 +70,24 @@ hd_datasets <- function() {
       schema = c("date", "open", "high", "low", "close", "volume",
                  "ticker", "source", "asset_class", "updated_at"),
       frequency = "daily",
+      expected_update_days = 1L,
+      date_column = "date",
       description = "Cryptocurrency daily OHLCV (Yahoo Finance)"
     ),
     macro_daily = list(
       url = hd_base_url("macro_daily.parquet"),
       schema = c("date", "value", "series_id", "source"),
       frequency = "mixed",
+      expected_update_days = "archived",
+      date_column = "date",
       description = "FRED macro series (SP500, VIX, rates, GDP, CPI, etc.)"
     ),
     factors = list(
       url = hd_base_url("factors.parquet"),
       schema = c("date", "factor_name", "value", "dataset", "frequency", "source", "updated_at"),
       frequency = "daily+monthly",
+      expected_update_days = NA_integer_,
+      date_column = "date",
       description = "Fama-French factors (FF3, FF5, Momentum, 1926+)"
     ),
     metadata = list(
@@ -74,12 +101,16 @@ hd_datasets <- function() {
                  "full_exchange", "yield_type", "short_name", "quote_type",
                  "asset_class", "source"),
       frequency = "static",
+      expected_update_days = NA_integer_,
+      date_column = NA_character_,
       description = "Per-ticker metadata: exchange, sector, market cap, ETF fees/yield/returns, coverage stats"
     ),
     macro_vintages = list(
       url = hd_base_url("macro_vintages.parquet"),
       schema = c("series_id", "date", "pub_date", "value"),
       frequency = "vintage",
+      expected_update_days = NA_integer_,
+      date_column = "date",
       description = "FRED macro revision history: value as known at each publication date (ALFRED API)"
     ),
     metadata_amendments = list(
@@ -87,6 +118,8 @@ hd_datasets <- function() {
       schema = c("ticker", "field", "old_value", "new_value",
                  "source", "method", "amended_at", "amended_by", "reversible"),
       frequency = "append-only",
+      expected_update_days = NA_integer_,
+      date_column = NA_character_,
       description = "PIT log of all metadata changes: computed fields, enrichments, corrections"
     ),
     jst_macrohistory = list(
@@ -97,6 +130,8 @@ hd_datasets <- function() {
                  "pop", "unemp", "stir", "ltrate", "xrusd", "debtgdp",
                  "tloans", "tmort", "crisisJST", "money", "narrowm"),
       frequency = "annual",
+      expected_update_days = NA_integer_,
+      date_column = NA_character_,
       description = paste0(
         "Jorda-Schularick-Taylor Macrohistory Database (Release 6): ",
         "18 countries, 1870-2020, annual returns for equity, bonds, housing, ",
@@ -109,6 +144,8 @@ hd_datasets <- function() {
       schema = c("date", "open", "high", "low", "close",
                  "adjusted_close", "volume", "ticker"),
       frequency = "daily",
+      expected_update_days = NA_integer_,
+      date_column = "date",
       description = paste0(
         "US equities daily adjusted OHLCV via AlphaVantage API (not a parquet snapshot). ",
         "Use hd_alphavantage(ticker) to fetch. ",
@@ -127,6 +164,8 @@ hd_datasets <- function() {
                  "xbrl_tag", "original_value", "latest_value", "restated",
                  "source"),
       frequency = "filing",
+      expected_update_days = NA_integer_,
+      date_column = NA_character_,
       description = paste0(
         "SEC EDGAR XBRL company-fundamentals revision triangle: one row ",
         "per (ticker, xbrl_tag, fiscal_period), carrying both the ",
@@ -148,6 +187,8 @@ hd_datasets <- function() {
       schema = c("ticker", "pair", "interval_min", "time", "open", "high",
                  "low", "close", "volume", "trades"),
       frequency = "60min+1440min",
+      expected_update_days = NA_integer_,
+      date_column = NA_character_,
       description = paste0(
         "Kraken exchange OHLCVT bars (hourly + daily) for 19 pairs: ",
         "6 crypto majors (BTC, ETH, SOL, XRP, ADA, LINK vs USD), ",

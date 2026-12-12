@@ -13,6 +13,37 @@ test_that("hd_datasets returns expected structure", {
   }
 })
 
+test_that("every entry declares expected_update_days and date_column (#863)", {
+  ds <- hd_datasets()
+  for (nm in names(ds)) {
+    e <- ds[[nm]]
+    expect_true(all(c("expected_update_days", "date_column") %in% names(e)),
+                info = paste("Missing cadence fields in", nm))
+    d <- e$expected_update_days
+    expect_true(identical(d, "archived") || (is.numeric(d) && length(d) == 1L &&
+                                               (is.na(d) || d > 0)),
+                info = paste("expected_update_days must be a positive number, NA or 'archived':", nm))
+    col <- e$date_column
+    expect_true(is.character(col) && length(col) == 1L, info = paste("date_column type:", nm))
+    # A declared date column must be a column the schema lists.
+    if (!is.na(col)) {
+      expect_true(col %in% e$schema, info = paste("date_column not in schema:", nm))
+    }
+  }
+  # The two archived datasets (docs/DATA_SOURCING_LESSONS.md) are marked so.
+  expect_identical(ds$equity_daily$expected_update_days, "archived")
+  expect_identical(ds$macro_daily$expected_update_days, "archived")
+  # crypto_daily is refreshed daily by .github/workflows/crypto-daily.yml.
+  expect_identical(ds$crypto_daily$expected_update_days, 1L)
+  # No documented schedule -> NA, not an invented number.
+  expect_true(is.na(ds$factors$expected_update_days))
+  # No observation-date column.
+  for (nm in c("metadata", "metadata_amendments", "jst_macrohistory",
+               "fundamentals", "kraken_ohlcvt")) {
+    expect_true(is.na(ds[[nm]]$date_column), info = nm)
+  }
+})
+
 test_that("detect_dataset classifies tickers correctly", {
   expect_equal(historicaldata:::detect_dataset("BTC"), "crypto_daily")
   expect_equal(historicaldata:::detect_dataset("ETH"), "crypto_daily")
