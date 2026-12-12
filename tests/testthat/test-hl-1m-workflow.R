@@ -15,14 +15,28 @@ test_that("every action is pinned by a full commit SHA", {
   expect_true(all(grepl("@[0-9a-f]{40}( #.*)?$", uses)), info = paste(uses, collapse = "\n"))
 })
 
-test_that("it runs twice a day, on a free runner, and can be dispatched", {
+test_that("it runs three times a day, on a free runner, and can be dispatched", {
   cron <- sub("^\\s+- cron: '([^']+)'$", "\\1", grep("^\\s+- cron:", .wf1_lines(), value = TRUE))
   expect_length(cron, 1L)
   fields <- strsplit(cron, " ", fixed = TRUE)[[1]]
-  expect_length(strsplit(fields[2], ",", fixed = TRUE)[[1]], 2L)         # two hours a day
+  expect_length(unique(strsplit(fields[2], ",", fixed = TRUE)[[1]]), 3L)  # three hours a day
   expect_identical(fields[3:5], c("*", "*", "*"))                          # every day
   expect_true(any(grepl("^\\s+workflow_dispatch:", .wf1_lines())))
   expect_identical(.wf1()$jobs$`one-minute`$`runs-on`, "ubuntu-latest")    # a hosted runner, never the laptop
+})
+
+test_that("a failed R setup is retried exactly once, and a second failure fails the job (#1103)", {
+  steps <- .wf1_steps()
+  setup <- which(vapply(steps, function(s) grepl("r-lib/actions/setup-r@", s$uses %||% "", fixed = TRUE), logical(1)))
+  expect_length(setup, 2L)
+  first <- steps[[setup[1]]]
+  retry <- steps[[setup[2]]]
+  expect_identical(first$id, "setup_r")
+  expect_true(isTRUE(first$`continue-on-error`))
+  expect_identical(retry$`if`, "steps.setup_r.outcome == 'failure'")   # outcome, not conclusion
+  expect_null(retry$`continue-on-error`)                              # a second failure is a failure
+  expect_identical(retry$uses, first$uses)
+  expect_identical(retry$with, first$with)
 })
 
 test_that("HF_TOKEN reaches only the preflight comparison and the publish step", {
