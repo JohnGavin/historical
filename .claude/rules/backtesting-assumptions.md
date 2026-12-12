@@ -54,6 +54,27 @@ A strategy needs ~22% annual gross return just to break even on costs.
 5. **Estimated turnover** (fraction of portfolio changed)
 6. **Which assumptions differ from defaults** (if any)
 
+## Pessimistic-First Cost Pass (#850)
+
+The defaults above are point estimates (80% turnover, 0.50% per trade). A
+result is first reported under the **pessimistic case**, then under the default:
+
+1. **Full turnover first.** Report net performance at 100% turnover and the
+   stated per-trade cost BEFORE the 80%-turnover default. The default is shown
+   second, as the less severe case.
+2. **Omitted-cost line.** For every cost the backtest leaves out (funding,
+   borrow symmetry on the short leg, financing of futures margin, taxes), write
+   one line: "would this matter if the result were borderline?" and answer it
+   against the ACTUAL result (how far the net figure sits from the pass/fail
+   line), not in the abstract.
+3. A result that passes only under the default turnover and fails at full
+   turnover is reported as borderline, not as a pass.
+
+**Enforcement: no gate yet.** This is a prose control. Today only per-strategy
+cost targets (for example `plan_cmr_cost_sensitivity.R`) partly enforce it, and
+nothing checks that the full-turnover figure leads or that every omitted cost
+has its line. The check is the `critic` review of the PR body.
+
 ## Position Sizing
 
 - Risk a FIXED percentage per trade (default 1-2%)

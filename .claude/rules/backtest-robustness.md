@@ -78,11 +78,22 @@ explicit, documented human override (Class C,
 (`R/plan_qa_gates.R`). An `"indeterminate"` verdict (too few neighbours
 evaluated, or a missing metric) is never treated as a pass.
 
-**Current coverage: OLMAR-1's `window` parameter only**
-(`qa_olmar_window_neighbourhood`; read its verdict from the target, not
-from this file). Every other strategy with an integer lookback is **not yet
-checked** — the requirement above applies to them, but no gate enforces it
-until each is wired into S39. Do not read the gate's existence as coverage.
+**Current coverage (status per candidate; read a verdict from its target,
+never from this file).** The gate's existence is not coverage: only a strategy
+marked "wired" is checked.
+
+| Candidate (integer lookback) | Status | Notes |
+|---|---|---|
+| OLMAR-1, `window` | **wired** | `qa_olmar_window_neighbourhood`, via `compute_olmar_window_neighbourhood_sharpes()` (re-runs `olmar_backtest()`). |
+| Managed Futures, `lookback = 12L` | **not yet wired (centre check failed)** | A re-run function exists (`.mf_variant_portfolio()`, `R/plan_managed_futures.R`), but its centre run (lookback 12) gives Sharpe 0.4535 against the published `mf_metrics` 0.477: the helper keeps the 13 warm-up months that production drops (their signal is NA). Wiring waits for a helper that reproduces the published row to 0.0005. No verdict is recorded here and no parameter changes (`resulting-prohibition`). |
+| Commodity momentum, `lookback = 12` | **not yet wired** | Candidate for a later PR: `build_commodity_signals()` plus `backtest_commodity_momentum()` (`R/commodities_momentum.R`) look like a cheap re-run; not confirmed. |
+| Commodity mean reversion, `lookback_months` | **not yet wired** | `hd_commodity_mr_signal()` (`packages/historicaldata/R/commodities_mean_reversion.R`); no neighbourhood re-run function. |
+| Mean reversion, `lookback_vol = 21L` and `risk_lookback = 63L` | **not wirable today** | No standalone re-run function (`R/plan_mean_reversion.R`); needs one first. |
+| Mom 12-2, `plan_jst_trend.R` | **not yet wired** | Lookback and re-run function unconfirmed. |
+
+Issue #849 item 4 (a Bollinger Band test case) is **not doable**: no Bollinger
+or Keltner strategy exists in the repo (the names appear only in comments), so
+there is nothing to run the gate against.
 
 ### 2. Regime-Conditional Evaluation
 
@@ -305,6 +316,28 @@ Neither supersedes the other. Report all three in every robustness summary.
 CPCV helpers scaffolded in `packages/historicaldata/R/cpcv.R` (#299).
 Full pipeline integration (plan_*.R targets per strategy) is deferred to
 the #299 follow-up PR. Cross-reference: #297 (WFC), #160 (K_eff_strat).
+
+## §7 Spec-First (#854)
+
+A strategy that cites an external source (a paper, a fund factsheet, a
+published rule) ships the **literal spec first**:
+
+1. The first implementation is the source's own specification, with the
+   source's own parameters, and its baseline result is reported in full
+   (whatever it is).
+2. Every later parameter or rule change is justified in the PR body BEFORE the
+   re-run, naming the evidence (not the outcome) that motivates it. A change
+   whose only motivation is the previous result is "resulting"
+   (`resulting-prohibition`).
+3. The literal-spec baseline stays in the report next to every variant, so a
+   reader sees what the changes bought.
+
+Related: `resulting-prohibition`; `detection-power-required` requirement 4;
+`cross-geography-pervasiveness`.
+
+**Enforcement: no mechanical gate.** This is a prose control. The only checks
+are the PR-body checklist and the `critic` review; nothing detects a re-run
+that was not justified first.
 
 ## Related Rules
 
