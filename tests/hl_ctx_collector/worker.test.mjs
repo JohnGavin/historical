@@ -50,7 +50,8 @@ function stubFetch(routes) {
 
 // A KV stub. `puts` holds only the slot documents (keys under ctx/); `ops` counts every KV
 // call (each is a subrequest); `store` holds the other keys (the stored exchange list).
-// `seed` pre-loads the stored list; the retry wait is 0 so tests do not sleep 2 seconds.
+// `seed` pre-loads the stored list; the waits are 0 so tests do not sleep (HL_RETRY_WAIT_MS
+// before the perpDexs retry, HL_BACKOFF_MS before the exchange retry pass).
 function stubKv(seed) {
   const puts = [];
   const store = new Map();
@@ -58,6 +59,7 @@ function stubKv(seed) {
   if (seed !== undefined) store.set("meta/perpdexs", seed);
   state.env = {
     HL_RETRY_WAIT_MS: 0,
+    HL_BACKOFF_MS: 0,
     HL_CTX: {
       put: async (key, value, opts) => {
         state.ops += 1;
@@ -205,21 +207,89 @@ test("a perpDexs failure with no stored list writes a header-only marker after o
   }
 });
 
-test("more than 45 exchanges: the first 45 are polled, truncated is recorded, at most 6 at once, 50 subrequests held", async () => {
+test("more than 22 exchanges: the first 22 are polled, truncated is recorded, at most 6 at once, 50 subrequests held", async () => {
   const names = Array.from({ length: 60 }, (_, i) => (i === 0 ? null : { name: "d" + i }));
   const f = stubFetch((b) =>
     b.type === "perpDexs" ? { status: 200, body: Buffer.from(JSON.stringify(names)) } : { status: 200, body: XYZ },
   );
   const kv = stubKv();
   await worker.scheduled(event, kv.env, {});
-  assert.equal(f.calls.length, 1 + 45);
+  assert.equal(f.calls.length, 1 + 22);
   assert.ok(f.calls.length + kv.ops <= 50, `subrequests ${f.calls.length + kv.ops} (fetches + KV calls)`);
   assert.ok(f.peak <= 6, "peak concurrency " + f.peak);
   const { header } = unframe(kv.puts[0].value);
-  assert.equal(header.replies.length, 45);
+  assert.equal(header.replies.length, 22);
   assert.equal(header.truncated, true);
   assert.equal(header.replies[0].dex, "");
-  assert.equal(header.replies[44].dex, "d44");
+  assert.equal(header.replies[21].dex, "d21");
+});
+
+// The worst case a run can reach, counted from the Worker's own behaviour: perpDexs fails
+// and is retried (2), the stored list is read (1), every exchange fails once and is retried
+// (2n), the slot is written (1). The 60-exchange list makes n the cap, so this reads the cap
+// off the real code path; a larger MAX_EXCHANGES makes the number below exceed 49.
+test("worst case (perpDexs twice, every exchange twice) stays at or under 49 subrequests", async () => {
+  const names = Array.from({ length: 60 }, (_, i) => (i === 0 ? "" : "d" + i));
+  const f = stubFetch(() => ({ status: 429, body: Buffer.from("slow down") }));
+  const kv = stubKv(JSON.stringify(names));
+  await worker.scheduled(event, kv.env, {});
+  const total = f.calls.length + kv.ops;
+  const n = f.calls.filter((c) => c.type === "metaAndAssetCtxs").length / 2;
+  assert.equal(f.calls.filter((c) => c.type === "perpDexs").length, 2);
+  assert.equal(total, 2 + 1 + 2 * n + 1, "the count matches the formula");
+  assert.ok(total <= 49, `worst case ${total} subrequests`);
+});
+
+test("one exchange 429 then 200: the retry pass fills it in, only that request is repeated", async () => {
+  let n = 0;
+  const f = stubFetch((b) => {
+    if (b.dex === "xyz" && (n += 1) === 1) return { status: 429, body: Buffer.from("slow down") };
+    return standard(b);
+  });
+  const kv = stubKv();
+  await worker.scheduled(event, kv.env, {});
+  assert.equal(f.calls.filter((c) => c.dex === "xyz").length, 2);
+  assert.equal(f.calls.filter((c) => c.dex === "flx").length, 1);
+  assert.equal(f.calls.filter((c) => c.dex === undefined && c.type === "metaAndAssetCtxs").length, 1);
+  const { header, bodies } = unframe(kv.puts[0].value);
+  assert.deepEqual(header.replies.map((r) => [r.dex, r.status, r.ok]), [["", 200, true], ["xyz", 200, true], ["flx", 200, true]]);
+  assert.ok(bodies[1].equals(XYZ));
+});
+
+test("everything 429, then 200 after the backoff: the slot is written with ok replies, after a real wait", async () => {
+  let phase = 0; // flips when the retry pass starts: all exchange replies fail until each dex has been asked once
+  const seen = new Set();
+  const stamps = [];
+  const f = stubFetch((b) => {
+    if (b.type === "perpDexs") return { status: 429, body: Buffer.from("slow down") };
+    const k = b.dex ?? "";
+    stamps.push(Date.now());
+    if (!seen.has(k)) {
+      seen.add(k);
+      return { status: 429, body: Buffer.from("slow down") };
+    }
+    phase = 1;
+    return standard(b);
+  });
+  const kv = stubKv(JSON.stringify(["", "xyz", "flx"]));
+  kv.env.HL_BACKOFF_MS = 60;
+  await worker.scheduled(event, kv.env, {});
+  assert.equal(phase, 1);
+  assert.equal(kv.puts.length, 1);
+  const { header } = unframe(kv.puts[0].value);
+  assert.deepEqual(header.replies.map((r) => [r.dex, r.status, r.ok]), [["", 200, true], ["xyz", 200, true], ["flx", 200, true]]);
+  assert.equal(header.perp_dexs.source, "cached");
+  assert.ok(stamps[3] - stamps[2] >= 50, `retry pass started ${stamps[3] - stamps[2]} ms after the first pass ended`);
+});
+
+test("everything 429 twice: the slot is written as failed, nothing throws, each exchange asked exactly twice", async () => {
+  const f = stubFetch((b) => ({ status: 429, body: Buffer.from("slow down") }));
+  const kv = stubKv(JSON.stringify(["", "xyz", "flx"]));
+  await worker.scheduled(event, kv.env, {});
+  assert.equal(kv.puts.length, 1);
+  assert.equal(f.calls.filter((c) => c.type === "metaAndAssetCtxs").length, 6);
+  const { header } = unframe(kv.puts[0].value);
+  assert.deepEqual(header.replies.map((r) => [r.dex, r.status, r.ok, r.bytes]), [["", 429, false, 0], ["xyz", 429, false, 0], ["flx", 429, false, 0]]);
 });
 
 test("a successful perpDexs is marked live, and its names are stored for later", async () => {
@@ -268,7 +338,7 @@ test("the fallback run with 60 stored names stays inside 50 subrequests", async 
   const kv = stubKv(JSON.stringify(names));
   await worker.scheduled(event, kv.env, {});
   const total = f.calls.length + kv.ops;
-  assert.equal(f.calls.length, 2 + 45);
+  assert.equal(f.calls.length, 2 + 22);
   assert.ok(total <= 50, `subrequests ${total} (fetches + KV calls)`);
 });
 
