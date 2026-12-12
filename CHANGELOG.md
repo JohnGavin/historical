@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-12 (paired Sharpe-difference test, #991)
+
+### Completed
+- #991: new exported `hd_paired_sharpe_diff()` in `packages/historicaldata` (version 0.3.0):
+  paired block-bootstrap interval for the difference of two arithmetic Sharpe ratios (same block
+  indices for both arms) plus an exact or Monte Carlo two-sided sign-flip p-value. Too few
+  observations returns NA with a `reason`, never an error. No gate and no consumer wiring.
+- The interval-coverage part of #991 is already met by `qa_interval_coverage` and
+  `test-calibration.R`; no new coverage test was added.
+
+### Owner action
+- After merge, run `scripts/build.sh` in the main checkout: the change touches `packages/*/R`, so
+  Step 2c must prove no target is stale.
+
 ## 2026-12-07 to 2026-12-09 (Cloudflare collectors to CI, cost-of-beta fixes, roborev triage)
 
 ### Completed
