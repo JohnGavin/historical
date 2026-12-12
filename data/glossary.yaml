@@ -69,3 +69,15 @@ entities:
       .hd_validate_metric_units() (#640/#691). This entity MIRRORS that
       function for documentation; it does not replace it. Kept in sync by
       tests/testthat/test-glossary.R.
+
+  perp_etf_ticker:
+    canonical: perp_etf_ticker
+    description: >-
+      The ETF ticker that is the comparator of a Hyperliquid builder-dex
+      (`xyz:`) perp market, e.g. the perp `xyz:GOLD` and the ETF `GLD`
+      (#870, #1105). A perp is synthetic exposure with funding, not the ETF
+      and not the underlying; this entity only names the comparator.
+    source: >-
+      data/hl_cob/perp_etf_map.csv -- the one home of the pairs. The aliases
+      are derived from it at load time by R/glossary.R::load_entity_resolution();
+      they are not copied into data/entity_resolution.yaml.
