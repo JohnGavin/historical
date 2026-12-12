@@ -35,6 +35,8 @@ suppressPackageStartupMessages({
   library(tibble)
 })
 
+# Pin the RNG kinds (R >= 3.6 default sample.kind) so the fixtures reproduce on any R.
+RNGkind("Mersenne-Twister", "Inversion", "Rejection")
 set.seed(42)
 
 # ---------------------------------------------------------------------------
