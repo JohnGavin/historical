@@ -8,12 +8,13 @@
 # and idiosyncratic (coin-specific) components. Separating them may rescue the
 # strategy.
 #
-# Three Signal Variants:
+# Two Signal Variants:
 #   1. Baseline: Total 12m return (long top 5, short bottom 5)
 #   2. BTC-adjusted: Momentum AFTER removing BTC beta component
-#   3. Residual-only: Pure idiosyncratic momentum
+# (A third "residual-only" variant was removed: it was an alias of the
+# BTC-adjusted signal, not a separate measurement. Refs #1105.)
 #
-# Success criterion: Net Sharpe > 0 for at least one decomposed variant.
+# Success criterion: Net Sharpe > 0 for the decomposed variant.
 
 #' Calculate Crypto Returns
 #'
@@ -92,18 +93,17 @@ calculate_btc_beta <- function(returns, btc_returns, lookback = 252) {
 
 #' Build Crypto Signals
 #'
-#' Construct three momentum signal variants: baseline (total return), BTC-adjusted
-#' (residual momentum), and residual-only.
+#' Construct two momentum signal variants: baseline (total return) and
+#' BTC-adjusted.
 #'
 #' @param returns Tibble with columns: date, ticker, ret
 #' @param btc_betas Tibble with columns: date, ticker, btc_beta
 #' @param lookback Integer. Momentum lookback window (default 252 = 12 months)
-#' @return Tibble with columns: date, ticker, mom_total, mom_btc_adj, mom_residual
+#' @return Tibble with columns: date, ticker, mom_total, mom_btc_adj
 #'
 #' @details
 #' - mom_total: Raw 12m cumulative return
 #' - mom_btc_adj: 12m return minus (beta * BTC_12m_return)
-#' - mom_residual: Same as mom_btc_adj but used for pure residual-only strategy
 #'
 #' @examples
 #' \dontrun{
@@ -147,11 +147,9 @@ build_crypto_signals <- function(returns, btc_betas, lookback = 252) {
     dplyr::ungroup() |>  # Ensure ungrouped before select
     dplyr::mutate(
       # BTC-adjusted momentum: total - (beta * BTC momentum)
-      mom_btc_adj = mom_total - (btc_beta * btc_mom),
-      # Residual-only: same calculation
-      mom_residual = mom_btc_adj
+      mom_btc_adj = mom_total - (btc_beta * btc_mom)
     ) |>
-    dplyr::select(date, ticker, mom_total, mom_btc_adj, mom_residual) |>
+    dplyr::select(date, ticker, mom_total, mom_btc_adj) |>
     dplyr::filter(!is.na(mom_btc_adj))
 }
 
@@ -162,7 +160,7 @@ build_crypto_signals <- function(returns, btc_betas, lookback = 252) {
 #' Transaction costs of 30bps per trade (crypto spreads wider than equities).
 #'
 #' @param signals Tibble with columns: date, ticker, signal (one of mom_total,
-#'   mom_btc_adj, mom_residual)
+#'   mom_btc_adj)
 #' @param returns Tibble with columns: date, ticker, ret (daily returns)
 #' @param cost_bps Numeric. Transaction cost in basis points (default 30 = 0.3%)
 #' @param n_long Integer. Number of coins to long (default 5)
