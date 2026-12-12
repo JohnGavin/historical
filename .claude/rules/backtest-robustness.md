@@ -306,6 +306,28 @@ CPCV helpers scaffolded in `packages/historicaldata/R/cpcv.R` (#299).
 Full pipeline integration (plan_*.R targets per strategy) is deferred to
 the #299 follow-up PR. Cross-reference: #297 (WFC), #160 (K_eff_strat).
 
+## §7 Spec-First (#854)
+
+A strategy that cites an external source (a paper, a fund factsheet, a
+published rule) ships the **literal spec first**:
+
+1. The first implementation is the source's own specification, with the
+   source's own parameters, and its baseline result is reported in full
+   (whatever it is).
+2. Every later parameter or rule change is justified in the PR body BEFORE the
+   re-run, naming the evidence (not the outcome) that motivates it. A change
+   whose only motivation is the previous result is "resulting"
+   (`resulting-prohibition`).
+3. The literal-spec baseline stays in the report next to every variant, so a
+   reader sees what the changes bought.
+
+Related: `resulting-prohibition`; `detection-power-required` requirement 4;
+`cross-geography-pervasiveness`.
+
+**Enforcement: no mechanical gate.** This is a prose control. The only checks
+are the PR-body checklist and the `critic` review; nothing detects a re-run
+that was not justified first.
+
 ## Related Rules
 
 - `look-ahead-bias-prevention` — temporal leakage; §5 covers purge + embargo
