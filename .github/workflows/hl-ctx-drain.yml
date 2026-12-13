@@ -7,7 +7,7 @@ name: Hyperliquid ctx drain
 #                                 still in KV against what HF holds; no progress marker)
 #   scripts/hf_upload_commit.sh   staging folder -> ONE HF commit, fail-closed, read back
 #   scripts/hl_ctx_gap_report.R   slots due vs on HF vs in KV; kv_not_hf always fails
-#   scripts/check_hl_ctx_coverage.R  7 full days to D-2, >= 99% of slots with parsed rows (#1113)
+#   scripts/check_hl_ctx_coverage.R  7 full days to D-2, >= 99% of slots full, none truncated (#1113)
 # A late start loses nothing (KV keeps 10 days); a missed day is caught up by the next run.
 # Not configured (a secret missing) is exit 3 and the job FAILS: silence is never green.
 #
@@ -132,8 +132,8 @@ jobs:
           echo "gap report exit code: $code"
           exit 0
 
-      # 7 full days ending at D-2, at least 99% of 288 slots with parsed rows, read from the
-      # public dataset (no secret). After the publish step, so a FAIL never holds back
+      # 7 full days ending at D-2, at least 99% of 288 slots full (every requested exchange
+      # answered) and no truncated slot, read from the public dataset (no secret). After the publish step, so a FAIL never holds back
       # publication; it fails the job through the Verdict step below (#1113).
       - name: Coverage check (7 days)
         id: coverage
