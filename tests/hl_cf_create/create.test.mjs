@@ -215,7 +215,7 @@ const writes = (state) => state.requests.filter((r) => r.method !== "GET" && !(r
 const quiet = (out) => {
   for (const secret of [TOKEN, ACCOUNT, DB_ID, "127.0.0.1"]) assert.ok(!out.includes(secret), `output leaked ${secret.slice(0, 6)}...`);
 };
-const connectedRow = async (state) => insert(state.db, await workerRow(at(-60), true));
+const connectedRow = async (state) => insert(state.db, await workerRow(at(60), true));
 const deafRow = async (state) => insert(state.db, await workerRow(at(-60), false));
 
 // ── create ──────────────────────────────────────────────────────────
@@ -248,6 +248,8 @@ test("create: an upload that does not create the Worker is exit 3 and names the 
     assert.equal(r.code, 3, r.out);
     assert.match(r.out, /was not created \(upload HTTP 404/);
     assert.match(r.out, /One manual step/);
+    // the deploy guard refuses any content that was never committed, Hello World included
+    assert.match(r.out, /paste .*cloudflare\/hl-trades-collector\/worker\.js/);
     assert.deepEqual(state.crons, []);
   });
 });
@@ -315,11 +317,32 @@ test("create: no row at all is a FAIL; a liveness query that fails is exit 3", a
   });
 });
 
+test("create: --prove needs a row newer than its own start, and waits for one", async () => {
+  const repo = makeRepo();
+  const old = existing();
+  insert(old.db, await workerRow(at(-600), true));
+  await withApi(old, {}, async (base) => {
+    const r = await run(CREATE, ["--prove"], base, repo);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /FAIL: no row with trade messages/);
+  });
+  const late = existing();
+  insert(late.db, await workerRow(at(-600), true));
+  const fresh = await workerRow(at(60), true);
+  await withApi(late, {}, async (base) => {
+    const timer = setTimeout(() => insert(late.db, fresh), 1500);
+    const r = await run(CREATE, ["--prove"], base, repo, { LIVENESS_TIMEOUT_S: "8" });
+    clearTimeout(timer);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /waiting up to/);
+  });
+});
+
 test("create: an open socket that sends no trade, or rejects a subscription, is not proof", async () => {
   const repo = makeRepo();
   for (const how of ["silent", "error"]) {
     const state = account();
-    await withApi(state, { onCron: async (s) => insert(s.db, await workerRow(at(-60), how)) }, async (base) => {
+    await withApi(state, { onCron: async (s) => insert(s.db, await workerRow(at(60), how)) }, async (base) => {
       const r = await run(CREATE, [], base, repo);
       assert.equal(r.code, 1, `${how}: ${r.out}`);
     });
@@ -421,13 +444,13 @@ async function health(rows, cfg = {}, state = existing()) {
 }
 
 // A state with one row in every cron slot of the last `seconds`, except where `skip(i)`.
-async function filled({ seconds = 7200, how = true, skip = () => false, edit = (b) => b } = {}) {
+async function filled({ seconds = 7200, how = true, skip = () => false, edit = (b) => b, connected = 330 } = {}) {
   const state = existing();
   const row = await workerRow(at(-60), how);
   const now = Math.floor(Date.now() / 1000);
   let i = 0;
   for (let t = Math.ceil((now - seconds) / 300) * 300; t <= now; t += 300, i += 1) {
-    if (!skip(i)) insert(state.db, { run_time: new Date(t * 1000).toISOString(), body: edit(row.body, i) });
+    if (!skip(i)) insert(state.db, { run_time: new Date(t * 1000).toISOString(), body: edit(row.body.replace(/"connected_s":\d+,/, `"connected_s":${connected},`), i) });
   }
   return state;
 }
@@ -459,6 +482,17 @@ test("health: runs that never wrote their final row are counted as missed", asyn
   const r = await health([], {}, state);
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /[1-9]\d* never wrote their final row/);
+});
+
+test("health: a slot connected under 300 s, or that dropped a message, is not collected", async () => {
+  const brief = await health([], {}, await filled({ connected: 5 }));
+  assert.equal(brief.code, 1, brief.out);
+  assert.match(brief.out, /FAIL: only 0 of/);
+  const lossy = await health([], {}, await filled({ edit: (b) => b.replace('"dropped":0,', '"dropped":3,') }));
+  assert.equal(lossy.code, 1, lossy.out);
+  assert.match(lossy.out, /FAIL: only 0 of/);
+  const edge = await health([], {}, await filled({ connected: 300 }));
+  assert.equal(edge.code, 0, edge.out);
 });
 
 test("health: a server error message turns it red", async () => {
@@ -588,6 +622,26 @@ test("another collector's push is neither slowed nor turned red by an unproven t
     assert.equal(r.code, 0, r.out);
     assert.doesNotMatch(r.out, /waiting up to/);
     assert.deepEqual(writes(state), []);
+  });
+});
+
+test("another collector's push does not upload over a rolled-back trade Worker", async () => {
+  const state = existing({ worker: V1 });
+  await withApi(state, {}, async (base) => {
+    const r = await runStep(base, ciRepo({ bookOnly: true }));
+    assert.equal(r.code, 0, r.out);
+    assert.equal(state.worker, V1);
+    assert.deepEqual(writes(state), [], r.out);
+  });
+});
+
+test("another collector's push still creates a missing trade Worker", async () => {
+  const state = account({ db: newDb() });
+  await withApi(state, { onCron: connectedRow }, async (base) => {
+    const r = await runStep(base, ciRepo({ bookOnly: true }));
+    assert.equal(r.code, 0, r.out);
+    assert.equal(state.worker, V2);
+    assert.deepEqual(state.crons, ["*/5 * * * *"]);
   });
 });
 

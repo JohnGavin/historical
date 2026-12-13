@@ -27,12 +27,13 @@ msg <- function(coin, time_s, tid, sz = "10.50", users = TRUE) {
 
 # One stored row. `messages` is a character vector; all belong to connection 0, seq 0, 1, ...
 frame <- function(slot_s, messages, chunk = 0L, held = 330, coins = COINS, seqs = seq_along(messages) - 1L,
-                  invocation = "a") {
+                  invocation = "a", connected_s = if (is.na(held)) 59 else held, dropped = 0) {
   closed <- !is.na(held)
   header <- list(
     format = "hl-trades-v1", collector = "cf-1t", connected = TRUE, invocation = invocation, slot = iso(slot_s),
     coins = as.list(coins),
-    chunk = chunk, final = closed, flushed_at = iso(if (closed) slot_s + 1 + held else slot_s + 60), dropped = 0,
+    chunk = chunk, final = closed, flushed_at = iso(if (closed) slot_s + 1 + held else slot_s + 60), dropped = dropped,
+    connected_s = connected_s,
     connections = list(list(
       n = 0, opened_at = iso(slot_s + 1),
       closed_at = if (closed) iso(slot_s + 1 + held) else NA, close_code = if (closed) 1000 else NA
@@ -143,6 +144,52 @@ test_that("planted fault: a lost slot, or a connection held under 300 s, is a FA
   un <- tc$hl_trades_unframe(short$body[10])
   short$body[10] <- frame(tc$hl_trades_time(short$run_time[10]), un$bodies, held = 200)
   expect_true(any(grepl("(a) 22 of 23 slots", check(fake(w, short))$fail, fixed = TRUE)))
+})
+
+test_that("planted fault: a dropped message is a FAIL of (a); connections are totalled", {
+  w <- world()
+  un <- tc$hl_trades_unframe(w$rows$body[10])
+  at <- tc$hl_trades_time(w$rows$run_time[10])
+  lossy <- w$rows
+  lossy$body[10] <- frame(at, un$bodies, dropped = 2)
+  expect_true(any(grepl("(a) 22 of 23 slots", check(fake(w, lossy))$fail, fixed = TRUE)))
+  # two connections of 160 s each: no single one reaches 300 s, the run does
+  twice <- w$rows
+  twice$body[10] <- frame(at, un$bodies, held = 160, connected_s = 320)
+  expect_false(any(grepl("(a)", check(fake(w, twice))$fail, fixed = TRUE)))
+})
+
+test_that("--if-deployed: nothing deployed yet is not checked (0); unreadable stays 3", {
+  w <- world()
+  main <- function(...) {
+    code <- NULL
+    utils::capture.output(said <- testthat::capture_messages(code <- tc$.tcov_main(...)))
+    list(code = code, said = paste(said, collapse = ""))
+  }
+  absent <- function() cli::cli_abort("no database", class = "hl_tcov_no_database")
+  none <- main("--if-deployed", client = list(d1_run_times = function(since_iso) absent()), now = NOW_T)
+  expect_equal(none$code, 0L)
+  expect_match(none$said, "NOT CHECKED")
+  empty <- main("--if-deployed", client = fake(w, w$rows[0, ]), now = NOW_T)
+  expect_equal(empty$code, 0L)
+  expect_match(empty$said, "NOT CHECKED")
+  # without the flag the same two states are not green
+  expect_equal(main(character(), client = fake(w, w$rows[0, ]), now = NOW_T)$code, 1L)
+  down <- fake(w)
+  down$d1_run_times <- function(since_iso) stop("D1 query: HTTP 500")
+  expect_equal(main("--if-deployed", client = down, now = NOW_T)$code, 3L)
+  expect_equal(main(c("--if-deployed", "--hours=2"), client = fake(w), now = NOW_T)$code, 0L)
+})
+
+test_that("the real client names an absent database, which --if-deployed does not fail on", {
+  testthat::skip_if_not_installed("httr2")
+  httr2::local_mocked_responses(function(req) httr2::response_json(body = list(success = TRUE, result = list())))
+  expect_error(tc$hl_tcov_client("acct", "tok"), class = "hl_tcov_no_database")
+  env <- function(v, unset) "x"
+  said <- testthat::capture_messages(code <- tc$.tcov_main("--if-deployed", env = env))
+  expect_equal(code, 0L)
+  expect_match(paste(said, collapse = ""), "NOT CHECKED")
+  suppressMessages(expect_equal(tc$.tcov_main(character(), env = env), 3L))
 })
 
 test_that("a unit mismatch between candle n and the trades is INDETERMINATE, both ways", {
@@ -289,6 +336,7 @@ test_that("the gate and the daily health check use the same slot limits", {
   expect_equal(value("TRADES_START_GRACE_S"), tc$HL_TCOV_START_GRACE_S)
   expect_equal(value("TRADES_RUN_END_S"), tc$HL_TCOV_RUN_END_S)
   expect_equal(value("TRADES_MIN_SLOT_PCT"), 100 * tc$HL_TCOV_MIN_SLOT_SHARE)
+  expect_equal(value("TRADES_MIN_HELD_S"), tc$HL_TCOV_MIN_HELD_S)
 })
 
 test_that("the parser reads a row written by the real worker.js", {

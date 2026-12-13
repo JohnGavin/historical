@@ -3,8 +3,9 @@
 #
 # Answers: did the Worker collect what traded? It reads the last --hours of chunks from D1,
 # parses them (scripts/parse_hl_trades.R) and judges three things:
-#   (a) slots: at least 99% of the 5-minute cron slots held one websocket connection for
-#       300 s or longer. Slots count from the start of the window, clipped only by the recorded
+#   (a) slots: at least 99% of the 5-minute cron slots have a run whose final row says it was
+#       connected 300 s or longer (all its connections together) and dropped no message.
+#       Slots count from the start of the window, clipped only by the recorded
 #       creation of the D1 database (plus 30 minutes for the cron to start), never by the
 #       first row found. A run killed for CPU time shows here as a missing connection (the
 #       kill itself is only visible on the Worker's Metrics page).
@@ -22,7 +23,10 @@
 #
 # Env (never printed): CF_ACCOUNT_ID, CF_D1_API_TOKEN. The database is looked up by the name
 #   in cloudflare/hl-trades-collector/wrangler.toml. Candles are public.
-# Usage: Rscript scripts/check_hl_trades_coverage.R [--hours=24]
+# Usage: Rscript scripts/check_hl_trades_coverage.R [--hours=24] [--if-deployed]
+#   --if-deployed (the daily scheduled run): when the D1 database does not exist, or holds no
+#   chunk at all, say NOT CHECKED and exit 0; the daily health check of
+#   cloudflare-workers.yml is what fails on a Worker that stores nothing.
 # Exit status: 0 PASS | 1 FAIL | 2 usage | 3 INDETERMINATE (D1 or the candles could not be
 #   read, too little has been collected to judge, or a unit mismatch). 1 outranks 3.
 
@@ -165,8 +169,8 @@ hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS) {
   first_slot <- ceiling(max(since, created + HL_TCOV_START_GRACE_S) / HL_TCOV_SLOT_S) * HL_TCOV_SLOT_S
   last_slot <- floor((now_s - HL_TCOV_RUN_END_S) / HL_TCOV_SLOT_S) * HL_TCOV_SLOT_S
   slots <- if (last_slot >= first_slot) seq(first_slot, last_slot, by = HL_TCOV_SLOT_S) else numeric()
-  held <- conns$closed - conns$opened
-  good <- hl_trades_time(conns$slot[!is.na(held) & held >= HL_TCOV_MIN_HELD_S])
+  runs <- res$chunks
+  good <- hl_trades_time(runs$run_time[runs$final & runs$connected_s >= HL_TCOV_MIN_HELD_S & runs$dropped == 0])
   n_good <- sum(slots %in% good)
   share <- if (length(slots) > 0L) n_good / length(slots) else NA_real_
   span_h <- length(slots) * HL_TCOV_SLOT_S / 3600
@@ -175,7 +179,7 @@ hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS) {
   }
   if (!is.na(share) && share < HL_TCOV_MIN_SLOT_SHARE) {
     fail <- c(fail, sprintf(
-      "(a) %d of %d slots (%.1f%%) held a connection %d s or longer; at least %.0f%% needed",
+      "(a) %d of %d slots (%.1f%%) were connected %d s or longer and dropped nothing; at least %.0f%% needed",
       n_good, length(slots), 100 * share, HL_TCOV_MIN_HELD_S, 100 * HL_TCOV_MIN_SLOT_SHARE
     ))
   }
@@ -252,6 +256,9 @@ hl_tcov_client <- function(account, token, wrangler = .tcov_find(HL_TCOV_WRANGLE
   found <- .tcov_json(httr2::req_url_query(auth(base), name = db_name, per_page = 100), "D1 database list")
   if (!isTRUE(found$success)) .tcov_unreadable("D1 database list: success is not true")
   hit <- Filter(function(d) identical(d$name, db_name), found$result)
+  if (length(hit) == 0L) {
+    cli::cli_abort(c("x" = "the D1 database {db_name} does not exist"), class = c("hl_tcov_no_database", "hl_tcov_unreadable"))
+  }
   if (length(hit) != 1L) .tcov_unreadable(sprintf("the D1 database %s was not found exactly once", db_name))
   url <- sprintf("%s/%s/query", base, hit[[1]]$uuid)
   query <- function(sql, params) {
@@ -291,8 +298,10 @@ hl_tcov_client <- function(account, token, wrangler = .tcov_find(HL_TCOV_WRANGLE
 }
 
 .tcov_main <- function(args = commandArgs(trailingOnly = TRUE), client = NULL, now = Sys.time(), env = Sys.getenv) {
+  if_deployed <- "--if-deployed" %in% args
+  args <- args[args != "--if-deployed"]
   if (length(args) > 1L || (length(args) == 1L && !grepl("^--hours=[0-9]+$", args))) {
-    message("usage: check_hl_trades_coverage.R [--hours=24]")
+    message("usage: check_hl_trades_coverage.R [--hours=24] [--if-deployed]")
     return(2L)
   }
   hours <- if (length(args) == 1L) suppressWarnings(as.integer(sub("^--hours=", "", args))) else HL_TCOV_HOURS
@@ -308,14 +317,26 @@ hl_tcov_client <- function(account, token, wrangler = .tcov_find(HL_TCOV_WRANGLE
       return(3L)
     }
   }
+  not_deployed <- function(why) {
+    message("NOT CHECKED: ", why, " (nothing deployed yet)")
+    0L
+  }
   res <- tryCatch({
     if (is.null(client)) client <- hl_tcov_client(val[["CF_ACCOUNT_ID"]], val[["CF_D1_API_TOKEN"]])
+    if (if_deployed && length(client$d1_run_times(.tcov_iso(0))) == 0L) {
+      return(not_deployed("no chunk has ever been stored"))
+    }
     hl_tcov_check(client, now = now, hours = hours)
+  }, hl_tcov_no_database = function(e) {
+    if (if_deployed) return(structure(list(), class = "hl_tcov_absent"))
+    message("INDETERMINATE: ", cli::ansi_strip(conditionMessage(e)))
+    NULL
   }, error = function(e) {
     message("INDETERMINATE: ", cli::ansi_strip(conditionMessage(e)))
     NULL
   })
   if (is.null(res)) return(3L)
+  if (inherits(res, "hl_tcov_absent")) return(not_deployed("the D1 database does not exist"))
   if (length(res$info) > 0L) {
     with(res$info, message(sprintf(
       "Collected %s to %s: %d trades; %d of %d slots held; %d live %s pushes; %.0f messages dropped by the Worker",

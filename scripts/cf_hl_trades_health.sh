@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Daily health gate of the stablecoin trade collector (#1167). Read only.
 #
-# FAIL when, of the 5-minute slots of the last 24 h, too few stored a trades message and their
-# final row (the share and the allowance are in cf_hl_trades_lib.sh); when a server error
+# FAIL when, of the 5-minute slots of the last 24 h, too few stored a trades message and a
+# final row of a run that was connected long enough and dropped no message (the seconds, the
+# share and the allowance are in cf_hl_trades_lib.sh); when a server error
 # message was stored in those 24 h; when the newest chunk, or the newest chunk holding a trades
 # message, is older than 60 minutes; or when the D1 database is above 300 MB (the free limit is
 # 500 MB; no drain exists until the second pull request of #1167). Slots count from the start
@@ -82,8 +83,8 @@ case "$created" in
       echo "INDETERMINATE: no slot is due yet (the database is new)" >&2
       undecided=1
     elif d1_query "$WORK/slots.json" \
-      "SELECT COALESCE(SUM(t AND f AND due), 0) AS good, COALESCE(SUM(NOT f AND due), 0) AS unfinished, COALESCE(SUM(e), 0) AS errors FROM (SELECT run_time <= ? AS due, MAX(substr(body, 1, length(?)) = ?) AS t, MAX(instr(substr(body, 1, 160), '\"final\":true,') > 0) AS f, MAX(instr(substr(body, 1, 160), '\"has_errors\":true,') > 0) AS e FROM chunks WHERE run_time >= ? GROUP BY run_time)" \
-      "$(iso "$until")" "$prefix" "$prefix" "$(iso "$from")"; then
+      "SELECT COALESCE(SUM(t AND ok AND due), 0) AS good, COALESCE(SUM(NOT f AND due), 0) AS unfinished, COALESCE(SUM(e), 0) AS errors FROM (SELECT run_time <= ? AS due, MAX(substr(body, 1, length(?)) = ?) AS t, MAX(instr(substr(body, 1, 160), '\"final\":true,') > 0) AS f, MAX(CASE WHEN instr(substr(body, 1, 160), '\"final\":true,') > 0 THEN COALESCE(json_extract(substr(body, 1, instr(body, char(10)) - 1), '\$.connected_s') >= CAST(? AS INTEGER) AND json_extract(substr(body, 1, instr(body, char(10)) - 1), '\$.dropped') = 0, 0) ELSE 0 END) AS ok, MAX(instr(substr(body, 1, 160), '\"has_errors\":true,') > 0) AS e FROM chunks WHERE run_time >= ? GROUP BY run_time)" \
+      "$(iso "$until")" "$prefix" "$prefix" "$TRADES_MIN_HELD_S" "$(iso "$from")"; then
       counts="$(jq -r '.result[0].results[0] | "\(.good) \(.unfinished) \(.errors)"' "$WORK/slots.json" 2>/dev/null)"
       read -r good unfinished errors <<< "$counts"
       case "${good:-x}${unfinished:-x}${errors:-x}" in
@@ -91,7 +92,7 @@ case "$created" in
         *)
           expected=$(((until - from) / 300 + 1))
           allowed=$((expected * (100 - TRADES_MIN_SLOT_PCT) / 100 + TRADES_SLOT_ALLOWANCE))
-          summary="$good of $expected slots collected ($allowed may be missed); $unfinished never wrote their final row"
+          summary="$good of $expected slots collected, with ${TRADES_MIN_HELD_S} s or more connected and nothing dropped ($allowed may be missed); $unfinished never wrote their final row"
           if [ $((expected - good)) -gt "$allowed" ]; then
             echo "FAIL: only $summary"
             failed=1

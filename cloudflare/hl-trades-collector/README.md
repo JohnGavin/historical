@@ -20,7 +20,8 @@ database, Worker and cron trigger only if absent, never overwrites), then
 `scripts/cf_worker_deploy.sh --worker trades`, then `cf_worker_create.sh --prove`. A Worker
 that exists but has never worked is still deployed to, so a corrected `worker.js` replaces it;
 the run stays red until a stored row holds a trades message and no server error. A push that
-touches only another collector does not wait for that proof. It uses the order-book account's existing
+touches only another collector creates what is missing but does not deploy this Worker or wait
+for that proof. It uses the order-book account's existing
 secrets `CF_D1_ACCOUNT_ID` and `CF_D1_API_TOKEN` (D1 edit, Workers Scripts edit).
 
 - `worker.js`: the whole Worker. The nine pairs (`COINS`) live only here.
@@ -37,7 +38,8 @@ secrets `CF_D1_ACCOUNT_ID` and `CF_D1_API_TOKEN` (D1 edit, Workers Scripts edit)
 One header line of JSON, a newline, then the messages back to back; each is `bytes` long as
 listed in the header's `messages` (with its connection number, sequence number and arrival
 time). The header also holds the pairs, `connected`, `has_trades` (the chunk holds a trades
-message), `has_errors`, `final`, `invocation` (two runs of one slot are both kept), the
+message), `has_errors`, `final`, `connected_s` (seconds connected, all connections of the run),
+`invocation` (two runs of one slot are both kept), the
 connections with their open and close times and close codes, `dropped`, `write_errors` and
 `subrequests`. A run that could not connect writes a row saying so.
 
@@ -52,7 +54,8 @@ same again, against 100,000 row writes a day shared with the order-book collecto
 
 - **Daily** (`cloudflare-workers.yml`): the deployed code equals `worker.js`, and
   `scripts/cf_hl_trades_health.sh`: of the 5-minute slots of the last 24 h, at least 99% stored
-  a trades message and their final row (2 more may be missed, for a redeploy; the first 30
+  a trades message and a final row saying the run was connected 300 s or longer and dropped no
+  message (2 more may be missed, for a redeploy; the first 30
   minutes after the database is created are not judged); no server error message; newest
   chunk, and newest chunk with a trades message, at most 60 minutes old; database at most
   300 MB. Unreadable is exit 3, never a pass. About 2 queries, under 20,000 rows read, of
@@ -60,12 +63,13 @@ same again, against 100,000 row writes a day shared with the order-book collecto
 - **Weekly** (`hl-trades-pairs.yml`): `scripts/check_hl_trades_pairs.R` compares `COINS` with
   spotMeta. A new stablecoin-named pair fails; an unlisted pair with a mid within 2% of 1.0 is
   a warning.
-- **The gate**, run from Actions, workflow "Hyperliquid stablecoin trades, coverage gate"
-  (`scripts/check_hl_trades_coverage.R`), after 24 hours. Pass needs all of: at least 99% of
-  5-minute slots held a connection 300 s or longer; per pair, trades and size collected are
+- **The gate**, daily and by hand from Actions, workflow "Hyperliquid stablecoin trades,
+  coverage gate" (`scripts/check_hl_trades_coverage.R`); it can first pass after 24 hours, and
+  a scheduled run before anything is deployed says NOT CHECKED. Pass needs all of: at least 99%
+  of 5-minute slots connected 300 s or longer with nothing dropped; per pair, trades and size collected are
   within 0.5% of the official 15-minute candles; at least 100 `@166` trades arrived as live
   pushes. PASS 0, FAIL 1, could not decide 3. A CPU-limit error is not visible to the script:
-  a killed run shows as a slot without a 300 s connection; read the Worker's Metrics page to
+  a killed run shows as a slot without a final row; read the Worker's Metrics page to
   tell it apart.
 
 ## Stopping it
@@ -76,7 +80,7 @@ sets the trigger again, so remove this folder in the same change to stop for goo
 
 ## Committed file hash
 
-sha256 of `worker.js`: `67cd290449d6e965b08dcaaecc41280ca54931ccf6fc7966456857d276afec9c`
+sha256 of `worker.js`: `6011ab124f2c33ecfec940abea316c56d61b653500e1c3f6222c2a1c7f5e6df1`
 
 Recompute after any edit and update the line above; the test fails when they disagree:
 

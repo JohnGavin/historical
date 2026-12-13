@@ -35,15 +35,20 @@ test_that("the pairs are written down in worker.js only", {
   for (p in setdiff(gsub("\"", "", pairs), "@166")) expect_false(grepl(p, text, fixed = TRUE), info = p)
 })
 
-test_that("the coverage workflow is dispatch only, read-only, pinned and returns the script's code", {
+test_that("the coverage workflow runs daily and by hand, read-only, pinned, returning the script's code", {
   wf <- readLines(here::here(".github", "workflows", "hl-trades-check.yml"), warn = FALSE)
   code <- wf[!grepl("^\\s*#", wf)]
   txt <- paste(code, collapse = "\n")
   expect_match(txt, "workflow_dispatch:", fixed = TRUE)
-  expect_false(any(grepl("^\\s+(push|pull_request|pull_request_target|schedule):", code)))
+  expect_false(any(grepl("^\\s+(push|pull_request|pull_request_target):", code)))
+  expect_match(txt, "schedule:\n    - cron: '[0-9]+ [0-9]+ \\* \\* \\*'")
+  # a scheduled run has no input, and must not be red before anything is deployed
+  expect_match(txt, "inputs.hours || '24'", fixed = TRUE)
+  expect_match(txt, "\"$EVENT\" = \"schedule\"", fixed = TRUE)
+  expect_match(txt, "--if-deployed", fixed = TRUE)
   expect_match(txt, "contents: read", fixed = TRUE)
   expect_false(grepl("HF_TOKEN", txt, fixed = TRUE))
   uses <- sub("^\\s*(- )?uses:\\s*", "", grep("^\\s*(- )?uses:", code, value = TRUE))
   expect_true(length(uses) > 0L && all(grepl("@[0-9a-f]{40}( #.*)?$", uses)))
-  expect_match(txt, "Rscript scripts/check_hl_trades_coverage.R \"--hours=$HOURS\"", fixed = TRUE)
+  expect_match(txt, "Rscript scripts/check_hl_trades_coverage.R \"${args[@]}\"", fixed = TRUE)
 })

@@ -15,7 +15,8 @@
 # these are read before the first write.
 #
 # PROOF that it runs: a stored row with a trades message and no server error (an open socket
-# alone proves nothing). When this run creates the Worker, it polls for one for up to
+# alone proves nothing), of a cron slot after this script started (an older row proves only
+# that an earlier Worker ran). When this run creates the Worker, it polls for one for up to
 # LIVENESS_TIMEOUT_S (1800: a new cron trigger takes up to 15 minutes to start, then up to 5 to
 # the next slot and 1 to the first flush). A Worker that already existed is NOT waited for
 # here, so that a corrected worker.js can still be deployed over a broken one: the workflow
@@ -34,6 +35,9 @@
 #   3 INDETERMINATE (not configured, unreadable, or something existing differs).
 
 set -uo pipefail
+
+# Rows of a slot at or before this do not prove the Worker that runs now.
+START_ISO="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
 
 PROVE_ONLY=0
 if [ $# -eq 1 ] && [ "$1" = --prove ]; then PROVE_ONLY=1
@@ -102,19 +106,15 @@ table_columns() {
 # ── proof that it runs ──────────────────────────────────────────────
 # prove: exits 0 as soon as a row proves collection, 1 or 3 after LIVENESS_TIMEOUT_S.
 prove() {
-  local since="1970-01-01T00:00:00.000Z" deadline last
-  if trades_live_count "$since" "$COLLECTOR" && [ "$LIVE_N" -gt 0 ]; then
-    echo "PASS: the collector has stored rows with trade messages"
-    exit 0
-  fi
-  echo "waiting up to ${LIVENESS_TIMEOUT_S}s for the first row with trade messages"
+  local deadline last
+  echo "waiting up to ${LIVENESS_TIMEOUT_S}s for a new row with trade messages (slot after $START_ISO)"
   deadline=$(( $(date +%s) + LIVENESS_TIMEOUT_S ))
   last=3
   while :; do
-    if trades_live_count "$since" "$COLLECTOR"; then
+    if trades_live_count "$START_ISO" "$COLLECTOR"; then
       last=0
       if [ "$LIVE_N" -gt 0 ]; then
-        echo "PASS: a row with trade messages was stored"
+        echo "PASS: a new row with trade messages was stored"
         exit 0
       fi
     else
@@ -130,7 +130,7 @@ prove() {
   if d1_query "$WORK/any.json" "SELECT COUNT(*) AS n FROM chunks"; then
     echo "rows stored, with or without a connection: $(jq -r '.result[0].results[0].n' "$WORK/any.json")"
   fi
-  echo "FAIL: no row with trade messages within ${LIVENESS_TIMEOUT_S}s (rows without them mean the Worker runs but the websocket is refused, silent or rejects the subscriptions; no rows mean the cron has not run it)"
+  echo "FAIL: no row with trade messages from a new slot within ${LIVENESS_TIMEOUT_S}s (rows without them mean the Worker runs but the websocket is refused, silent or rejects the subscriptions; no rows mean the cron has not run it)"
   exit 1
 }
 
@@ -210,7 +210,7 @@ if [ "$WORKER_STATE" -eq 1 ]; then
   listed=$?
   if [ "$UPLOAD_OK" -ne 1 ] || [ "$listed" -ne 0 ]; then
     echo "INDETERMINATE: the Worker was not created (upload HTTP $UPLOAD_STATUS; listed afterwards: rc $listed)." >&2
-    echo "One manual step: Cloudflare dashboard, Workers and Pages, Create, Worker named $NAME (Hello World), then add the D1 binding $BINDING to database $DB_NAME, then re-run this workflow in deploy mode." >&2
+    echo "One manual step: Cloudflare dashboard, Workers and Pages, Create, Worker named $NAME; in its code editor delete the sample code, paste the whole of cloudflare/hl-trades-collector/worker.js from main (the deploy refuses any other content) and deploy; add the D1 binding $BINDING to database $DB_NAME; then re-run this workflow in deploy mode." >&2
     exit 3
   fi
   echo "Worker: created"

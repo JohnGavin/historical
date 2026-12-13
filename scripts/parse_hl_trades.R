@@ -48,6 +48,8 @@ hl_trades_unframe <- function(text) {
   if (!.trades_is_count(header$chunk)) .trades_corrupt("no chunk number")
   if (!.trades_is_string(header$invocation)) .trades_corrupt("no invocation id")
   if (!.trades_is_count(header$dropped)) .trades_corrupt("no dropped count")
+  if (!.trades_is_count(header$connected_s)) .trades_corrupt("no connected seconds")
+  if (!isTRUE(header$final) && !isFALSE(header$final)) .trades_corrupt("no final flag")
   coins <- unlist(header$coins)
   if (!is.character(coins) || length(coins) == 0L || anyNA(coins)) .trades_corrupt("no coin list")
   header$coins <- coins
@@ -183,6 +185,7 @@ hl_trades_rows <- function(rows) {
     data.frame(
       run_time = p$header$slot, invocation = p$header$invocation, chunk = as.integer(p$header$chunk),
       flushed_at = hl_trades_time(p$header$flushed_at), dropped = as.numeric(p$header$dropped),
+      final = p$header$final, connected_s = as.numeric(p$header$connected_s),
       stringsAsFactors = FALSE
     )
   }))

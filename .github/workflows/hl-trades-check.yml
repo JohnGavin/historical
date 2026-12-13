@@ -1,14 +1,19 @@
 name: Hyperliquid stablecoin trades, coverage gate
 
-# Run by hand (#1167): judge what the trade collector (cloudflare/hl-trades-collector) stored
-# in D1 against the official candles, with scripts/check_hl_trades_coverage.R. The first run is
-# due 24 hours after the Worker is deployed. Read only: it writes nothing anywhere.
+# Daily and by hand (#1167): judge what the trade collector (cloudflare/hl-trades-collector)
+# stored in D1 against the official candles, with scripts/check_hl_trades_coverage.R. It is the
+# check that sees a websocket which answers pings but pushes nothing. The first run that can
+# pass is 24 hours after the Worker is deployed. Read only: it writes nothing anywhere.
+# Before anything is deployed the scheduled run says NOT CHECKED and passes (--if-deployed).
+# A quiet day (too few trades to judge) or an unreadable input is exit 3, "could not decide".
 #
 # Exit code of the job is the script's: 0 PASS | 1 FAIL | 2 usage | 3 INDETERMINATE.
 # Secrets: the order-book account's CF_D1_ACCOUNT_ID and CF_D1_API_TOKEN (the database is
 # looked up by name). Every action is pinned by full commit SHA; the tag is in the comment.
 
 on:
+  schedule:
+    - cron: '17 7 * * *'
   workflow_dispatch:
     inputs:
       hours:
@@ -60,5 +65,9 @@ jobs:
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_D1_ACCOUNT_ID }}
           CF_D1_API_TOKEN: ${{ secrets.CF_D1_API_TOKEN }}
-          HOURS: ${{ inputs.hours }}
-        run: Rscript scripts/check_hl_trades_coverage.R "--hours=$HOURS"
+          HOURS: ${{ inputs.hours || '24' }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          args=("--hours=$HOURS")
+          if [ "$EVENT" = "schedule" ]; then args+=("--if-deployed"); fi
+          Rscript scripts/check_hl_trades_coverage.R "${args[@]}"

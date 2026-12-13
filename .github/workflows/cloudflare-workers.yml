@@ -194,9 +194,10 @@ jobs:
       # Create-if-absent, then the same guarded deploy as the others, then proof that it
       # collects, or (verify) the equality check and the health gate. An existing Worker that
       # never worked is still deployed to, so a corrected worker.js can replace it. A push that
-      # touched only other collectors does not wait for that proof (it would slow them and turn
-      # them red; the daily health gate covers it). If the changed files cannot be listed, the
-      # push counts as touching this one.
+      # touched only other collectors still creates what is missing, but neither deploys nor
+      # waits for a proof: a deploy would upload again over a Worker an earlier run rolled
+      # back. The daily health gate covers it. If the changed files cannot be listed, the push
+      # counts as touching this one.
       - name: Trade collector
         id: trades
         env:
@@ -216,7 +217,7 @@ jobs:
             bash scripts/cf_worker_create.sh
             code=$?
             echo "create exit code: $code"
-            if [ "$code" -eq 0 ]; then
+            if [ "$code" -eq 0 ] && [ "$touched" -eq 1 ]; then
               bash scripts/cf_worker_deploy.sh --worker trades --mode deploy
               code=$?
               echo "deploy exit code: $code"

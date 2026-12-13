@@ -20,6 +20,8 @@
 // has_trades, has_errors, final, so the deploy and health scripts can test them as plain
 // strings. `connected` only says a socket was accepted; `has_trades` says this chunk holds a
 // trades message (every subscription gets a snapshot), which is the evidence of collection.
+// The final row's `connected_s` (seconds connected, all connections of the run) and `dropped`
+// (messages over the row limit) are what the daily health check and the gate judge a run by.
 // A chunk is flushed every 60 s (a crash loses at most 60 s) or sooner when FLUSH_BYTES are
 // pending. Every chunk write uses a NEW chunk number, also after a failed write (the messages
 // of a failed write are carried into the next one). If a key is taken (a second invocation of
@@ -195,6 +197,7 @@ export default {
       const last = open.length > 0 ? open[open.length - 1] : null;
       const tradeMessages = messages.filter((m) => m.text.startsWith(TRADES_PREFIX)).length;
       const errorMessages = messages.filter((m) => m.text.startsWith(ERROR_PREFIX)).length;
+      const connectedMs = open.reduce((ms, c) => ms + (c.closed_ms ?? Date.now()) - c.opened_ms, 0);
       const header = {
         format: "hl-trades-v1",
         collector: "cf-1t",
@@ -211,6 +214,7 @@ export default {
         connected_at: open.length > 0 ? iso(open[0].opened_ms) : null,
         closed_at: final && last ? iso(last.closed_ms) : null,
         close_code: final && last ? last.close_code : null,
+        connected_s: Math.floor(connectedMs / 1000), // whole seconds, all connections of this run
         connections: connections.map((c) => ({
           n: c.n,
           opened_at: iso(c.opened_ms),

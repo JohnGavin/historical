@@ -13,10 +13,13 @@ TRADES_MAX_DB_BYTES=300000000
 # The oldest the newest chunk may be before the daily health check fails.
 TRADES_MAX_AGE_S=3600
 # The daily health check's slot share over the last 24 h. A slot is good when its run stored a
-# trades message AND its final row. TRADES_SLOT_ALLOWANCE is the stated allowance on top of
+# trades message AND a final row saying it was connected TRADES_MIN_HELD_S or longer in total
+# and dropped no message. TRADES_SLOT_ALLOWANCE is the stated allowance on top of
 # (100 - TRADES_MIN_SLOT_PCT)% for a just-redeployed Worker; a new one is covered by
-# TRADES_START_GRACE_S after the database was created. A test keeps the first, second and
-# fourth equal to the constants of check_hl_trades_coverage.R.
+# TRADES_START_GRACE_S after the database was created. A test keeps TRADES_MIN_HELD_S,
+# TRADES_MIN_SLOT_PCT, TRADES_START_GRACE_S and TRADES_RUN_END_S equal to the constants of
+# check_hl_trades_coverage.R.
+TRADES_MIN_HELD_S=300
 TRADES_MIN_SLOT_PCT=99
 TRADES_START_GRACE_S=1800
 TRADES_SLOT_ALLOWANCE=2

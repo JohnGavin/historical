@@ -322,6 +322,22 @@ test("a failed chunk joined with newer messages is split under the row limit", a
   assert.deepEqual(s.rows.map((r) => unframe(r.body).header.final), s.rows.map((_, i) => i === s.rows.length - 1));
 });
 
+test("the header carries the seconds connected, summed over the run's connections", async () => {
+  const { s, env } = harness({
+    script: (ws, n) => {
+      ws.emit("message", { data: trade("@166", n + 1) });
+      if (n === 0) setTimeout(() => ws.emit("close", { code: 1006 }), 1150);
+    },
+  });
+  await worker.scheduled(event, { ...env, HOLD_MS: 2400, IDLE_MS: 5000, PING_MS: 500 }, {});
+  const { header } = unframe(s.rows.at(-1).body);
+  assert.equal(header.connections.length, 2);
+  assert.equal(header.connected_s, 2, "about 1.15 s and 1.25 s: neither alone reaches 2 s");
+  const refused = harness({ refuse: () => "error" });
+  await worker.scheduled(event, refused.env, {});
+  assert.equal(unframe(refused.s.rows.at(-1).body).header.connected_s, 0);
+});
+
 test("the README records the sha256 of worker.js", () => {
   const readme = readFileSync(join(dir, "README.md"), "utf8");
   const hash = createHash("sha256").update(source).digest("hex");
