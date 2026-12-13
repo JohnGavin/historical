@@ -27,10 +27,34 @@ test_that("the deploy script's node tests pass (guard, skip-when-equal, restore,
   expect_node_summary(out)
 })
 
-test_that("the deploy script parses as bash", {
+test_that("the deploy, create and health scripts parse as bash", {
   skip_if(!nzchar(Sys.which("bash")))
-  f <- here::here("scripts", "cf_worker_deploy.sh")
-  expect_equal(system2("bash", c("-n", shQuote(f))), 0L)
+  for (s in c("cf_worker_deploy.sh", "cf_worker_create.sh", "cf_hl_trades_health.sh", "cf_hl_trades_lib.sh")) {
+    f <- here::here("scripts", s)
+    expect_true(file.exists(f))
+    expect_equal(system2("bash", c("-n", shQuote(f))), 0L, info = s)
+  }
+})
+
+test_that("the create script's node tests pass (create-if-absent, never overwrites, liveness, health)", {
+  node <- Sys.which("node")
+  testthat::skip_if(!nzchar(node), "node is not on PATH (nodejs is in the dev shell in flake.nix)")
+  testthat::skip_if(!nzchar(Sys.which("jq")), "jq is not on PATH")
+  test_file <- here::here("tests", "hl_cf_create", "create.test.mjs")
+  expect_true(file.exists(test_file))
+  out <- suppressWarnings(system2(node, c("--test", shQuote(test_file)), stdout = TRUE, stderr = TRUE))
+  status <- attr(out, "status") %||% 0L
+  expect_equal(status, 0L, info = paste(out, collapse = "\n"))
+  expect_node_summary(out)
+})
+
+test_that("in deploy mode the trade collector is created before it is deployed", {
+  create <- grep("bash scripts/cf_worker_create.sh", wf_code, fixed = TRUE)
+  deploy <- grep("cf_worker_deploy.sh --worker trades --mode deploy", wf_code, fixed = TRUE)
+  expect_length(create, 1L)
+  expect_length(deploy, 1L)
+  expect_lt(create, deploy)
+  expect_length(grep("bash scripts/cf_hl_trades_health.sh", wf_code, fixed = TRUE), 1L)
 })
 
 wf_path <- here::here(".github", "workflows", "cloudflare-workers.yml")
@@ -77,5 +101,6 @@ test_that("the secrets used are the existing ones, and a missing one is exit 3",
 test_that("the verdict takes both Worker codes into the worst-code loop", {
   expect_true(any(grepl("BOOK: \\$\\{\\{ steps\\.book\\.outputs\\.code \\}\\}", wf_code)))
   expect_true(any(grepl("CTX: \\$\\{\\{ steps\\.ctx\\.outputs\\.code \\}\\}", wf_code)))
-  expect_true(any(grepl('for c in "\\$\\{BOOK:-3\\}" "\\$\\{CTX:-3\\}"', wf_code)))
+  expect_true(any(grepl("TRADES: \\$\\{\\{ steps\\.trades\\.outputs\\.code \\}\\}", wf_code)))
+  expect_true(any(grepl('for c in "\\$\\{BOOK:-3\\}" "\\$\\{CTX:-3\\}" "\\$\\{TRADES:-3\\}"', wf_code)))
 })

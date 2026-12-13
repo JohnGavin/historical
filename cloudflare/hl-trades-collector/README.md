@@ -1,0 +1,74 @@
+# hl-trades-collector: Hyperliquid stablecoin trades on Cloudflare (#1167, Worker 1)
+
+A Cloudflare Worker (a small program that Cloudflare runs for you) with a cron trigger.
+Every 5 minutes it opens one websocket (a connection the server pushes messages down) to
+Hyperliquid, subscribes to the trades of nine USD stablecoin spot pairs, holds it for 330 s
+and stores every message, unparsed, in Cloudflare D1 (Cloudflare's free SQLite database),
+one row per 60 s. Trades cannot be fetched again later. Nothing runs on the laptop.
+
+**Not published yet.** The drain to Hugging Face is the second pull request of #1167. Until
+it lands the rows stay in D1 (about 21 MB a day, estimated from the snapshot size; free limit
+500 MB, health alert at 300 MB), so it is needed within about 10 days of the first run.
+
+**Not yet proven.** Whether a free-plan cron run can hold an outbound websocket for 330 s
+inside the 10 ms CPU limit, and whether Hyperliquid accepts it from Cloudflare, is only known
+once deployed. The gate below decides.
+
+There are no owner steps in the dashboard. The push-to-main job of
+`.github/workflows/cloudflare-workers.yml` runs `scripts/cf_worker_create.sh` (creates the
+database, Worker and cron trigger only if absent, never overwrites) and then
+`scripts/cf_worker_deploy.sh --worker trades`. It uses the order-book account's existing
+secrets `CF_D1_ACCOUNT_ID` and `CF_D1_API_TOKEN` (D1 edit, Workers Scripts edit).
+
+- `worker.js`: the whole Worker. The nine pairs (`COINS`) live only here.
+- `schema.sql`: one table, `chunks`, key (`run_time`, `chunk`).
+- `wrangler.toml`: Worker name, compatibility date, cron trigger, database name. The CI
+  scripts read it; `wrangler` is not used. A changed cron or compatibility date is not applied
+  to an existing Worker: the create script reports a differing cron as exit 3.
+- Parser: `scripts/parse_hl_trades.R` (de-duplicates on coin, time, trade id; drops the
+  wallet addresses in `users`).
+- Tests: `node --test tests/hl_trades_collector/worker.test.mjs tests/hl_cf_create/create.test.mjs`.
+
+## Stored row (format `hl-trades-v1`)
+
+One header line of JSON, a newline, then the messages back to back; each is `bytes` long as
+listed in the header's `messages` (with its connection number, sequence number and arrival
+time). The header also holds the pairs, `connected`, the connections with their open and close
+times and close codes, `dropped`, `write_errors` and `subrequests`. A run that could not
+connect writes a row saying so.
+
+## Request budget (free plan: 50 subrequests per invocation)
+
+A websocket connect is one subrequest, as is each D1 write; messages on an open socket are
+not. Worst case 10 connects (`MAX_CONNECTS`) + 12 writes (`MAX_WRITES`) = 22. A quiet run is
+1 connect + 6 writes = 7. Rows: at most 12 a run, normally 6 (1,728 a day, deletions later the
+same again, against 100,000 row writes a day shared with the order-book collector).
+
+## Checks
+
+- **Daily** (`cloudflare-workers.yml`): the deployed code equals `worker.js`, and
+  `scripts/cf_hl_trades_health.sh`: newest chunk, and newest chunk with a connection, at most
+  60 minutes old; database at most 300 MB. Unreadable is exit 3, never a pass.
+- **The gate**, run from Actions, workflow "Hyperliquid stablecoin trades, coverage gate"
+  (`scripts/check_hl_trades_coverage.R`), after 24 hours. Pass needs all of: at least 99% of
+  5-minute slots held a connection 300 s or longer; per pair, trades and size collected are
+  within 0.5% of the official 15-minute candles; at least 100 `@166` trades arrived as live
+  pushes. PASS 0, FAIL 1, could not decide 3. A CPU-limit error is not visible to the script:
+  a killed run shows as a slot without a 300 s connection; read the Worker's Metrics page to
+  tell it apart.
+
+## Stopping it
+
+Delete the cron trigger in the dashboard (Worker, Settings, Triggers). The health check then
+fails daily, and the next merge that changes a collector's `worker.js` or the create script
+sets the trigger again, so remove this folder in the same change to stop for good.
+
+## Committed file hash
+
+sha256 of `worker.js`: `9d592777a1c0bda3cac7aeb743d5505dadf4b5aa653afbaee5bb6296f498454f`
+
+Recompute after any edit and update the line above; the test fails when they disagree:
+
+```sh
+shasum -a 256 cloudflare/hl-trades-collector/worker.js
+```
