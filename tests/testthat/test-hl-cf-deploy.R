@@ -97,10 +97,13 @@ test_that("the verdict takes both Worker codes into the worst-code loop", {
 })
 
 test_that("in deploy mode the trade collector is created before it is deployed", {
-  create <- grep("bash scripts/cf_worker_create.sh", wf_code, fixed = TRUE)
+  create <- grep("bash scripts/cf_worker_create\\.sh\\s*$", wf_code)
   deploy <- grep("cf_worker_deploy.sh --worker trades --mode deploy", wf_code, fixed = TRUE)
+  prove <- grep("bash scripts/cf_worker_create.sh --prove", wf_code, fixed = TRUE)
   expect_length(create, 1L)
   expect_length(deploy, 1L)
+  expect_length(prove, 1L)
   expect_lt(create, deploy)
+  expect_lt(deploy, prove)
   expect_length(grep("bash scripts/cf_hl_trades_health.sh", wf_code, fixed = TRUE), 1L)
 })

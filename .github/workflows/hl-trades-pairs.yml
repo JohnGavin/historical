@@ -1,0 +1,41 @@
+name: Hyperliquid stablecoin trades, weekly pair check
+
+# Weekly (#1167): compare the pair list of cloudflare/hl-trades-collector/worker.js with
+# Hyperliquid's spotMeta (scripts/check_hl_trades_pairs.R). A new stablecoin-named pair fails
+# the run; an unlisted pair with a mid near 1.0 is a warning. Public data, no secret.
+# Exit code of the job is the script's: 0 PASS | 1 FAIL | 3 INDETERMINATE.
+# Every action is pinned by full commit SHA; the tag is in the comment.
+
+on:
+  schedule:
+    - cron: '17 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+        with:
+          r-version: '4.4'
+
+      - name: Install R dependencies
+        shell: Rscript {0}
+        run: |
+          repos <- Sys.getenv("RSPM", unset = "")
+          if (!nzchar(repos)) repos <- "https://cloud.r-project.org"
+          need <- c("cli", "httr2", "jsonlite")
+          install.packages(need, repos = repos)
+          missing <- need[!need %in% rownames(installed.packages())]
+          if (length(missing) > 0L) stop("Failed to install: ", paste(missing, collapse = ", "))
+
+      - name: Pair check
+        run: Rscript scripts/check_hl_trades_pairs.R

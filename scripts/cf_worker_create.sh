@@ -14,30 +14,35 @@
 # cron expression, a Worker whose database is gone) is exit 3 and nothing is written; all of
 # these are read before the first write.
 #
-# A Worker that has never stored a row with an open connection has not been shown to work:
-# the script then polls for one for up to LIVENESS_TIMEOUT_S (1200; a new cron trigger can
-# take 15 minutes to start). This holds on a re-run too, so a failed first run cannot turn
-# green later without proof.
+# PROOF that it runs: a stored row with a trades message and no server error (an open socket
+# alone proves nothing). When this run creates the Worker, it polls for one for up to
+# LIVENESS_TIMEOUT_S (1800: a new cron trigger takes up to 15 minutes to start, then up to 5 to
+# the next slot and 1 to the first flush). A Worker that already existed is NOT waited for
+# here, so that a corrected worker.js can still be deployed over a broken one: the workflow
+# runs the deploy next and then --prove, which only reads and polls the same way. So a failed
+# first run cannot turn green later without proof.
 #
 # NOT CONFIRMED by Cloudflare's docs (read 2026-12-13): whether PUT
 # /accounts/{id}/workers/scripts/{name} ("Upload Worker Module") creates a script that does
 # not exist. The script checks: if the upload is refused, or the Worker is not listed
 # afterwards, it exits 3 and names the one dashboard step.
 #
-# Usage: cf_worker_create.sh
+# Usage: cf_worker_create.sh [--prove]
 # Env (never printed): CF_ACCOUNT_ID, CF_API_TOKEN (D1 edit and Workers Scripts edit).
 #   Optional: CF_API_BASE, CF_DEPLOY_REPO (tests only), LIVENESS_TIMEOUT_S, LIVENESS_INTERVAL_S.
-# Exit status: 0 PASS | 1 FAIL (the new Worker did not produce a connected row) | 2 usage |
+# Exit status: 0 PASS | 1 FAIL (no row proves that the Worker collects) | 2 usage |
 #   3 INDETERMINATE (not configured, unreadable, or something existing differs).
 
 set -uo pipefail
 
-[ $# -eq 0 ] || { echo "usage: cf_worker_create.sh (no arguments)" >&2; exit 2; }
+PROVE_ONLY=0
+if [ $# -eq 1 ] && [ "$1" = --prove ]; then PROVE_ONLY=1
+elif [ $# -ne 0 ]; then echo "usage: cf_worker_create.sh [--prove]" >&2; exit 2; fi
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=cf_hl_trades_lib.sh
 . "$HERE/cf_hl_trades_lib.sh"
 
-LIVENESS_TIMEOUT_S="${LIVENESS_TIMEOUT_S:-1200}"
+LIVENESS_TIMEOUT_S="${LIVENESS_TIMEOUT_S:-1800}"
 LIVENESS_INTERVAL_S="${LIVENESS_INTERVAL_S:-15}"
 case "$LIVENESS_TIMEOUT_S$LIVENESS_INTERVAL_S" in *[!0-9]*) echo "usage: the liveness times must be whole seconds" >&2; exit 2 ;; esac
 
@@ -93,6 +98,46 @@ table_columns() {
   jq -e '(.result[0].results | type) == "array"' "$WORK/cols.json" >/dev/null 2>&1 || return 3
   COLUMNS="$(jq -r '[.result[0].results[] | "\(.name):\(.type):\(.pk)"] | join(" ")' "$WORK/cols.json")"
 }
+
+# ── proof that it runs ──────────────────────────────────────────────
+# prove: exits 0 as soon as a row proves collection, 1 or 3 after LIVENESS_TIMEOUT_S.
+prove() {
+  local since="1970-01-01T00:00:00.000Z" deadline last
+  if trades_live_count "$since" "$COLLECTOR" && [ "$LIVE_N" -gt 0 ]; then
+    echo "PASS: the collector has stored rows with trade messages"
+    exit 0
+  fi
+  echo "waiting up to ${LIVENESS_TIMEOUT_S}s for the first row with trade messages"
+  deadline=$(( $(date +%s) + LIVENESS_TIMEOUT_S ))
+  last=3
+  while :; do
+    if trades_live_count "$since" "$COLLECTOR"; then
+      last=0
+      if [ "$LIVE_N" -gt 0 ]; then
+        echo "PASS: a row with trade messages was stored"
+        exit 0
+      fi
+    else
+      last=3
+    fi
+    [ "$(date +%s)" -lt "$deadline" ] || break
+    sleep "$LIVENESS_INTERVAL_S"
+  done
+  if [ "$last" -eq 3 ]; then
+    echo "INDETERMINATE: the liveness query failed at the deadline (HTTP $STATUS)" >&2
+    exit 3
+  fi
+  if d1_query "$WORK/any.json" "SELECT COUNT(*) AS n FROM chunks"; then
+    echo "rows stored, with or without a connection: $(jq -r '.result[0].results[0].n' "$WORK/any.json")"
+  fi
+  echo "FAIL: no row with trade messages within ${LIVENESS_TIMEOUT_S}s (rows without them mean the Worker runs but the websocket is refused, silent or rejects the subscriptions; no rows mean the cron has not run it)"
+  exit 1
+}
+
+if [ "$PROVE_ONLY" -eq 1 ]; then
+  d1_lookup "$DB_NAME" || { echo "INDETERMINATE: the D1 database $DB_NAME could not be looked up" >&2; exit 3; }
+  prove
+fi
 
 # ── read everything first ───────────────────────────────────────────
 worker_listed
@@ -194,34 +239,7 @@ else
   echo "cron trigger: exists and matches"
 fi
 
-# ── proof that it runs ──────────────────────────────────────────────
-EPOCH_START="1970-01-01T00:00:00.000Z"
-if trades_live_count "$EPOCH_START" "$COLLECTOR" && [ "$LIVE_N" -gt 0 ]; then
-  echo "PASS: the collector has stored connected rows"
-  exit 0
-fi
-echo "waiting up to ${LIVENESS_TIMEOUT_S}s for the first connected row"
-deadline=$(( $(date +%s) + LIVENESS_TIMEOUT_S ))
-last=3
-while :; do
-  if trades_live_count "$EPOCH_START" "$COLLECTOR"; then
-    last=0
-    if [ "$LIVE_N" -gt 0 ]; then
-      echo "PASS: a connected row was stored"
-      exit 0
-    fi
-  else
-    last=3
-  fi
-  [ "$(date +%s)" -lt "$deadline" ] || break
-  sleep "$LIVENESS_INTERVAL_S"
-done
-if [ "$last" -eq 3 ]; then
-  echo "INDETERMINATE: the liveness query failed at the deadline (HTTP $STATUS)" >&2
-  exit 3
-fi
-if d1_query "$WORK/any.json" "SELECT COUNT(*) AS n FROM chunks"; then
-  echo "rows stored, with or without a connection: $(jq -r '.result[0].results[0].n' "$WORK/any.json")"
-fi
-echo "FAIL: no connected row within ${LIVENESS_TIMEOUT_S}s (rows without a connection mean the Worker runs but cannot open the websocket; no rows mean the cron has not run it)"
-exit 1
+# ── proof, only for a Worker this run created ───────────────────────
+if [ "$WORKER_STATE" -eq 1 ]; then prove; fi
+echo "the Worker existed already: not waited for here (deploy, then --prove)"
+exit 0

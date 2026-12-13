@@ -110,8 +110,8 @@ jobs:
     # `test` is skipped (not failed) for a read-only verify; a failed test blocks a deploy.
     if: ${{ always() && github.event_name != 'pull_request' && (needs.test.result == 'success' || needs.test.result == 'skipped') }}
     runs-on: ubuntu-latest
-    # up to 20 minutes to prove a newly created trade collector runs, 10 per deploy liveness
-    timeout-minutes: 70
+    # up to 30 minutes to prove the trade collector runs, 10 per deploy liveness
+    timeout-minutes: 80
     env:
       MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || (github.event_name == 'push' && 'deploy' || 'verify') }}
     steps:
@@ -191,17 +191,28 @@ jobs:
           echo "context Worker exit code: $code"
           exit 0
 
-      # Create-if-absent, then the same guarded deploy as the others, or (verify) the equality
-      # check and the health gate. Its code is the worst of the two scripts it ran.
+      # Create-if-absent, then the same guarded deploy as the others, then proof that it
+      # collects, or (verify) the equality check and the health gate. An existing Worker that
+      # never worked is still deployed to, so a corrected worker.js can replace it. A push that
+      # touched only other collectors does not wait for that proof (it would slow them and turn
+      # them red; the daily health gate covers it). If the changed files cannot be listed, the
+      # push counts as touching this one.
       - name: Trade collector
         id: trades
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_D1_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_D1_API_TOKEN }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
         run: |
           set +e
           export CF_SAVE_DIR="$RUNNER_TEMP/cf-previous"
           if [ "$MODE" = "deploy" ]; then
+            touched=1
+            if [ "$EVENT" = "push" ] && changed="$(git diff --name-only "$BEFORE" "$SHA" 2>/dev/null)"; then
+              grep -qE '^(cloudflare/hl-trades-collector/|scripts/cf_worker_create\.sh$)' <<< "$changed" || touched=0
+            fi
             bash scripts/cf_worker_create.sh
             code=$?
             echo "create exit code: $code"
@@ -209,6 +220,11 @@ jobs:
               bash scripts/cf_worker_deploy.sh --worker trades --mode deploy
               code=$?
               echo "deploy exit code: $code"
+            fi
+            if [ "$code" -eq 0 ] && [ "$touched" -eq 1 ]; then
+              bash scripts/cf_worker_create.sh --prove
+              code=$?
+              echo "proof exit code: $code"
             fi
           else
             bash scripts/cf_worker_deploy.sh --worker trades --mode verify

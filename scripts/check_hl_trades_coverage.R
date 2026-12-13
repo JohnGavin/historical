@@ -4,7 +4,9 @@
 # Answers: did the Worker collect what traded? It reads the last --hours of chunks from D1,
 # parses them (scripts/parse_hl_trades.R) and judges three things:
 #   (a) slots: at least 99% of the 5-minute cron slots held one websocket connection for
-#       300 s or longer. A run killed for CPU time shows here as a missing connection (the
+#       300 s or longer. Slots count from the start of the window, clipped only by the recorded
+#       creation of the D1 database (plus 30 minutes for the cron to start), never by the
+#       first row found. A run killed for CPU time shows here as a missing connection (the
 #       kill itself is only visible on the Worker's Metrics page).
 #   (b) per pair: trades and summed size collected, against the official 15-minute candles
 #       (`n` and `v` of candleSnapshot, fetched now), lose at most 0.5%. Only closed bars
@@ -13,6 +15,7 @@
 #       counts, or the count falls short while the size matches exactly, `n` does not count
 #       what the websocket sends: UNDECIDED.
 #   (c) at least 100 @166 trades arrived as live pushes (not in a subscription snapshot).
+# A server error message (a rejected subscription) is skipped, counted and FAILs the run.
 # The pairs come from the row headers (their one home is the Worker's worker.js).
 # Until the drain of #1167 exists, D1 holds every chunk; rows the drain deletes later would
 # read as loss here, so the drain's pull request has to move this check onto drained data.
@@ -45,6 +48,7 @@ HL_TCOV_MAX_HOURS <- 336L
 HL_TCOV_SLOT_S <- 300
 HL_TCOV_BAR_S <- 900
 HL_TCOV_RUN_END_S <- 360          # a slot is judged once its run has had time to end and flush
+HL_TCOV_START_GRACE_S <- 1800     # after the database is created: cron propagation, first run
 HL_TCOV_MIN_HELD_S <- 300
 HL_TCOV_MIN_SLOT_SHARE <- 0.99
 HL_TCOV_MAX_LOSS <- 0.005
@@ -112,7 +116,8 @@ hl_tcov_pair <- function(coin, trades, candles, bars) {
   )
 }
 
-# `client` is list(d1_run_times(since_iso) -> character, d1_rows(run_times) ->
+# `client` is list(d1_created() -> epoch seconds the database was created,
+# d1_run_times(since_iso) -> character, d1_rows(run_times) ->
 # data.frame(run_time, chunk, body), candles(coin, start_ms, end_ms) -> parsed JSON).
 # Returns list(status (0, 1, 3), fail, undecided (messages), pairs, info).
 hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS) {
@@ -125,6 +130,8 @@ hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS) {
     list(status = status, fail = fail, undecided = undecided, pairs = pairs, info = info)
   }
 
+  created <- client$d1_created()
+  if (length(created) != 1L || !is.finite(created)) .tcov_unreadable("the creation time of the database is unreadable")
   run_times <- client$d1_run_times(.tcov_iso(since))
   if (length(run_times) == 0L) {
     fail <- "no chunk in the window: the collector wrote nothing"
@@ -139,6 +146,12 @@ hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS) {
       nrow(res$failed), res$failed$run_time[1], res$failed$chunk[1], res$failed$reason[1]
     ))
   }
+  if (nrow(res$errors) > 0L) {
+    fail <- c(fail, sprintf(
+      "%d error message(s) from the server (skipped); first: %s chunk %d, %s",
+      nrow(res$errors), res$errors$run_time[1], res$errors$chunk[1], res$errors$message[1]
+    ))
+  }
   conns <- res$connections
   opened <- if (is.null(conns)) numeric() else conns$opened[!is.na(conns$opened)]
   if (length(opened) == 0L) {
@@ -149,7 +162,7 @@ hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS) {
   cov_end <- min(max(res$chunks$flushed_at), now_s)
 
   # (a) slots
-  first_slot <- hl_trades_time(min(run_times))
+  first_slot <- ceiling(max(since, created + HL_TCOV_START_GRACE_S) / HL_TCOV_SLOT_S) * HL_TCOV_SLOT_S
   last_slot <- floor((now_s - HL_TCOV_RUN_END_S) / HL_TCOV_SLOT_S) * HL_TCOV_SLOT_S
   slots <- if (last_slot >= first_slot) seq(first_slot, last_slot, by = HL_TCOV_SLOT_S) else numeric()
   held <- conns$closed - conns$opened
@@ -207,7 +220,7 @@ hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS) {
   }
   done(pairs, list(
     slots = length(slots), slots_held = n_good, live = live, trades = nrow(res$trades),
-    dropped = sum(res$chunks$dropped[!duplicated(res$chunks$run_time, fromLast = TRUE)]),
+    dropped = sum(res$chunks$dropped[!duplicated(res$chunks[c("run_time", "invocation")], fromLast = TRUE)]),
     from = .tcov_iso(cov_start), to = .tcov_iso(cov_end)
   ))
 }
@@ -246,7 +259,11 @@ hl_tcov_client <- function(account, token, wrangler = .tcov_find(HL_TCOV_WRANGLE
     if (!isTRUE(body$success) || !isTRUE(body$result[[1]]$success)) .tcov_unreadable("D1 query: success is not true")
     body$result[[1]]$results
   }
+  # created_at of the database, e.g. 2026-12-13T12:00:00.000Z
+  created_at <- hit[[1]]$created_at
+  created <- if (.trades_is_string(created_at)) hl_trades_time(substr(created_at, 1L, 19L)) else NA_real_
   list(
+    d1_created = function() created,
     d1_run_times = function(since_iso) {
       res <- query("SELECT DISTINCT run_time FROM chunks WHERE run_time >= ? ORDER BY run_time", since_iso)
       vapply(res, function(r) as.character(r$run_time), character(1))

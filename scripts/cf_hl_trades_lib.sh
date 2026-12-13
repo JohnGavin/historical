@@ -12,6 +12,16 @@
 TRADES_MAX_DB_BYTES=300000000
 # The oldest the newest chunk may be before the daily health check fails.
 TRADES_MAX_AGE_S=3600
+# The daily health check's slot share over the last 24 h. A slot is good when its run stored a
+# trades message AND its final row. TRADES_SLOT_ALLOWANCE is the stated allowance on top of
+# (100 - TRADES_MIN_SLOT_PCT)% for a just-redeployed Worker; a new one is covered by
+# TRADES_START_GRACE_S after the database was created. A test keeps the first, second and
+# fourth equal to the constants of check_hl_trades_coverage.R.
+TRADES_MIN_SLOT_PCT=99
+TRADES_START_GRACE_S=1800
+TRADES_SLOT_ALLOWANCE=2
+TRADES_RUN_END_S=360
+TRADES_WINDOW_S=86400
 TRADES_FORMAT="hl-trades-v1"
 
 # cf_hl_trades_init: preflight, scratch folder, auth header file and api(). Exits 2 or 3.
@@ -100,18 +110,20 @@ d1_query() {
   return 0
 }
 
-# trades_prefix COLLECTOR: how a row of that collector with an open connection starts
-# (worker.js writes format, collector, connected in this order). A string comparison, not
-# LIKE: D1 limits a LIKE pattern to 50 bytes and this prefix is longer.
+# trades_prefix COLLECTOR: how a row of that collector holding a trades message starts
+# (worker.js writes format, collector, connected, has_trades, has_errors, final in this
+# order). A string comparison, not LIKE: D1 limits a LIKE pattern to 50 bytes and this prefix
+# is longer.
 trades_prefix() {
-  printf '{"format":"%s","collector":"%s","connected":true,' "$TRADES_FORMAT" "$1"
+  printf '{"format":"%s","collector":"%s","connected":true,"has_trades":true,' "$TRADES_FORMAT" "$1"
 }
 
 # trades_live_count SINCE COLLECTOR: sets LIVE_N to the number of chunks newer than SINCE
-# that had a connection. Returns 0, or 3 when the query failed.
+# that prove the Worker collects: a trades message and no server error. An open socket alone
+# proves nothing. Returns 0, or 3 when the query failed.
 trades_live_count() {
   local prefix
-  prefix="$(trades_prefix "$2")"
+  prefix="$(trades_prefix "$2")\"has_errors\":false,"
   LIVE_N=""
   d1_query "$WORK/live.json" \
     "SELECT COUNT(*) AS n FROM chunks WHERE run_time > ? AND substr(body, 1, length(?)) = ?" \

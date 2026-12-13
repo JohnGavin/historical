@@ -10,17 +10,21 @@
 //
 // Request budget (free plan: 50 subrequests per invocation; an outbound websocket connect and
 // every D1 query count one each; messages on an open socket count nothing). Worst case:
-//   MAX_CONNECTS connect attempts (10) + MAX_WRITES D1 writes (12) = 22 subrequests.
+//   MAX_CONNECTS connect attempts (20) + MAX_WRITES D1 writes (12) = 32 subrequests.
 // The tests count the real calls on the worst path. Each stored row records `subrequests`,
 // the number made by its run up to and including that write.
 //
 // Stored text (format "hl-trades-v1"), one D1 row per chunk, key (run_time, chunk): ONE header
 // line of JSON, a newline, then the message texts back to back in the order of the header's
-// `messages`; each is `bytes` long (UTF-8). `connected` comes third in the header so that the
-// deploy and health scripts can test it with a plain string prefix. A chunk is flushed every
-// 60 s (a crash loses at most 60 s) or sooner when FLUSH_BYTES are pending. Every chunk write
-// uses a NEW chunk number, also after a failed write (the messages of a failed write are
-// carried into the next one), so a retry can never be ignored as a duplicate key.
+// `messages`; each is `bytes` long (UTF-8). The header starts format, collector, connected,
+// has_trades, has_errors, final, so the deploy and health scripts can test them as plain
+// strings. `connected` only says a socket was accepted; `has_trades` says this chunk holds a
+// trades message (every subscription gets a snapshot), which is the evidence of collection.
+// A chunk is flushed every 60 s (a crash loses at most 60 s) or sooner when FLUSH_BYTES are
+// pending. Every chunk write uses a NEW chunk number, also after a failed write (the messages
+// of a failed write are carried into the next one). If a key is taken (a second invocation of
+// the same slot), this run moves its chunk numbers up by CHUNK_BLOCK and writes again;
+// `invocation` tells the runs apart.
 //
 // Bindings: DB (a D1 database). No secret: the websocket is public.
 
@@ -38,9 +42,11 @@ const STABLE_MS = 60000; // a connection that lived this long resets the reconne
 // Waits before reconnect number n after n short-lived connections in a row; the first
 // reconnect after a stable connection is immediate.
 const RECONNECT_DELAYS_MS = [0, 1000, 5000, 15000, 30000];
-const MAX_CONNECTS = 10;
+const MAX_CONNECTS = 20; // with the back-off below, instant refusals are retried to the run's end
 const MAX_WRITES = 12;
-const FINAL_ATTEMPTS = 2; // writes kept back for the last chunk
+const FINAL_WRITES = 5; // writes kept back for the end: the last chunk, its retries, one split
+const FINAL_RETRY_DELAYS_MS = [1000, 5000, 15000]; // pauses between tries of the last chunk
+const CHUNK_BLOCK = 1000; // chunk numbers of a second invocation of one slot start here
 const FLUSH_BYTES = 1000000; // flush early at this size; D1 refuses a row over 2,000,000 bytes
 const MAX_PENDING_BYTES = 1700000; // past this a message is dropped, counted in `dropped`
 const META_BYTES = 80; // the header's own bytes per message, counted against the two limits
@@ -48,6 +54,9 @@ const META_BYTES = 80; // the header's own bytes per message, counted against th
 // message, a new channel) reaches the parser and is reported there.
 const PONG_PREFIX = '{"channel":"pong"';
 const ACK_PREFIX = '{"channel":"subscriptionResponse"';
+// Counted for the header only: a trades message with at least one trade, and a server error.
+const TRADES_PREFIX = '{"channel":"trades","data":[{';
+const ERROR_PREFIX = '{"channel":"error"';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -164,7 +173,9 @@ export default {
       delays: env && Array.isArray(env.RECONNECT_DELAYS_MS) ? env.RECONNECT_DELAYS_MS : RECONNECT_DELAYS_MS,
       flushBytes: setting(env, "FLUSH_BYTES", FLUSH_BYTES),
       maxPendingBytes: setting(env, "MAX_PENDING_BYTES", MAX_PENDING_BYTES),
+      finalDelays: env && Array.isArray(env.FINAL_RETRY_DELAYS_MS) ? env.FINAL_RETRY_DELAYS_MS : FINAL_RETRY_DELAYS_MS,
     };
+    const invocation = crypto.randomUUID().slice(0, 8);
     const startedAt = Date.now();
     const deadline = startedAt + timing.hold;
     const counts = { pongs: 0, acks: 0 };
@@ -172,23 +183,29 @@ export default {
     let pending = [];
     let pendingBytes = 0;
     let chunk = 0;
+    let block = 0; // added to the chunk number in the key; see CHUNK_BLOCK
     let writes = 0;
     let writeErrors = 0;
     let dropped = 0;
     let chain = Promise.resolve();
     let sizeFlushQueued = false;
 
-    function frame(messages, final) {
+    function frame(messages, number, final) {
       const open = connections.filter((c) => c.opened_ms !== null);
       const last = open.length > 0 ? open[open.length - 1] : null;
+      const tradeMessages = messages.filter((m) => m.text.startsWith(TRADES_PREFIX)).length;
+      const errorMessages = messages.filter((m) => m.text.startsWith(ERROR_PREFIX)).length;
       const header = {
         format: "hl-trades-v1",
         collector: "cf-1t",
         connected: open.length > 0,
+        has_trades: tradeMessages > 0,
+        has_errors: errorMessages > 0,
+        final,
+        invocation,
         slot,
         coins: COINS,
-        chunk,
-        final,
+        chunk: number,
         started_at: iso(startedAt),
         flushed_at: iso(Date.now()),
         connected_at: open.length > 0 ? iso(open[0].opened_ms) : null,
@@ -203,6 +220,8 @@ export default {
           error: c.error,
         })),
         message_count: messages.length,
+        trade_messages: tradeMessages,
+        error_messages: errorMessages,
         pongs: counts.pongs,
         acks: counts.acks,
         dropped,
@@ -213,37 +232,52 @@ export default {
       return JSON.stringify(header) + "\n" + messages.map((m) => m.text).join("");
     }
 
-    // One chunk write. A failure keeps the messages for the next chunk and returns false.
+    // One chunk write of at most a row's worth of the pending messages. Returns "done" (nothing
+    // left), "more" (written, the rest is still pending), "taken" (the key exists: move to the
+    // next block) or "failed". The last two keep the messages for the next chunk.
     async function writeChunk(final) {
-      const messages = pending;
-      pending = [];
-      pendingBytes = 0;
+      let take = 0;
+      let size = 0;
+      while (take < pending.length && (take === 0 || size + pending[take].bytes + META_BYTES <= timing.maxPendingBytes)) {
+        size += pending[take].bytes + META_BYTES;
+        take += 1;
+      }
+      const messages = pending.slice(0, take);
+      pending = pending.slice(take);
+      pendingBytes -= size;
+      const last = final && pending.length === 0;
       writes += 1;
-      const n = chunk;
-      const body = frame(messages, final);
+      const n = block + chunk;
+      const body = frame(messages, n, last);
       chunk += 1;
+      const keep = () => {
+        pending = messages.concat(pending);
+        pendingBytes += size;
+      };
       try {
         const result = await env.DB.prepare("INSERT OR IGNORE INTO chunks (run_time, chunk, body) VALUES (?1, ?2, ?3)")
           .bind(slot, n, body)
           .run();
         if (result && result.meta && result.meta.changes === 0) {
-          console.error(`chunk ${n} of ${slot} was already stored (a second invocation of this slot?): not overwritten`);
+          console.error(`chunk ${n} of ${slot} is already stored (a second invocation of this slot): writing under new numbers`);
+          block += CHUNK_BLOCK;
+          keep();
+          return "taken";
         }
-        return true;
+        return pending.length === 0 ? "done" : "more";
       } catch (err) {
         console.error(`D1 write of chunk ${n} of ${slot} failed: ${err.message}`);
         writeErrors += 1;
-        pending = messages.concat(pending);
-        pendingBytes = pending.reduce((sum, m) => sum + m.bytes + META_BYTES, 0);
-        return false;
+        keep();
+        return "failed";
       }
     }
 
-    // Writes run one after another; the periodic ones leave FINAL_ATTEMPTS for the end.
+    // Writes run one after another; the periodic ones leave FINAL_WRITES for the end.
     function flush() {
       chain = chain.then(async () => {
         sizeFlushQueued = false;
-        if (writes < MAX_WRITES - FINAL_ATTEMPTS) await writeChunk(false);
+        if (writes < MAX_WRITES - FINAL_WRITES) await writeChunk(false);
       });
     }
 
@@ -294,8 +328,15 @@ export default {
       clearInterval(flusher);
     }
     await chain;
-    for (let attempt = 0; attempt < FINAL_ATTEMPTS; attempt += 1) {
-      if (await writeChunk(true)) return;
+    let failed = 0;
+    while (writes < MAX_WRITES) {
+      const result = await writeChunk(true);
+      if (result === "done") return;
+      if (result === "failed") {
+        if (failed >= timing.finalDelays.length) break;
+        await sleep(timing.finalDelays[failed]);
+        failed += 1;
+      }
     }
     // The one failure that loses data: let it show as a failed invocation.
     throw new Error(`the last chunk of ${slot} could not be written: ${pending.length} message(s) lost`);

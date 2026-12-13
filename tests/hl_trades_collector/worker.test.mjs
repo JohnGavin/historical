@@ -22,7 +22,7 @@ const WS_URL = "https://api.hyperliquid.xyz/ws";
 const SLOT = "2026-12-13T12:05:00.000Z";
 const event = { scheduledTime: Date.parse(SLOT), cron: "*/5 * * * *" };
 const LIMIT = 50; // the free plan's subrequests per invocation
-const FAST = { HOLD_MS: 150, FLUSH_MS: 1000, PING_MS: 20, IDLE_MS: 1000, STABLE_MS: 50, CONNECT_TIMEOUT_MS: 40, RECONNECT_DELAYS_MS: [0, 5, 10] };
+const FAST = { FINAL_RETRY_DELAYS_MS: [2, 4, 6], HOLD_MS: 150, FLUSH_MS: 1000, PING_MS: 20, IDLE_MS: 1000, STABLE_MS: 50, CONNECT_TIMEOUT_MS: 40, RECONNECT_DELAYS_MS: [0, 5, 10] };
 
 const trade = (coin, tid, sz = "10.5") =>
   JSON.stringify({ channel: "trades", data: [{ coin, side: "A", px: "0.9995", sz, time: 1797185700000 + tid, hash: "0x" + "ab".repeat(32), tid, users: ["0x" + "00".repeat(20), "0x" + "11".repeat(20)] }] });
@@ -45,12 +45,14 @@ class FakeSocket {
 
 // `script(socket, n)` drives connection n once the Worker has accepted and subscribed.
 // `refuse(n)`: "error" (fetch throws), "status" (no websocket), "hang" (never answers).
-function harness({ script = () => {}, refuse = () => null, writeFails = () => false } = {}) {
-  const s = { subrequests: 0, connects: 0, sockets: [], rows: [], attempts: 0 };
+// `rows` may be shared between harnesses: the fake table enforces its primary key, as D1 does.
+function harness({ script = () => {}, refuse = () => null, writeFails = () => false, rows = [], writeMs = 0 } = {}) {
+  const s = { subrequests: 0, connects: 0, sockets: [], rows, attempts: 0, connectAt: [], writeAt: [] };
   globalThis.fetch = async (url, init) => {
     assert.equal(url, WS_URL);
     assert.equal(init.headers.Upgrade, "websocket");
     s.subrequests += 1;
+    s.connectAt.push(Date.now());
     const n = s.connects++;
     const how = refuse(n);
     if (how === "error") throw new Error("connection reset");
@@ -71,8 +73,12 @@ function harness({ script = () => {}, refuse = () => null, writeFails = () => fa
               run: async () => {
                 s.subrequests += 1;
                 s.attempts += 1;
-                if (writeFails(s.attempts)) throw new Error("D1 unavailable");
+                s.writeAt.push(Date.now());
+                const attempt = s.attempts;
+                if (writeMs > 0) await new Promise((r) => setTimeout(r, writeMs));
+                if (writeFails(attempt)) throw new Error("D1 unavailable");
                 assert.match(sql, /^INSERT OR IGNORE INTO chunks \(run_time, chunk, body\)/);
+                if (s.rows.some((r) => r.run_time === args[0] && r.chunk === args[1])) return { success: true, meta: { changes: 0 } };
                 s.rows.push({ run_time: args[0], chunk: args[1], body: args[2] });
                 return { success: true, meta: { changes: 1 } };
               },
@@ -126,7 +132,7 @@ test("one connection: subscribes the nine pairs, stores raw data messages only, 
   assert.equal(header.message_count, 3);
   assert.deepEqual([header.pongs, header.acks, header.dropped, header.write_errors], [1, 1, 0, 0]);
   assert.deepEqual(header.messages.map((m) => [m.conn, m.seq]), [[0, 0], [0, 1], [0, 2]]);
-  assert.ok(s.rows[0].body.startsWith('{"format":"hl-trades-v1","collector":"cf-1t","connected":true,'), "the prefix the scripts look for");
+  assert.ok(s.rows[0].body.startsWith('{"format":"hl-trades-v1","collector":"cf-1t","connected":true,"has_trades":true,"has_errors":true,"final":true,'), "the prefix the scripts look for");
 });
 
 test("periodic flush: several chunks, new chunk numbers, every message exactly once", async () => {
@@ -192,19 +198,19 @@ test("a run that cannot connect still writes a row saying so", async () => {
     assert.equal(header.connected_at, null);
     assert.equal(header.closed_at, null);
     assert.ok(header.connections.length > 1 && header.connections.every((c) => c.opened_at === null && c.error));
-    assert.ok(s.connects <= 10, `${how}: ${s.connects} attempts`);
+    assert.ok(s.connects <= 20, `${how}: ${s.connects} attempts`);
     assert.ok(!s.rows[0].body.startsWith('{"format":"hl-trades-v1","collector":"cf-1t","connected":true,'));
   }
 });
 
-test("worst case stays inside the budget: 10 connects and 12 writes", async () => {
+test("worst case stays inside the budget: 20 connects and 12 writes", async () => {
   const { s, env } = harness({ script: (ws, n) => { ws.emit("message", { data: trade("@166", n + 1) }); ws.emit("close", { code: 1006 }); } });
   await worker.scheduled(event, { ...env, HOLD_MS: 400, STABLE_MS: 10000, RECONNECT_DELAYS_MS: [0, 2], FLUSH_MS: 1, FLUSH_BYTES: 1 }, {});
-  assert.equal(s.connects, 10, "MAX_CONNECTS reached");
+  assert.equal(s.connects, 20, "MAX_CONNECTS reached");
   assert.ok(s.attempts <= 12, `writes: ${s.attempts}`);
   assert.equal(s.subrequests, s.connects + s.attempts);
-  assert.ok(s.subrequests <= 22 && s.subrequests <= LIMIT, `subrequests: ${s.subrequests}`);
-  assert.equal(allTexts(s).length, 10, "nothing lost when the periodic writes run out");
+  assert.ok(s.subrequests <= 32 && s.subrequests <= LIMIT, `subrequests: ${s.subrequests}`);
+  assert.equal(allTexts(s).length, 20, "nothing lost when the periodic writes run out");
   assert.equal(unframe(s.rows.at(-1).body).header.subrequests, s.subrequests);
 });
 
@@ -247,9 +253,73 @@ test("pending bytes past FLUSH_BYTES are written before the next tick", async ()
 });
 
 test("the real timings: hold 330 s, flush 60 s, ping 30 s", () => {
-  for (const [name, value] of [["HOLD_MS", 330000], ["FLUSH_MS", 60000], ["PING_MS", 30000], ["MAX_CONNECTS", 10], ["MAX_WRITES", 12]]) {
+  for (const [name, value] of [["HOLD_MS", 330000], ["FLUSH_MS", 60000], ["PING_MS", 30000], ["MAX_CONNECTS", 20], ["MAX_WRITES", 12]]) {
     assert.match(source, new RegExp(`^const ${name} = ${value};`, "m"));
   }
+});
+
+test("a connection that never sends a trades message is not evidence of collection", async () => {
+  const empty = JSON.stringify({ channel: "trades", data: [] });
+  for (const msgs of [[], [ACK, PONG], [ACK, empty], [JSON.stringify({ channel: "newTrades", data: [{}] })]]) {
+    const { s, env } = harness({ script: (ws) => { for (const m of msgs) ws.emit("message", { data: m }); } });
+    await worker.scheduled(event, env, {});
+    const { header } = unframe(s.rows[0].body);
+    assert.equal(header.connected, true);
+    assert.equal(header.has_trades, false);
+    assert.equal(header.trade_messages, 0);
+  }
+  const { s, env } = harness({ script: (ws) => ws.emit("message", { data: trade("@166", 1) }) });
+  await worker.scheduled(event, env, {});
+  assert.ok(s.rows[0].body.startsWith('{"format":"hl-trades-v1","collector":"cf-1t","connected":true,"has_trades":true,"has_errors":false,"final":true,'));
+});
+
+test("instant refusals are retried with backoff until the run's end", async () => {
+  const { s, env } = harness({ refuse: () => "error" });
+  const started = Date.now();
+  await worker.scheduled(event, { ...env, HOLD_MS: 660, RECONNECT_DELAYS_MS: [0, 2, 10, 30, 60] }, {});
+  const last = s.connectAt.at(-1) - started;
+  assert.ok(last >= 500, `last attempt at ${last} ms of 660`);
+  assert.ok(s.connects <= 20, `${s.connects} attempts`);
+});
+
+test("the last write is retried with pauses", async () => {
+  const { s, env } = harness({ script: (ws) => ws.emit("message", { data: trade("@166", 1) }), writeFails: (n) => n <= 3 });
+  await worker.scheduled(event, { ...env, FINAL_RETRY_DELAYS_MS: [20, 30, 40] }, {});
+  assert.deepEqual(allTexts(s), [trade("@166", 1)]);
+  const gaps = s.writeAt.slice(1).map((t, i) => t - s.writeAt[i]);
+  assert.ok(gaps.length === 3 && gaps[0] >= 18 && gaps[1] >= 28 && gaps[2] >= 38, `gaps: ${gaps}`);
+});
+
+test("a second invocation of the same slot is kept, not discarded", async () => {
+  const rows = [];
+  for (const tid of [1, 2]) {
+    const { env } = harness({ rows, script: (ws) => ws.emit("message", { data: trade("@166", tid) }) });
+    await worker.scheduled(event, env, {});
+  }
+  assert.deepEqual(rows.flatMap((r) => unframe(r.body).texts), [trade("@166", 1), trade("@166", 2)]);
+  const headers = rows.map((r) => unframe(r.body).header);
+  assert.equal(new Set(headers.map((h) => h.invocation)).size, 2, "the two runs are told apart");
+  assert.deepEqual(headers.map((h) => h.chunk), rows.map((r) => r.chunk));
+});
+
+test("a failed chunk joined with newer messages is split under the row limit", async () => {
+  const sent = [1, 2, 3, 4, 5, 6].map((i) => trade("@166", i));
+  const { s, env } = harness({
+    writeMs: 20,
+    writeFails: (n) => n === 1,
+    script: (ws) => {
+      for (const m of sent.slice(0, 3)) ws.emit("message", { data: m });
+      setTimeout(() => { for (const m of sent.slice(3)) ws.emit("message", { data: m }); }, 5);
+    },
+  });
+  const limit = 1500;
+  await worker.scheduled(event, { ...env, FLUSH_BYTES: 1000, MAX_PENDING_BYTES: limit }, {});
+  assert.deepEqual(allTexts(s), sent, "every message once, in order");
+  for (const r of s.rows) {
+    const { header } = unframe(r.body);
+    assert.ok(header.messages.reduce((n, m) => n + m.bytes + 80, 0) <= limit, `a row of ${header.messages.length} messages`);
+  }
+  assert.deepEqual(s.rows.map((r) => unframe(r.body).header.final), s.rows.map((_, i) => i === s.rows.length - 1));
 });
 
 test("the README records the sha256 of worker.js", () => {

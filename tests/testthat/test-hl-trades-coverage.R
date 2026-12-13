@@ -26,10 +26,12 @@ msg <- function(coin, time_s, tid, sz = "10.50", users = TRUE) {
 }
 
 # One stored row. `messages` is a character vector; all belong to connection 0, seq 0, 1, ...
-frame <- function(slot_s, messages, chunk = 0L, held = 330, coins = COINS, seqs = seq_along(messages) - 1L) {
+frame <- function(slot_s, messages, chunk = 0L, held = 330, coins = COINS, seqs = seq_along(messages) - 1L,
+                  invocation = "a") {
   closed <- !is.na(held)
   header <- list(
-    format = "hl-trades-v1", collector = "cf-1t", connected = TRUE, slot = iso(slot_s), coins = as.list(coins),
+    format = "hl-trades-v1", collector = "cf-1t", connected = TRUE, invocation = invocation, slot = iso(slot_s),
+    coins = as.list(coins),
     chunk = chunk, final = closed, flushed_at = iso(if (closed) slot_s + 1 + held else slot_s + 60), dropped = 0,
     connections = list(list(
       n = 0, opened_at = iso(slot_s + 1),
@@ -73,8 +75,10 @@ candles_of <- function(truth) {
   }
 }
 
-fake <- function(w, rows = w$rows, candles = candles_of(w$truth)) {
+# `created`: when the database, and so the collection, began (seconds)
+fake <- function(w, rows = w$rows, candles = candles_of(w$truth), created = SINCE - 86400 * 10) {
   list(
+    d1_created = function() created,
     d1_run_times = function(since_iso) sort(unique(rows$run_time[rows$run_time >= since_iso])),
     d1_rows = function(run_times) rows[rows$run_time %in% run_times, ],
     candles = candles
@@ -156,7 +160,7 @@ test_that("a unit mismatch between candle n and the trades is INDETERMINATE, bot
 
 test_that("too few live pushes, or too little collected, is INDETERMINATE", {
   w <- world()
-  quiet <- tc$hl_tcov_check(fake(w), now = NOW_T, hours = 24L)
+  quiet <- tc$hl_tcov_check(fake(w, created = SINCE - 1800), now = NOW_T, hours = 24L)
   expect_equal(quiet$status, 3L)
   expect_true(any(grepl("only 1.9 h collected of the 24 h", quiet$undecided, fixed = TRUE)))
   tc$HL_TCOV_MIN_LIVE <- 10000L
@@ -170,7 +174,7 @@ test_that("an empty window and an unreadable row are FAIL, and FAIL outranks IND
   w <- world()
   expect_equal(check(fake(w, w$rows[0, ]))$status, 1L)
   bad <- w$rows
-  bad$body[3] <- frame(tc$hl_trades_time(bad$run_time[3]), '{"channel":"error","data":"nope"}')
+  bad$body[3] <- frame(tc$hl_trades_time(bad$run_time[3]), '{"channel":"newTrades","data":"nope"}')
   res <- check(fake(w, bad, candles = function(...) stop("down")))
   expect_equal(res$status, 1L)
   expect_true(any(grepl("1 chunk(s) could not be read", res$fail, fixed = TRUE)))
@@ -204,7 +208,7 @@ test_that("a connection whose first chunk is lost counts no live push", {
 
 test_that("unknown shapes and unknown coins fail the whole row, naming why", {
   coins <- COINS
-  expect_snapshot(tc$hl_trades_parse_message('{"channel":"error","data":"x"}', coins), error = TRUE)
+  expect_snapshot(tc$hl_trades_parse_message('{"channel":"newTrades","data":"x"}', coins), error = TRUE)
   expect_snapshot(tc$hl_trades_parse_message(msg("@999", SINCE, 1), coins), error = TRUE)
   expect_snapshot(tc$hl_trades_parse_message("not json", coins), error = TRUE)
   expect_snapshot(tc$hl_trades_parse_message(msg("@166", SINCE, 1, sz = "-1"), coins), error = TRUE)
@@ -231,6 +235,60 @@ test_that("the command line: usage 2, not configured or unreadable D1 3, a clean
   down$d1_run_times <- function(since_iso) stop("D1 query: HTTP 500")
   expect_equal(main(character(), client = down, now = NOW_T), 3L)
   expect_equal(main("--hours=2", client = fake(w), now = NOW_T), 0L)
+})
+
+test_that("planted fault: a missing first hour is a FAIL, clipped only by the recorded creation", {
+  w <- world()
+  late <- w$rows[w$rows$run_time >= iso(SINCE + 3600), ]
+  res <- check(fake(w, late))
+  expect_equal(res$status, 1L)
+  expect_true(any(grepl("(a) 11 of 23 slots", res$fail, fixed = TRUE)))
+  # collection that began then (database created 30 minutes before) is not judged earlier
+  young <- check(fake(w, late, created = SINCE + 1800))
+  expect_false(any(grepl("(a)", young$fail, fixed = TRUE)))
+  expect_equal(young$info$slots, 11L)
+  unknown <- fake(w)
+  unknown$d1_created <- function() NA_real_
+  expect_error(check(unknown), class = "hl_tcov_unreadable")
+})
+
+test_that("a server error message is skipped, counted and turns the gate red", {
+  w <- world()
+  rows <- w$rows
+  un <- tc$hl_trades_unframe(rows$body[3])
+  rows$body[3] <- frame(
+    tc$hl_trades_time(rows$run_time[3]), c(un$bodies, '{"channel":"error","data":"rejected"}')
+  )
+  parsed <- tc$hl_trades_rows(rows)
+  expect_equal(nrow(parsed$failed), 0L)
+  expect_equal(nrow(parsed$errors), 1L)
+  expect_equal(nrow(parsed$trades), nrow(tc$hl_trades_rows(w$rows)$trades))
+  res <- check(fake(w, rows))
+  expect_equal(res$status, 1L)
+  expect_match(res$fail, "1 error message(s) from the server", fixed = TRUE)
+})
+
+test_that("two invocations of one slot keep their own connections", {
+  s <- SINCE
+  rows <- data.frame(
+    run_time = iso(c(s, s)), chunk = c(0L, 1000L),
+    body = c(
+      frame(s, msg("@166", s + 2, 1)),
+      frame(s, c(msg("@150", s + 2, 2), msg("@166", s + 3, 3)), chunk = 1000L, invocation = "b")
+    )
+  )
+  res <- tc$hl_trades_rows(rows)
+  # both are first messages of their coin on their own connection: snapshots, not pushes
+  expect_equal(res$trades$live, c(FALSE, FALSE, FALSE))
+  expect_equal(nrow(res$connections), 2L)
+})
+
+test_that("the gate and the daily health check use the same slot limits", {
+  lib <- readLines(here::here("scripts", "cf_hl_trades_lib.sh"))
+  value <- function(name) as.numeric(sub(paste0("^", name, "=([0-9]+).*"), "\\1", grep(paste0("^", name, "="), lib, value = TRUE)))
+  expect_equal(value("TRADES_START_GRACE_S"), tc$HL_TCOV_START_GRACE_S)
+  expect_equal(value("TRADES_RUN_END_S"), tc$HL_TCOV_RUN_END_S)
+  expect_equal(value("TRADES_MIN_SLOT_PCT"), 100 * tc$HL_TCOV_MIN_SLOT_SHARE)
 })
 
 test_that("the parser reads a row written by the real worker.js", {

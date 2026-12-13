@@ -9,6 +9,8 @@
 # The coins come from each row's header (their one home is worker.js). A row holding a message
 # of any other shape, a coin the header does not name, or lengths that do not add up is NOT
 # read in part: the whole row fails (class hl_trades_corrupt) and the caller reports it.
+# The one exception is the server's {"channel":"error"} message: it is skipped, returned in
+# `errors`, and the caller has to report it.
 
 HL_TRADES_FORMAT <- "hl-trades-v1"
 .HL_TRADES_NUM_RE <- "^[0-9]+(\\.[0-9]+)?$"
@@ -44,6 +46,7 @@ hl_trades_unframe <- function(text) {
     .trades_corrupt("no flush time")
   }
   if (!.trades_is_count(header$chunk)) .trades_corrupt("no chunk number")
+  if (!.trades_is_string(header$invocation)) .trades_corrupt("no invocation id")
   if (!.trades_is_count(header$dropped)) .trades_corrupt("no dropped count")
   coins <- unlist(header$coins)
   if (!is.character(coins) || length(coins) == 0L || anyNA(coins)) .trades_corrupt("no coin list")
@@ -78,13 +81,18 @@ hl_trades_unframe <- function(text) {
   )
 }
 
-# One raw websocket message -> the trades it holds (time in milliseconds since 1970). The only
-# shape accepted is {"channel":"trades","data":[trade, ...]} with coins of this row's header.
+# One raw websocket message -> the trades it holds (time in milliseconds since 1970). The
+# shapes accepted are {"channel":"trades","data":[trade, ...]} with coins of this row's header,
+# and {"channel":"error",...}, which holds no trade and is returned as attribute "error".
 # Extra fields of a trade (users among them) are dropped on purpose.
 hl_trades_parse_message <- function(text, coins) {
   if (!.trades_is_string(text) || !isTRUE(jsonlite::validate(text))) .trades_corrupt("a message is not JSON")
   doc <- jsonlite::fromJSON(text, simplifyVector = FALSE)
   channel <- if (is.list(doc) && .trades_is_string(doc$channel)) doc$channel else "(none)"
+  if (channel == "error") {
+    said <- as.character(jsonlite::toJSON(doc$data, auto_unbox = TRUE, null = "null"))
+    return(structure(.trades_empty(), error = substr(said, 1L, 80L)))
+  }
   if (channel != "trades") .trades_corrupt(sprintf("unknown message shape: channel %s", substr(channel, 1L, 40L)))
   if (!is.list(doc$data) || !is.null(names(doc$data))) .trades_corrupt("unknown message shape: data is not a list")
   if (length(doc$data) == 0L) return(.trades_empty())
@@ -107,19 +115,23 @@ hl_trades_parse_message <- function(text, coins) {
   )
 }
 
-# One D1 row -> list(header, trades): every trade of every message, with the connection and
-# message it came from.
+# One D1 row -> list(header, trades, errors): every trade of every message, with the run
+# (slot and invocation), connection and message it came from; the server's error messages.
 hl_trades_row <- function(run_time, body) {
   un <- hl_trades_unframe(body)
   if (!identical(un$header$slot, run_time)) .trades_corrupt("slot differs from the key")
-  frames <- lapply(seq_along(un$bodies), function(i) {
+  run <- paste(run_time, un$header$invocation)
+  errors <- character()
+  frames <- vector("list", length(un$bodies))
+  for (i in seq_along(un$bodies)) {
     t <- hl_trades_parse_message(un$bodies[i], un$header$coins)
-    t$slot <- rep(run_time, nrow(t))
+    errors <- c(errors, attr(t, "error"))
+    t$run <- rep(run, nrow(t))
     t$conn <- rep(as.integer(un$header$messages[[i]]$conn), nrow(t))
     t$seq <- rep(as.integer(un$header$messages[[i]]$seq), nrow(t))
-    t
-  })
-  list(header = un$header, trades = if (length(frames) > 0L) do.call(rbind, frames) else NULL)
+    frames[[i]] <- t
+  }
+  list(header = un$header, trades = if (length(frames) > 0L) do.call(rbind, frames) else NULL, errors = errors)
 }
 
 # Which trades arrived as live pushes: not in the first message of their connection that holds
@@ -127,10 +139,10 @@ hl_trades_row <- function(run_time, body) {
 # run 0, 1, 2, ... (a lost chunk) is trusted only up to the gap, so a snapshot can never be
 # counted as a push.
 .trades_live_flags <- function(trades, seqs) {
-  conn_key <- paste(trades$slot, trades$conn)
+  conn_key <- paste(trades$run, trades$conn)
   first_key <- paste(conn_key, trades$coin)
   first_seq <- tapply(trades$seq, first_key, min)
-  complete_to <- vapply(split(seqs$seq, paste(seqs$slot, seqs$conn)), function(s) {
+  complete_to <- vapply(split(seqs$seq, paste(seqs$run, seqs$conn)), function(s) {
     s <- sort(unique(s))
     sum(s == seq_along(s) - 1L) - 1L
   }, numeric(1))
@@ -140,12 +152,14 @@ hl_trades_row <- function(run_time, body) {
 # Many D1 rows (data.frame run_time, chunk, body) -> list(
 #   trades: de-duplicated on (coin, time, tid), with `live` (seen as a push in any copy);
 #   chunks: one row per readable chunk;
-#   connections: one row per (slot, connection), from the latest chunk that lists it;
+#   connections: one row per (slot, invocation, connection), from the latest chunk listing it;
 #   coins: every coin any header names;
+#   errors: data.frame(run_time, chunk, message) of the server's error messages;
 #   failed: data.frame(run_time, chunk, reason) of rows that could not be read).
 hl_trades_rows <- function(rows) {
   parsed <- vector("list", nrow(rows))
   failed <- data.frame(run_time = character(), chunk = integer(), reason = character(), stringsAsFactors = FALSE)
+  errors <- data.frame(run_time = character(), chunk = integer(), message = character(), stringsAsFactors = FALSE)
   for (i in seq_len(nrow(rows))) {
     one <- tryCatch(hl_trades_row(rows$run_time[i], rows$body[i]), hl_trades_corrupt = function(e) e)
     if (inherits(one, "hl_trades_corrupt")) {
@@ -155,13 +169,19 @@ hl_trades_rows <- function(rows) {
       ))
     } else {
       parsed[[i]] <- one
+      if (length(one$errors) > 0L) {
+        errors <- rbind(errors, data.frame(
+          run_time = rows$run_time[i], chunk = as.integer(rows$chunk[i]), message = one$errors,
+          stringsAsFactors = FALSE
+        ))
+      }
     }
   }
   parsed <- Filter(Negate(is.null), parsed)
 
   chunks <- do.call(rbind, lapply(parsed, function(p) {
     data.frame(
-      run_time = p$header$slot, chunk = as.integer(p$header$chunk),
+      run_time = p$header$slot, invocation = p$header$invocation, chunk = as.integer(p$header$chunk),
       flushed_at = hl_trades_time(p$header$flushed_at), dropped = as.numeric(p$header$dropped),
       stringsAsFactors = FALSE
     )
@@ -170,7 +190,7 @@ hl_trades_rows <- function(rows) {
   conns <- do.call(rbind, lapply(parsed, function(p) {
     do.call(rbind, lapply(p$header$connections, function(k) {
       data.frame(
-        slot = p$header$slot, n = as.integer(k$n), chunk = as.integer(p$header$chunk),
+        slot = p$header$slot, invocation = p$header$invocation, n = as.integer(k$n), chunk = as.integer(p$header$chunk),
         opened = if (is.null(k$opened_at)) NA_real_ else hl_trades_time(k$opened_at),
         closed = if (is.null(k$closed_at)) NA_real_ else hl_trades_time(k$closed_at),
         stringsAsFactors = FALSE
@@ -178,14 +198,14 @@ hl_trades_rows <- function(rows) {
     }))
   }))
   if (!is.null(conns)) {
-    conns <- conns[order(conns$slot, conns$n, -conns$chunk), , drop = FALSE]
-    conns <- conns[!duplicated(conns[c("slot", "n")]), , drop = FALSE]
+    conns <- conns[order(conns$slot, conns$invocation, conns$n, -conns$chunk), , drop = FALSE]
+    conns <- conns[!duplicated(conns[c("slot", "invocation", "n")]), , drop = FALSE]
   }
 
   seqs <- do.call(rbind, lapply(parsed, function(p) {
     if (length(p$header$messages) == 0L) return(NULL)
     data.frame(
-      slot = p$header$slot,
+      run = paste(p$header$slot, p$header$invocation),
       conn = vapply(p$header$messages, function(m) as.integer(m$conn), integer(1)),
       seq = vapply(p$header$messages, function(m) as.integer(m$seq), integer(1)),
       stringsAsFactors = FALSE
@@ -203,6 +223,6 @@ hl_trades_rows <- function(rows) {
   }
   list(
     trades = trades, chunks = chunks, connections = conns,
-    coins = unique(unlist(lapply(parsed, function(p) p$header$coins))), failed = failed
+    coins = unique(unlist(lapply(parsed, function(p) p$header$coins))), errors = errors, failed = failed
   )
 }

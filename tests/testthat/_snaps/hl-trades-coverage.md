@@ -1,10 +1,10 @@
 # unknown shapes and unknown coins fail the whole row, naming why
 
     Code
-      tc$hl_trades_parse_message("{\"channel\":\"error\",\"data\":\"x\"}", coins)
+      tc$hl_trades_parse_message("{\"channel\":\"newTrades\",\"data\":\"x\"}", coins)
     Condition
       Error in `.trades_corrupt()`:
-      x Corrupt trade row: unknown message shape: channel error
+      x Corrupt trade row: unknown message shape: channel newTrades
 
 ---
 
