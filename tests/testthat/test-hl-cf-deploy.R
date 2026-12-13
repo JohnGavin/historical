@@ -48,15 +48,6 @@ test_that("the create script's node tests pass (create-if-absent, never overwrit
   expect_node_summary(out)
 })
 
-test_that("in deploy mode the trade collector is created before it is deployed", {
-  create <- grep("bash scripts/cf_worker_create.sh", wf_code, fixed = TRUE)
-  deploy <- grep("cf_worker_deploy.sh --worker trades --mode deploy", wf_code, fixed = TRUE)
-  expect_length(create, 1L)
-  expect_length(deploy, 1L)
-  expect_lt(create, deploy)
-  expect_length(grep("bash scripts/cf_hl_trades_health.sh", wf_code, fixed = TRUE), 1L)
-})
-
 wf_path <- here::here(".github", "workflows", "cloudflare-workers.yml")
 wf <- readLines(wf_path, warn = FALSE)
 wf_code <- wf[!grepl("^\\s*#", wf)]
@@ -103,4 +94,13 @@ test_that("the verdict takes both Worker codes into the worst-code loop", {
   expect_true(any(grepl("CTX: \\$\\{\\{ steps\\.ctx\\.outputs\\.code \\}\\}", wf_code)))
   expect_true(any(grepl("TRADES: \\$\\{\\{ steps\\.trades\\.outputs\\.code \\}\\}", wf_code)))
   expect_true(any(grepl('for c in "\\$\\{BOOK:-3\\}" "\\$\\{CTX:-3\\}" "\\$\\{TRADES:-3\\}"', wf_code)))
+})
+
+test_that("in deploy mode the trade collector is created before it is deployed", {
+  create <- grep("bash scripts/cf_worker_create.sh", wf_code, fixed = TRUE)
+  deploy <- grep("cf_worker_deploy.sh --worker trades --mode deploy", wf_code, fixed = TRUE)
+  expect_length(create, 1L)
+  expect_length(deploy, 1L)
+  expect_lt(create, deploy)
+  expect_length(grep("bash scripts/cf_hl_trades_health.sh", wf_code, fixed = TRUE), 1L)
 })
