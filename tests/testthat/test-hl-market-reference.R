@@ -16,7 +16,9 @@ source(here::here("scripts", "fetch_hl_market_reference.R"))
 .spec <- hl_parse_spec_index(.spec_md)
 .row <- function(coin) .spec[.spec$coin == coin, ]
 .t_spec <- as.POSIXct("2026-11-22 10:00:00", tz = "UTC")
+# Every annotation request answers null (no annotation) unless a test says otherwise.
 .apm_post <- function(body) {
+  if (identical(body$type, "perpAnnotation")) return(NULL)
   stopifnot(identical(body$type, "allPerpMetas"))
   .apm
 }
@@ -366,4 +368,160 @@ test_that("the script's main path, end to end on fixtures: table, coverage red t
       paste0("--spec-file=", .spec_path), paste0("--class-map=", badmap)),
     post_fn = .apm_post)), 3L)
   expect_false(file.exists(file.path(out2, "perp_markets.parquet")))
+})
+
+# ── Exchange annotation (#1111) ─────────────────────────────────────
+
+# Real `perpAnnotation` replies, one per category word seen, plus a `null`.
+.ann <- jsonlite::read_json(file.path(.fxdir, "perp_annotations.json"), simplifyVector = FALSE)
+
+# A market table as hl_classify_markets leaves it, all open unless said otherwise.
+.open_tbl <- function(coin, cls = HL_CLASS_UNCLASSIFIED, delisted = FALSE, src = NA_character_) {
+  n <- length(coin)
+  data.frame(dex = sub(":.*$", "", coin), coin = coin, asset_class = rep_len(cls, n),
+             underlying = NA_character_, class_source = rep_len(src, n),
+             is_delisted = rep_len(delisted, n), stringsAsFactors = FALSE)
+}
+
+# post_fn answering from `replies` (coin -> reply); records the coins asked about.
+.ann_post <- function(replies, asked = new.env()) {
+  function(body) {
+    stopifnot(identical(body$type, "perpAnnotation"))
+    asked$coins <- c(asked$coins, body$coin)
+    r <- replies[[body$coin]]
+    if (inherits(r, "condition")) stop(r)
+    r
+  }
+}
+
+test_that("annotation replies parse: each real word, null, and only category required", {
+  words <- vapply(.ann, function(r) hl_parse_perp_annotation(r), character(1))
+  expect_equal(words, c(`io:AAPL` = "stocks", `para:AAOI` = "stock", `para:BTCD` = "crypto",
+                        `para:10Y` = "rates", `io:OAI` = "preipo", `io:AMD` = NA))
+  expect_null(.ann[["io:AMD"]])
+  expect_equal(hl_parse_perp_annotation(list(category = "rates")), "rates")
+})
+
+test_that("any other reply shape is malformed, never read as 'no annotation'", {
+  bad <- list(list(), stats::setNames(list(), character()), list("stocks"), "stocks",
+              list(displayName = "AAPL"), list(category = ""), list(category = 1),
+              list(category = list("a", "b")), list(category = NULL),
+              list(error = "unknown coin"))
+  for (b in bad) expect_error(hl_parse_perp_annotation(b), class = "hl_annotation_malformed")
+})
+
+test_that("each category word maps to its class; stocks never become `stock`", {
+  asked <- new.env()
+  x <- suppressMessages(hl_annotate_classes(.open_tbl(names(.ann)), .ann_post(.ann, asked)))
+  got <- stats::setNames(x$table$asset_class, x$table$coin)
+  expect_equal(got, c(`io:AAPL` = "equity", `para:AAOI` = "equity", `para:BTCD` = "crypto",
+                      `para:10Y` = "rates", `io:OAI` = "pre_ipo",
+                      `io:AMD` = HL_CLASS_UNCLASSIFIED))
+  expect_equal(x$table$class_source, c("annotation: stocks", "annotation: stock",
+                                       "annotation: crypto", "annotation: rates",
+                                       "annotation: preipo", NA))
+  expect_equal(x$table$underlying, c(NA, NA, "BTCD", NA, NA, NA))
+  expect_equal(asked$coins, names(.ann))
+  expect_equal(x$n_queried, 6L)
+  expect_length(x$failed, 0L)
+  expect_true(all(HL_ANNOTATION_TO_CLASS %in% HL_ASSET_CLASSES))
+  expect_false("stock" %in% HL_ANNOTATION_TO_CLASS)
+})
+
+test_that("only live, still unclassified markets are asked about; no existing class changes", {
+  tbl <- .open_tbl(c("a:KNOWN", "a:GONE", "a:OPEN"),
+                   cls = c("stock", HL_CLASS_UNCLASSIFIED, HL_CLASS_UNCLASSIFIED),
+                   delisted = c(FALSE, TRUE, FALSE), src = c("page: x", NA, NA))
+  asked <- new.env()
+  reply <- list(category = "crypto")
+  x <- hl_annotate_classes(tbl, .ann_post(list(`a:KNOWN` = reply, `a:GONE` = reply,
+                                               `a:OPEN` = reply), asked))
+  expect_equal(asked$coins, "a:OPEN")
+  expect_equal(x$table$asset_class, c("stock", HL_CLASS_UNCLASSIFIED, "crypto"))
+  expect_equal(x$table$class_source[1], "page: x")
+})
+
+test_that("an unknown word leaves the market unclassified and is printed", {
+  expect_message(
+    x <- hl_annotate_classes(.open_tbl("a:NEW"),
+                             .ann_post(list(`a:NEW` = list(category = "weather")))),
+    "unknown annotation category \"weather\" for a:NEW")
+  expect_equal(x$table$asset_class, HL_CLASS_UNCLASSIFIED)
+  expect_true(is.na(x$table$class_source))
+  expect_equal(x$unknown, c(`a:NEW` = "weather"))
+})
+
+test_that("a failed or malformed reply keeps a previous annotation class, and only that", {
+  coins <- c("a:FAIL", "a:JUNK", "a:FRESH", "a:MAPPED", "a:GONE", "a:NONE")
+  tbl <- .open_tbl(coins, delisted = c(FALSE, FALSE, FALSE, FALSE, TRUE, FALSE))
+  old <- .open_tbl(coins[-3], cls = "equity", src = "annotation: stocks")
+  old$class_source[old$coin == "a:MAPPED"] <- "mapping: MANUAL: no source"
+  old$underlying[old$coin == "a:FAIL"] <- "Kept"
+  boom <- simpleError("HTTP 500")
+  replies <- list(`a:FAIL` = boom, `a:JUNK` = list(oops = 1), `a:FRESH` = boom,
+                  `a:MAPPED` = boom, `a:NONE` = NULL)
+  x <- suppressMessages(hl_annotate_classes(tbl, .ann_post(replies), old))
+  got <- stats::setNames(x$table$asset_class, x$table$coin)
+  expect_equal(got, c(`a:FAIL` = "equity", `a:JUNK` = "equity",
+                      `a:FRESH` = HL_CLASS_UNCLASSIFIED, `a:MAPPED` = HL_CLASS_UNCLASSIFIED,
+                      `a:GONE` = "equity", `a:NONE` = HL_CLASS_UNCLASSIFIED))
+  expect_equal(x$table$class_source[1], "annotation: stocks")
+  expect_equal(x$table$underlying[1], "Kept")
+  expect_equal(x$failed, c("a:FAIL", "a:JUNK", "a:FRESH", "a:MAPPED"))
+})
+
+test_that("class changes against the previous table are all printed; new markets are not", {
+  old <- .open_tbl(c("a:ONE", "a:TWO"), cls = c("crypto", HL_CLASS_UNCLASSIFIED))
+  new <- .open_tbl(c("a:ONE", "a:TWO", "a:THREE"), cls = c("crypto", "equity", "rates"))
+  msg <- testthat::capture_messages(lines <- hl_report_class_changes(new, old))
+  expect_match(paste(msg, collapse = ""), "table: 1\\n  a:TWO: unclassified -> equity")
+  expect_equal(lines, "a:TWO: unclassified -> equity")
+  expect_message(hl_report_class_changes(new, NULL), "not compared")
+  expect_message(hl_report_class_changes(new, old[c("dex", "coin")]), "not compared")
+})
+
+test_that("the request goes through the real post_fn: paced, weighed, raw reply kept", {
+  raw <- withr::local_tempdir()
+  slept <- numeric()
+  post <- hl_make_post(raw, sleep_fn = function(s) slept <<- c(slept, s))
+  none <- function(req) httr2::response(status_code = 200L, body = charToRaw("null"),
+                                        headers = list(`Content-Type` = "application/json"))
+  got <- httr2::with_mocked_responses(none, post(list(type = "perpAnnotation", coin = "io:AMD")))
+  expect_null(got)
+  expect_true(is.na(hl_parse_perp_annotation(got)))
+  expect_equal(hl_weight("perpAnnotation"), 20)
+  expect_gt(sum(slept), 0)
+  expect_equal(basename(list.files(raw, recursive = TRUE)), "perpAnnotation_io_AMD_na.json")
+})
+
+test_that("a run classifies the open market, then keeps it when the reply fails", {
+  out <- withr::local_tempdir()
+  asked <- new.env()
+  post_with <- function(reply) function(body) {
+    if (body$type != "perpAnnotation") return(.apm_post(body))
+    asked$coins <- c(asked$coins, body$coin)
+    if (inherits(reply, "condition")) stop(reply)
+    reply
+  }
+  read <- function() arrow::read_parquet(file.path(out, "perp_markets.parquet"))
+  suppressMessages(hl_market_reference_run(.apm_post, .spec_fn, out))
+  r <- suppressMessages(hl_market_reference_run(post_with(.ann[["io:AAPL"]]), .spec_fn, out))
+  # the page (xyz:TSLA) and the mapping's "*" row (BTC) still win: never asked about
+  expect_equal(asked$coins, "xyz:XYZ100")
+  cl <- stats::setNames(read()$asset_class, read()$coin)
+  expect_equal(cl[c("BTC", "xyz:TSLA", "xyz:XYZ100")],
+               c(BTC = "crypto", `xyz:TSLA` = "stock", `xyz:XYZ100` = "equity"))
+  expect_equal(r$class_changes, "xyz:XYZ100: unclassified -> equity")
+  r2 <- suppressMessages(hl_market_reference_run(post_with(simpleError("HTTP 500")), .spec_fn, out))
+  expect_equal(r2$status, 0L)                       # never fails the publish
+  expect_equal(r2$annotation_failed, "xyz:XYZ100")
+  expect_equal(read()$asset_class[read()$coin == "xyz:XYZ100"], "equity")
+  expect_length(r2$class_changes, 0L)
+  # an exact mapping row beats the annotation
+  map <- hl_read_class_map(.write_map(c(",*,crypto,,MANUAL: no source,2026-12-09",
+                                        "xyz,xyz:XYZ100,equity_index,,MANUAL: no source,2026-12-09")))
+  asked$coins <- NULL
+  r3 <- suppressMessages(hl_market_reference_run(post_with(.ann[["io:AAPL"]]), .spec_fn, out, map))
+  expect_null(asked$coins)
+  expect_equal(r3$class_changes, "xyz:XYZ100: equity -> equity_index")
 })

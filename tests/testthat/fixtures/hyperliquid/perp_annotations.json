@@ -1,0 +1,46 @@
+{
+ "io:AAPL": {
+  "category": "stocks",
+  "description": "",
+  "displayName": "AAPL",
+  "keywords": [
+   "apple",
+   "aapl"
+  ]
+ },
+ "para:AAOI": {
+  "category": "stock",
+  "description": "AAOI tracks the value of one share of Applied Optoelectronics. Applied Optoelectronics designs and manufactures lasers, optical transceivers, and networking equipment used across AI data centers, cloud networks, cable broadband, telecom, and fiber access systems worldwide.",
+  "keywords": [
+   "applied",
+   "optics"
+  ]
+ },
+ "para:BTCD": {
+  "category": "crypto",
+  "description": "BTC.D tracks Bitcoin's percentage share of total crypto market capitalization across the top 125 assets. Bitcoin dominance is the most widely referenced measure of capital rotation between Bitcoin and altcoins.",
+  "displayName": "BTC.D",
+  "keywords": [
+   "dominance",
+   "index"
+  ]
+ },
+ "para:10Y": {
+  "category": "rates",
+  "description": "10Y tracks the yield on the most recently issued (on-the-run) 10-year US Treasury note, expressed in percent. The standard reference for long-term US dollar borrowing costs.",
+  "keywords": [
+   "treasury",
+   "yields"
+  ]
+ },
+ "io:OAI": {
+  "category": "preipo",
+  "description": "",
+  "displayName": "OPENAI",
+  "keywords": [
+   "openai",
+   "oai"
+  ]
+ },
+ "io:AMD": null
+}

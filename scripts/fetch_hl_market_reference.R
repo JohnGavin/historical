@@ -26,14 +26,18 @@
 #     category           stock | etf | fx | commodity | index, DERIVED from the
 #                         description wording by the rules in HL_SPEC_CATEGORY_RULES
 #                         (the page has no category column); NA when no rule fits
-#     asset_class         the ONE home of a market's class (#1111): crypto | equity_index |
-#                         stock | commodity | fx | rates | leveraged_etf | pre_ipo | other,
-#                         or "unclassified" (no source describes it; never guessed).
-#                         From scripts/hl_asset_class_map.csv (an exact row, a source per
-#                         row) > the page-derived `category` > that file's "*" row for the
-#                         exchange. No allPerpMetas / perpDexs field carries a class.
+#     asset_class         the ONE home of a market's class (#1111): one of HL_ASSET_CLASSES
+#                         (defined, with their meanings, below), or "unclassified" (no
+#                         source describes it; never guessed). From
+#                         scripts/hl_asset_class_map.csv (an exact row, a source per row) >
+#                         the page-derived `category` > that file's "*" row for the
+#                         exchange > the exchange's own annotation of the market (info
+#                         `perpAnnotation`, asked only for live markets still unclassified;
+#                         HL_ANNOTATION_TO_CLASS). No allPerpMetas / perpDexs field carries
+#                         a class.
 #     underlying          the mapping's value, else long_name, else the ticker (crypto)
-#     class_source        where asset_class came from ("page: <url>" / "mapping: <source>")
+#     class_source        where asset_class came from ("page: <url>" / "mapping: <source>" /
+#                         "annotation: <category word>")
 #     definition          the page's full description text, HTML entities decoded
 #     source_url          the page the row came from (that page has no per-row
 #                         anchor)
@@ -56,6 +60,10 @@
 #   market has a class) | 1 FAIL (lists the unclassified) | 3 INDETERMINATE (table
 #   unreadable, column missing, no live market). A normal run only WARNS about
 #   unclassified markets, so an unclassified market never blocks the weekly publish.
+#   A failed or malformed annotation reply does not fail the run either: that market
+#   keeps the annotation class of the previously published table, if it had one, else it
+#   is unclassified; the number of failed replies is reported. Every market whose class
+#   differs from the previously published table is printed.
 #
 # Exit status: 0 ok | 2 usage | 3 INDETERMINATE (the API reply failed, or the page
 #   could not be fetched or is malformed). On a page failure the API columns
@@ -117,7 +125,11 @@ HL_SPEC_CATEGORY_RULES <- c(
 # Asset classes (#1111): the one home of the class list. "unclassified" is not a
 # class a source can give; it marks a market no source describes (counted by the
 # coverage check, never guessed).
-HL_ASSET_CLASSES <- c("crypto", "equity_index", "stock", "commodity", "fx", "rates",
+# Two need a definition:
+#   equity  the deployer's equities bucket (annotation "stocks" / "stock"); single stocks,
+#           funds and leveraged funds are NOT separated. Never read it as `stock`.
+#   crypto  a crypto perpetual; from an annotation it includes crypto indices (para:BTCD).
+HL_ASSET_CLASSES <- c("crypto", "equity_index", "stock", "equity", "commodity", "fx", "rates",
                       "leveraged_etf", "pre_ipo", "other")
 HL_CLASS_UNCLASSIFIED <- "unclassified"
 HL_CLASS_MAP_FILE <- "hl_asset_class_map.csv"
@@ -127,6 +139,11 @@ HL_CLASS_MAP_COLS <- c("dex", "coin", "asset_class", "underlying", "source", "so
 HL_CATEGORY_TO_CLASS <- c(stock = "stock", index = "equity_index", fx = "fx",
                           commodity = "commodity", etf = "other")
 HL_LEVERAGED_ETF_RE <- "\\b[1-9][xX]\\b|\\b(Bull|Bear|Leveraged|Ultra)\\b"
+# Annotation `category` (info `perpAnnotation`, written by the market's deployer) ->
+# asset_class. ONE home. A word that is not here leaves the market unclassified.
+HL_ANNOTATION_TO_CLASS <- c(stocks = "equity", stock = "equity", crypto = "crypto",
+                            preipo = "pre_ipo", rates = "rates")
+HL_ANNOTATION_PREFIX <- "annotation: "
 
 hl_spec_malformed <- function(why) {
   cli::cli_abort(c("x" = "The specification page is not in the expected form",
@@ -193,6 +210,22 @@ hl_spec_category <- function(description) {
     }
     NA_character_
   }, character(1), USE.NAMES = FALSE)
+}
+
+# One `perpAnnotation` reply -> its category word, or NA when the exchange has no
+# annotation for the market (a JSON `null`). Reading null as "none" is safe ONLY because
+# the coin asked about came from the venue's own market list. Only `category` is
+# required (`displayName`, `description`, `keywords` are optional and not read). Any
+# other shape aborts (class hl_annotation_malformed): malformed is not "none".
+hl_parse_perp_annotation <- function(reply) {
+  if (is.null(reply)) return(NA_character_)
+  word <- if (is.list(reply)) reply[["category"]] else NULL
+  if (!is.character(word) || length(word) != 1L || is.na(word) || !nzchar(trimws(word))) {
+    cli::cli_abort(c("x" = "The annotation reply is not in the expected form",
+                     "i" = "it needs one non-empty string {.field category}"),
+                   class = "hl_annotation_malformed")
+  }
+  word
 }
 
 # Specification-index Markdown (an HTML table with one <tr data-market-coin="...">
@@ -396,6 +429,79 @@ hl_classify_markets <- function(tbl, map) {
         "definition", "source_url", "source_fetched_at", "is_delisted", "max_leverage")]
 }
 
+# Fills live markets that are still "unclassified" from the exchange's annotation, one
+# `perpAnnotation` request each through `post_fn` (so pacing and raw saving apply). A
+# market that already has a class is never asked about and never changed. `old` = the
+# previously published table or NULL; its annotation class is kept for a market whose
+# reply failed or was malformed, and for a delisted market (not asked about).
+# Returns list(table, n_queried, failed, unknown): `failed` = coins whose reply failed,
+# `unknown` = named vector coin -> category word that HL_ANNOTATION_TO_CLASS lacks.
+hl_annotate_classes <- function(tbl, post_fn, old = NULL) {
+  key <- function(d) paste(d$dex, d$coin, sep = "\r")
+  j <- if (is.null(old)) rep(NA_integer_, nrow(tbl)) else match(key(tbl), key(old))
+  old_col <- function(name) {
+    if (is.null(old[[name]])) rep(NA_character_, nrow(tbl)) else as.character(old[[name]])[j]
+  }
+  prev_cls <- old_col("asset_class")
+  prev_src <- old_col("class_source")
+  prev_und <- old_col("underlying")
+  had <- !is.na(prev_cls) & !is.na(prev_src) & startsWith(prev_src, HL_ANNOTATION_PREFIX)
+  n_queried <- 0L
+  failed <- character()
+  unknown <- character()
+  keep_previous <- function(i) {
+    if (!had[i]) return(invisible())
+    tbl$asset_class[i] <<- prev_cls[i]
+    tbl$class_source[i] <<- prev_src[i]
+    if (is.na(tbl$underlying[i])) tbl$underlying[i] <<- prev_und[i]
+  }
+  for (i in which(tbl$asset_class == HL_CLASS_UNCLASSIFIED)) {
+    if (tbl$is_delisted[i]) {
+      keep_previous(i)
+      next
+    }
+    coin <- tbl$coin[i]
+    n_queried <- n_queried + 1L
+    word <- tryCatch(
+      hl_parse_perp_annotation(post_fn(list(type = "perpAnnotation", coin = coin))),
+      error = function(e) e)
+    if (inherits(word, "error")) {
+      message("annotation reply failed for ", coin, ": ", conditionMessage(word))
+      failed <- c(failed, coin)
+      keep_previous(i)
+      next
+    }
+    if (is.na(word)) next
+    cls <- unname(HL_ANNOTATION_TO_CLASS[word])
+    if (is.na(cls)) {
+      message("unknown annotation category ", encodeString(word, quote = "\""), " for ", coin,
+              ": left unclassified")
+      unknown[[coin]] <- word
+      next
+    }
+    tbl$asset_class[i] <- cls
+    tbl$class_source[i] <- paste0(HL_ANNOTATION_PREFIX, word)
+    if (cls == "crypto" && is.na(tbl$underlying[i])) tbl$underlying[i] <- sub("^[^:]*:", "", coin)
+  }
+  list(table = tbl, n_queried = n_queried, failed = failed, unknown = unknown)
+}
+
+# Prints every market whose class differs from the previously published table and
+# returns those lines. A market that is new to the table is not a change.
+hl_report_class_changes <- function(tbl, old) {
+  if (is.null(old) || is.null(old$asset_class)) {
+    message("class changes: not compared (no previously published class)")
+    return(character())
+  }
+  key <- function(d) paste(d$dex, d$coin, sep = "\r")
+  was <- as.character(old$asset_class)[match(key(tbl), key(old))]
+  i <- which(!is.na(was) & was != tbl$asset_class)
+  lines <- sprintf("%s: %s -> %s", tbl$coin[i], was[i], tbl$asset_class[i])
+  message(sprintf("class changes against the previously published table: %d", length(lines)))
+  for (l in lines) message("  ", l)
+  lines
+}
+
 # Coverage check: PASS (0) when every live (not delisted) market has a class other
 # than "unclassified"; FAIL (1) listing the unclassified ones; INDETERMINATE (3) when
 # the table is empty or unreadable, lacks a needed column, or has no live market (a
@@ -497,7 +603,14 @@ hl_market_reference_run <- function(post_fn, spec_fn, out_dir = "data/dist",
                                      if (spec_ok) spec$fetched_at else NA)
   path <- file.path(out_dir, HL_MARKETS_FILE)
   old <- if (file.exists(path)) arrow::read_parquet(path) else NULL
-  tbl <- hl_classify_markets(hl_carry_forward_source(joined$table, old), class_map)
+  ann <- hl_annotate_classes(hl_classify_markets(hl_carry_forward_source(joined$table, old),
+                                                 class_map),
+                             post_fn, old)
+  tbl <- ann$table
+  changes <- hl_report_class_changes(tbl, old)
+  if (length(ann$failed) > 0L) {
+    cli::cli_alert_warning("{length(ann$failed)} of {ann$n_queried} annotation repl{?y/ies} failed (not an error here)")
+  }
   hl_upsert(tbl, path, HL_MARKETS_KEYS)
   cover <- hl_asset_class_coverage(tbl)
   if (cover$status == 1L) {
@@ -519,7 +632,9 @@ hl_market_reference_run <- function(post_fn, spec_fn, out_dir = "data/dist",
               n_unclassified = length(cover$unclassified),
               n_named = sum(!is.na(tbl$long_name)),
               n_described = sum(!is.na(tbl$definition)),
-              spec_not_on_api = joined$spec_not_on_api)
+              spec_not_on_api = joined$spec_not_on_api,
+              annotation_failed = ann$failed, annotation_unknown = ann$unknown,
+              class_changes = changes)
   if (!spec_ok) {
     return(c(indeterminate(paste("specification page:", conditionMessage(spec))),
              res[setdiff(names(res), c("status", "reason"))]))
