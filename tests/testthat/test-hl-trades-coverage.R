@@ -5,9 +5,10 @@ testthat::local_edition(3)
 # faults (a removed trade, an unreadable candle reply, a lost slot, a unit mismatch) each
 # have to turn the gate red or undecided.
 
-for (p in c("jsonlite", "cli")) testthat::skip_if_not_installed(p)
+for (p in c("jsonlite", "cli", "arrow", "dplyr", "httr2")) testthat::skip_if_not_installed(p)
 tc <- new.env()
 sys.source(here::here("scripts", "check_hl_trades_coverage.R"), envir = tc)
+source(here::here("tests", "testthat", "helper-hl-hf-folder.R"), local = TRUE)
 
 COINS <- c("@150", "@166", "@180")
 NOW <- as.numeric(as.POSIXct("2026-12-14 00:00:00", tz = "UTC"))
@@ -78,12 +79,12 @@ candles_of <- function(truth) {
 
 # `created`: when the database, and so the collection, began (seconds)
 fake <- function(w, rows = w$rows, candles = candles_of(w$truth), created = SINCE - 86400 * 10) {
-  list(
+  c(list(
     d1_created = function() created,
     d1_run_times = function(since_iso) sort(unique(rows$run_time[rows$run_time >= since_iso])),
     d1_rows = function(run_times) rows[rows$run_time %in% run_times, ],
     candles = candles
-  )
+  ), .hf_folder_client(tempfile("hf_empty_")))
 }
 
 check <- function(client) tc$hl_tcov_check(client, now = NOW_T, hours = HOURS)

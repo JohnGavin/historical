@@ -6,10 +6,11 @@
 # share and the allowance are in cf_hl_trades_lib.sh); when a server error
 # message was stored in those 24 h; when the newest chunk, or the newest chunk holding a trades
 # message, is older than 60 minutes; or when the D1 database is above 300 MB (the free limit is
-# 500 MB; no drain exists until the second pull request of #1167). Slots count from the start
+# 500 MB). The drain (drain_hl_trades_d1.R) keeps every row at least 48 h, longer than the
+# window here, so these checks read D1 only. Slots count from the start
 # of the window, clipped only by the database's creation time plus a start-up grace.
 # D1 cost per run: two SELECTs, about 1,700 rows read for the slots and the whole table for the
-# newest times (about 17,000 rows after 10 days), against 5,000,000 free rows read a day.
+# newest times (about 3,500 rows with the drain running), against 5,000,000 free rows read a day.
 #
 # Usage: cf_hl_trades_health.sh
 # Env (never printed): CF_ACCOUNT_ID, CF_API_TOKEN. Optional: CF_API_BASE, CF_DEPLOY_REPO

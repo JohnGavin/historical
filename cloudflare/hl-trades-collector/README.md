@@ -10,9 +10,20 @@ Nine of the ten are USD stablecoin pairs. The tenth, `@259` (CASH/USDC), was add
 owner's request: no evidence was found that CASH is a stablecoin, and on 2026-12-14 it had no
 candles and an empty order book. Until it trades, the gate reports it as `NO TRADES`.
 
-**Not published yet.** The drain to Hugging Face is the second pull request of #1167. Until
-it lands the rows stay in D1 (about 21 MB a day, estimated from the snapshot size; free limit
-500 MB, health alert at 300 MB), so it is needed within about 10 days of the first run.
+**Drain and publish** (`scripts/drain_hl_trades_d1.R`, three steps of
+`.github/workflows/hl-book-drain.yml`, every 3 hours): parses the rows and publishes to the
+public dataset `JohnGavin/finance-data`, in one commit read back afterwards:
+
+- `hyperliquid/spot_trades/date=<day of the trade>/cf-1t.parquet`: one row per trade, key
+  (`coin`, `time`, `tid`), with `px`, `sz`, `side`, `hash` and `live` (seen as a push);
+- `hyperliquid/spot_trades_runs/date=<day of the run>/cf-1t.parquet`: one row per D1 chunk;
+- `hyperliquid/spot_trades_raw/date=<day of the drain>/*.jsonl`: the text of a corrupt row or
+  one with a server error message, wallet addresses removed.
+
+A D1 row is deleted only when its slot is older than 48 hours, the ledger lists it with the
+md5 of the row as it is now, and every trade in it is on Hugging Face with the same values.
+Anything that cannot be checked keeps the row. D1 therefore holds about 2 days (about 45 MB at
+the estimated 21 MB a day; free limit 500 MB, health alert at 300 MB).
 
 **Not yet proven.** Whether a free-plan cron run can hold an outbound websocket for 330 s
 inside the 10 ms CPU limit, and whether Hyperliquid accepts it from Cloudflare, is only known
@@ -63,12 +74,13 @@ same again, against 100,000 row writes a day shared with the order-book collecto
   minutes after the database is created are not judged); no server error message; newest
   chunk, and newest chunk with a trades message, at most 60 minutes old; database at most
   300 MB. Unreadable is exit 3, never a pass. About 2 queries, under 20,000 rows read, of
-  5,000,000 free a day.
+  5,000,000 free a day. It reads D1 only: the drain keeps every row 48 hours.
 - **Weekly** (`hl-trades-pairs.yml`): `scripts/check_hl_trades_pairs.R` compares `COINS` with
   spotMeta. A new stablecoin-named pair fails; an unlisted pair with a mid within 2% of 1.0 is
   a warning.
 - **The gate**, daily and by hand from Actions, workflow "Hyperliquid stablecoin trades,
-  coverage gate" (`scripts/check_hl_trades_coverage.R`); it can first pass after 24 hours, and
+  coverage gate" (`scripts/check_hl_trades_coverage.R`); it reads D1 plus the published ledger
+  and trades (so a window longer than 48 h works), it can first pass after 24 hours, and
   a scheduled run before anything is deployed says NOT CHECKED. Pass needs all of: at least 99%
   of 5-minute slots connected 300 s or longer with nothing dropped; per pair, trades and size collected are
   within 0.5% of the official 15-minute candles; at least 100 `@166` trades arrived as live

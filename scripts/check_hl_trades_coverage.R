@@ -1,8 +1,10 @@
 #!/usr/bin/env Rscript
-# Coverage gate of the stablecoin trade collector (cf-1t), rows read from D1 (#1167)
+# Coverage gate of the stablecoin trade collector (cf-1t), D1 and drained data (#1167)
 #
-# Answers: did the Worker collect what traded? It reads the last --hours of chunks from D1,
-# parses them (scripts/parse_hl_trades.R) and judges three things:
+# Answers: did the Worker collect what traded? It reads the last --hours of chunks from D1
+# and, for what the drain (scripts/drain_hl_trades_d1.R) has published, from the ledger and
+# trade files on Hugging Face (D1 first, so a row deleted meanwhile is not lost from view),
+# and judges three things:
 #   (a) slots: at least 99% of the 5-minute cron slots have a run whose final row says it was
 #       connected 300 s or longer (all its connections together) and dropped no message.
 #       Slots count from the start of the window, clipped only by the recorded
@@ -18,14 +20,15 @@
 #   (c) at least 100 @166 trades arrived as live pushes (not in a subscription snapshot).
 # A server error message (a rejected subscription) is skipped, counted and FAILs the run.
 # The pairs come from the row headers (their one home is the Worker's worker.js).
-# Until the drain of #1167 exists, D1 holds every chunk; rows the drain deletes later would
-# read as loss here, so the drain's pull request has to move this check onto drained data.
+# The drain deletes a D1 row only 48 h after its slot and only once Hugging Face holds it,
+# so a window longer than that (--hours up to 336, the 14-day acceptance) rests on the
+# published ledger and trades. An unreadable Hugging Face is INDETERMINATE.
 #
 # Env (never printed): CF_ACCOUNT_ID, CF_D1_API_TOKEN. The database is looked up by the name
 #   in cloudflare/hl-trades-collector/wrangler.toml. Candles are public.
 # Usage: Rscript scripts/check_hl_trades_coverage.R [--hours=24] [--if-deployed]
 #   --if-deployed (the daily scheduled run): when the D1 database does not exist, or holds no
-#   chunk at all, say NOT CHECKED and exit 0; the daily health check of
+#   chunk at all and nothing of the last 14 days is published, say NOT CHECKED and exit 0; the daily health check of
 #   cloudflare-workers.yml is what fails on a Worker that stores nothing.
 # Exit status: 0 PASS | 1 FAIL | 2 usage | 3 INDETERMINATE (D1 or the candles could not be
 #   read, too little has been collected to judge, or a unit mismatch). 1 outranks 3.
@@ -45,7 +48,9 @@ suppressPackageStartupMessages(library(cli))
   if (length(hit) == 0L) cli::cli_abort(c("x" = "Cannot locate {.file {rel}}"), class = "hl_tcov_unreadable")
   hit[1]
 }
-source(.tcov_find("parse_hl_trades.R"), local = TRUE)
+# Sources parse_hl_trades.R too. Reused: hl_trades_d1_connect, hl_trades_ledgers,
+# hl_book_hf_client, hl_book_hf_read, hl_trades_collector.
+source(.tcov_find("drain_hl_trades_d1.R"), local = TRUE)
 
 HL_TCOV_HOURS <- 24L
 HL_TCOV_MAX_HOURS <- 336L
@@ -61,7 +66,7 @@ HL_TCOV_SPAN_SLACK_H <- 1         # hours short of --hours that are still judged
 HL_TCOV_GATE_COIN <- "@166"       # the pair the gate counts live pushes of (plan of #1167)
 HL_TCOV_MIN_LIVE <- 100L
 HL_TCOV_ROW_SLOTS <- 12L          # run_times per D1 read
-HL_TCOV_WRANGLER <- file.path("cloudflare", "hl-trades-collector", "wrangler.toml")
+HL_TCOV_DEPLOYED_DAYS <- 14L     # published days looked at before saying "nothing deployed"
 HL_TCOV_INFO_URL <- "https://api.hyperliquid.xyz/info"
 
 .tcov_unreadable <- function(why) cli::cli_abort(c("x" = "{why}"), class = "hl_tcov_unreadable")
@@ -120,9 +125,70 @@ hl_tcov_pair <- function(coin, trades, candles, bars) {
   )
 }
 
+.tcov_days <- function(from_s, to_s) {
+  format(seq(as.Date(.tcov_iso_day(from_s)), as.Date(.tcov_iso_day(to_s)), by = "day"))
+}
+.tcov_iso_day <- function(epoch_s) substr(.tcov_iso(epoch_s), 1L, 10L)
+
+# Adds to the parsed D1 rows what the drain has published of the window [since, now_s]: the
+# ledger rows of chunks D1 no longer holds, and the published trades. `res` is what
+# hl_trades_rows() returned for `rows`.
+hl_tcov_add_published <- function(res, rows, client, since, now_s, work_dir = tempfile("hl_tcov_")) {
+  collector <- hl_trades_collector()
+  days <- .tcov_days(since, now_s)
+  led <- hl_trades_ledgers(client, days, work_dir, collector)
+  if (length(led$unread) > 0L) .tcov_unreadable(led$unread[[1]])
+  pub <- led$df
+  if (!is.null(pub)) {
+    times <- .book_ledger_times(pub)
+    pub <- pub[as.numeric(pub$run_time) >= since & !paste(times, pub$chunk) %in% paste(rows$run_time, rows$chunk), , drop = FALSE]
+  }
+  res$n_published <- if (is.null(pub)) 0L else nrow(pub)
+
+  cols <- c("coin", "time", "tid", "sz", "live")
+  trades <- list(res$trades[, cols, drop = FALSE])
+  for (d in days) {
+    r <- hl_book_hf_read(client, HL_TDRAIN_DIR, d, work_dir, collector)
+    if (r$exists) {
+      trades[[length(trades) + 1L]] <- as.data.frame(r$df[r$df$time / 1000 >= since, cols, drop = FALSE])
+    }
+  }
+  trades <- do.call(rbind, trades)
+  if (nrow(trades) > 0L) {
+    key <- .tdrain_key(trades)
+    trades$live <- as.logical(stats::ave(trades$live, key, FUN = any))
+    trades <- trades[!duplicated(key), , drop = FALSE]
+  }
+  res$trades <- trades
+  if (res$n_published == 0L) return(res)
+
+  bad <- pub[pub$reason == "corrupt", , drop = FALSE]
+  res$failed <- rbind(res$failed, data.frame(
+    run_time = .book_ledger_times(bad), chunk = bad$chunk,
+    reason = rep("corrupt (published raw record)", nrow(bad)), stringsAsFactors = FALSE
+  ))
+  errs <- pub[pub$n_errors > 0L, , drop = FALSE]
+  res$errors <- rbind(res$errors, data.frame(
+    run_time = .book_ledger_times(errs), chunk = errs$chunk,
+    message = rep("(published raw record)", nrow(errs)), stringsAsFactors = FALSE
+  ))
+  good <- pub[pub$reason != "corrupt", , drop = FALSE]
+  if (nrow(good) == 0L) return(res)
+  res$chunks <- rbind(res$chunks, data.frame(
+    run_time = .book_ledger_times(good), invocation = good$invocation, chunk = good$chunk,
+    flushed_at = as.numeric(good$flushed_at), dropped = good$dropped, final = good$final,
+    connected_s = good$connected_s, stringsAsFactors = FALSE
+  ))
+  res$chunks <- res$chunks[order(res$chunks$run_time, res$chunks$invocation, res$chunks$chunk), , drop = FALSE]
+  res$connections <- rbind(res$connections[, "opened", drop = FALSE], data.frame(opened = as.numeric(good$connected_at)))
+  res$coins <- unique(c(res$coins, unlist(strsplit(good$coins, ";", fixed = TRUE))))
+  res
+}
+
 # `client` is list(d1_created() -> epoch seconds the database was created,
 # d1_run_times(since_iso) -> character, d1_rows(run_times) ->
-# data.frame(run_time, chunk, body), candles(coin, start_ms, end_ms) -> parsed JSON).
+# data.frame(run_time, chunk, body), candles(coin, start_ms, end_ms) -> parsed JSON,
+# hf_list(path), hf_download(path, dest)).
 # Returns list(status (0, 1, 3), fail, undecided (messages), pairs, info).
 hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS) {
   now_s <- as.numeric(as.POSIXct(now, tz = "UTC"))
@@ -137,13 +203,15 @@ hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS) {
   created <- client$d1_created()
   if (length(created) != 1L || !is.finite(created)) .tcov_unreadable("the creation time of the database is unreadable")
   run_times <- client$d1_run_times(.tcov_iso(since))
-  if (length(run_times) == 0L) {
+  groups <- split(run_times, ceiling(seq_along(run_times) / HL_TCOV_ROW_SLOTS))
+  rows <- do.call(rbind, lapply(groups, client$d1_rows))
+  if (is.null(rows)) rows <- data.frame(run_time = character(), chunk = integer(), body = character())
+  # D1 first, then Hugging Face: a row the drain deletes in between is already published.
+  res <- hl_tcov_add_published(hl_trades_rows(rows), rows, client, since, now_s)
+  if (nrow(rows) == 0L && res$n_published == 0L) {
     fail <- "no chunk in the window: the collector wrote nothing"
     return(done())
   }
-  groups <- split(run_times, ceiling(seq_along(run_times) / HL_TCOV_ROW_SLOTS))
-  rows <- do.call(rbind, lapply(groups, client$d1_rows))
-  res <- hl_trades_rows(rows)
   if (nrow(res$failed) > 0L) {
     fail <- c(fail, sprintf(
       "%d chunk(s) could not be read (they stay in D1); first: %s chunk %d, %s",
@@ -230,47 +298,11 @@ hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS) {
 }
 
 # ── The real client ─────────────────────────────────────────────────
-.tcov_json <- function(req, what) {
-  resp <- tryCatch(
-    req |>
-      httr2::req_timeout(120) |>
-      httr2::req_error(is_error = function(resp) FALSE) |>
-      httr2::req_retry(max_tries = 4, retry_on_failure = TRUE, is_transient = function(resp) {
-        httr2::resp_status(resp) %in% c(429L, 500L, 502L, 503L, 504L)
-      }) |>
-      httr2::req_perform(),
-    error = function(e) .tcov_unreadable(sprintf("%s: the request failed", what))
-  )
-  if (httr2::resp_status(resp) != 200L) {
-    .tcov_unreadable(sprintf("%s: HTTP %d", what, httr2::resp_status(resp)))
-  }
-  tryCatch(httr2::resp_body_json(resp), error = function(e) .tcov_unreadable(sprintf("%s: the reply is not JSON", what)))
-}
-
-hl_tcov_client <- function(account, token, wrangler = .tcov_find(HL_TCOV_WRANGLER)) {
-  line <- grep("^database_name *=", readLines(wrangler, warn = FALSE), value = TRUE)
-  db_name <- if (length(line) == 1L) sub('^database_name *= *"([A-Za-z0-9_-]+)".*$', "\\1", line) else ""
-  if (!grepl("^[A-Za-z0-9_-]+$", db_name)) .tcov_unreadable("no database_name in wrangler.toml")
-  base <- sprintf("https://api.cloudflare.com/client/v4/accounts/%s/d1/database", account)
-  auth <- function(url) httr2::req_auth_bearer_token(httr2::request(url), token)
-  found <- .tcov_json(httr2::req_url_query(auth(base), name = db_name, per_page = 100), "D1 database list")
-  if (!isTRUE(found$success)) .tcov_unreadable("D1 database list: success is not true")
-  hit <- Filter(function(d) identical(d$name, db_name), found$result)
-  if (length(hit) == 0L) {
-    cli::cli_abort(c("x" = "the D1 database {db_name} does not exist"), class = c("hl_tcov_no_database", "hl_tcov_unreadable"))
-  }
-  if (length(hit) != 1L) .tcov_unreadable(sprintf("the D1 database %s was not found exactly once", db_name))
-  url <- sprintf("%s/%s/query", base, hit[[1]]$uuid)
-  query <- function(sql, params) {
-    body <- .tcov_json(httr2::req_body_json(auth(url), list(sql = sql, params = as.list(params))), "D1 query")
-    if (!isTRUE(body$success) || !isTRUE(body$result[[1]]$success)) .tcov_unreadable("D1 query: success is not true")
-    body$result[[1]]$results
-  }
-  # created_at of the database, e.g. 2026-12-13T12:00:00.000Z
-  created_at <- hit[[1]]$created_at
-  created <- if (.trades_is_string(created_at)) hl_trades_time(substr(created_at, 1L, 19L)) else NA_real_
-  list(
-    d1_created = function() created,
+hl_tcov_client <- function(account, token) {
+  db <- hl_trades_d1_connect(account, token)
+  query <- db$query
+  c(list(
+    d1_created = function() db$created,
     d1_run_times = function(since_iso) {
       res <- query("SELECT DISTINCT run_time FROM chunks WHERE run_time >= ? ORDER BY run_time", since_iso)
       vapply(res, function(r) as.character(r$run_time), character(1))
@@ -286,7 +318,7 @@ hl_tcov_client <- function(account, token, wrangler = .tcov_find(HL_TCOV_WRANGLE
       )
     },
     candles = function(coin, start_ms, end_ms) {
-      .tcov_json(
+      .tdrain_json(
         httr2::req_body_json(httr2::request(HL_TCOV_INFO_URL), list(
           type = "candleSnapshot",
           req = list(coin = coin, interval = "15m", startTime = start_ms, endTime = end_ms)
@@ -294,7 +326,16 @@ hl_tcov_client <- function(account, token, wrangler = .tcov_find(HL_TCOV_WRANGLE
         sprintf("candles of %s", coin)
       )
     }
-  )
+  ), hl_book_hf_client())
+}
+
+# Whether any ledger of the last HL_TCOV_DEPLOYED_DAYS days is published.
+.tcov_ever_published <- function(client, now) {
+  now_s <- as.numeric(as.POSIXct(now, tz = "UTC"))
+  days <- .tcov_days(now_s - (HL_TCOV_DEPLOYED_DAYS - 1L) * 86400, now_s)
+  led <- hl_trades_ledgers(client, days, tempfile("hl_tcov_"), hl_trades_collector())
+  if (length(led$unread) > 0L) .tcov_unreadable(led$unread[[1]])
+  !is.null(led$df)
 }
 
 .tcov_main <- function(args = commandArgs(trailingOnly = TRUE), client = NULL, now = Sys.time(), env = Sys.getenv) {
@@ -323,7 +364,7 @@ hl_tcov_client <- function(account, token, wrangler = .tcov_find(HL_TCOV_WRANGLE
   }
   res <- tryCatch({
     if (is.null(client)) client <- hl_tcov_client(val[["CF_ACCOUNT_ID"]], val[["CF_D1_API_TOKEN"]])
-    if (if_deployed && length(client$d1_run_times(.tcov_iso(0))) == 0L) {
+    if (if_deployed && length(client$d1_run_times(.tcov_iso(0))) == 0L && !.tcov_ever_published(client, now)) {
       return(not_deployed("no chunk has ever been stored"))
     }
     hl_tcov_check(client, now = now, hours = hours)
