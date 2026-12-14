@@ -15,7 +15,8 @@ suppressPackageStartupMessages(library(cli))
 
 # MANUAL: no source (#1167). No API field says that a token is a stablecoin. A base token
 # counts as one when its name contains "USD" or is in this list. This is its one home.
-HL_PAIRS_STABLE_NAMES <- c("DAI", "USR", "FRAX", "BOLD")
+# CASH is listed at the owner's request; no evidence was found that it is a stablecoin.
+HL_PAIRS_STABLE_NAMES <- c("DAI", "USR", "FRAX", "BOLD", "CASH")
 HL_PAIRS_NEAR <- 0.02
 HL_PAIRS_INFO_URL <- "https://api.hyperliquid.xyz/info"
 

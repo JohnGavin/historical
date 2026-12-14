@@ -41,16 +41,23 @@ test_that("a new stablecoin-named pair, or a listed pair that is gone, is a FAIL
 })
 
 test_that("an unlisted pair with a mid within 2% of 1.0 is flagged, not failed", {
-  res <- run(c(LISTED, "@3" = "CASH", "@4" = "FAR"), list("@3" = "1.015", "@4" = "1.03"))
+  res <- run(c(LISTED, "@3" = "PEG", "@4" = "FAR"), list("@3" = "1.015", "@4" = "1.03"))
   expect_equal(res$status, 0L)
-  expect_match(res$flagged, "@3 (CASH) mid 1.015", fixed = TRUE)
+  expect_match(res$flagged, "@3 (PEG) mid 1.015", fixed = TRUE)
   expect_length(res$flagged, 1L)
+})
+
+test_that("an uncollected CASH pair is a FAIL: CASH is on the stablecoin name list", {
+  res <- run(c(LISTED, "@3" = "CASH"), list("@3" = "1.0"))
+  expect_equal(res$status, 1L)
+  expect_match(res$fail, "@3 (CASH)", fixed = TRUE)
 })
 
 test_that("the pairs are read from worker.js", {
   coins <- tp$hl_pairs_listed(here::here("cloudflare", "hl-trades-collector", "worker.js"))
-  expect_length(coins, 9L)
+  expect_length(coins, 10L)
   expect_true("@166" %in% coins)
+  expect_true("@259" %in% coins)
 })
 
 test_that("unreadable spotMeta or mids could not decide (exit 3); usage is 2", {

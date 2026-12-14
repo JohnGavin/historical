@@ -30,7 +30,8 @@ test_that("the pairs are written down in worker.js only", {
   text <- paste(unlist(lapply(files, readLines, warn = FALSE)), collapse = "\n")
   worker <- paste(readLines(here::here("cloudflare", "hl-trades-collector", "worker.js"), warn = FALSE), collapse = "\n")
   pairs <- regmatches(worker, gregexpr("\"@[0-9]+\"", worker))[[1]]
-  expect_length(pairs, 9L)
+  # the comment above COINS names @259 without quotes, so only the list itself is counted
+  expect_length(pairs, 10L)
   # @166 is also the gate's own live-push pair (HL_TCOV_GATE_COIN), the one named exception
   for (p in setdiff(gsub("\"", "", pairs), "@166")) expect_false(grepl(p, text, fixed = TRUE), info = p)
 })

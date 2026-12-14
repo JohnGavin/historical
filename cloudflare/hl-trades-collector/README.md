@@ -2,9 +2,13 @@
 
 A Cloudflare Worker (a small program that Cloudflare runs for you) with a cron trigger.
 Every 5 minutes it opens one websocket (a connection the server pushes messages down) to
-Hyperliquid, subscribes to the trades of nine USD stablecoin spot pairs, holds it for 330 s
+Hyperliquid, subscribes to the trades of ten spot pairs, holds it for 330 s
 and stores every message, unparsed, in Cloudflare D1 (Cloudflare's free SQLite database),
 one row per 60 s. Trades cannot be fetched again later. Nothing runs on the laptop.
+
+Nine of the ten are USD stablecoin pairs. The tenth, `@259` (CASH/USDC), was added at the
+owner's request: no evidence was found that CASH is a stablecoin, and on 2026-12-14 it had no
+candles and an empty order book. Until it trades, the gate reports it as `NO TRADES`.
 
 **Not published yet.** The drain to Hugging Face is the second pull request of #1167. Until
 it lands the rows stay in D1 (about 21 MB a day, estimated from the snapshot size; free limit
@@ -24,7 +28,7 @@ touches only another collector creates what is missing but does not deploy this 
 for that proof. It uses the order-book account's existing
 secrets `CF_D1_ACCOUNT_ID` and `CF_D1_API_TOKEN` (D1 edit, Workers Scripts edit).
 
-- `worker.js`: the whole Worker. The nine pairs (`COINS`) live only here.
+- `worker.js`: the whole Worker. The ten pairs (`COINS`) live only here.
 - `schema.sql`: one table, `chunks`, key (`run_time`, `chunk`).
 - `wrangler.toml`: Worker name, compatibility date, cron trigger, database name. The CI
   scripts read it; `wrangler` is not used. A changed cron or compatibility date is not applied
@@ -80,7 +84,7 @@ sets the trigger again, so remove this folder in the same change to stop for goo
 
 ## Committed file hash
 
-sha256 of `worker.js`: `6011ab124f2c33ecfec940abea316c56d61b653500e1c3f6222c2a1c7f5e6df1`
+sha256 of `worker.js`: `8f723e77e32c8b2aa68d2ebb7a01624acc0eedaa128c4ba564f6fe0d4a21604c`
 
 Recompute after any edit and update the line above; the test fails when they disagree:
 

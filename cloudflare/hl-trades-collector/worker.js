@@ -33,8 +33,10 @@
 // The fetch() form of a websocket takes an https: address (Workers docs, Upgrade header).
 const WS_URL = "https://api.hyperliquid.xyz/ws";
 // The one home of the collected pairs (#1167): the USD stablecoin spot pairs of spotMeta,
-// 2026-12-13. Every row header records them; the parser and the checks read them from there.
-const COINS = ["@150", "@152", "@153", "@166", "@178", "@180", "@230", "@244", "@302"];
+// 2026-12-13, and @259 (CASH/USDC), added at the owner's request 2026-12-14: no evidence found
+// that CASH is a stablecoin, and it had no trades then. Every row header records the pairs; the
+// parser and the checks read them from there.
+const COINS = ["@150", "@152", "@153", "@166", "@178", "@180", "@230", "@244", "@259", "@302"];
 const HOLD_MS = 330000;
 const FLUSH_MS = 60000;
 const PING_MS = 30000;

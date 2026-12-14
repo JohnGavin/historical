@@ -351,5 +351,5 @@ test_that("the parser reads a row written by the real worker.js", {
   expect_equal(res$trades$tid, c(1, 2))
   expect_equal(res$trades$live, c(FALSE, TRUE))
   expect_equal(res$coins[res$coins == "@166"], "@166")
-  expect_length(res$coins, 9L)
+  expect_length(res$coins, 10L)
 })

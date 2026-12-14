@@ -106,15 +106,15 @@ function unframe(body) {
 }
 const allTexts = (s) => s.rows.flatMap((r) => unframe(r.body).texts);
 
-test("one connection: subscribes the nine pairs, stores raw data messages only, closes itself", async () => {
+test("one connection: subscribes the ten pairs, stores raw data messages only, closes itself", async () => {
   const msgs = [trade("@166", 1), trade("@150", 2), JSON.stringify({ channel: "error", data: "bad subscription é" })];
   const { s, env } = harness({ script: (ws) => { for (const m of [ACK, msgs[0], PONG, msgs[1], msgs[2]]) ws.emit("message", { data: m }); } });
   await worker.scheduled(event, env, {});
   const socket = s.sockets[0];
   assert.equal(socket.accepted, true);
   const subs = socket.sent.filter((m) => m.method === "subscribe");
-  assert.equal(subs.length, 9);
-  assert.equal(new Set(subs.map((m) => m.subscription.coin)).size, 9);
+  assert.equal(subs.length, 10);
+  assert.equal(new Set(subs.map((m) => m.subscription.coin)).size, 10);
   assert.ok(subs.every((m) => m.subscription.type === "trades"));
   assert.ok(socket.sent.some((m) => m.method === "ping"), "pinged");
   assert.equal(socket.closed.code, 1000);
@@ -124,7 +124,7 @@ test("one connection: subscribes the nine pairs, stores raw data messages only, 
   assert.equal(s.rows[0].run_time, SLOT);
   assert.equal(header.format, "hl-trades-v1");
   assert.equal(header.slot, SLOT);
-  assert.equal(header.coins.length, 9);
+  assert.equal(header.coins.length, 10);
   assert.equal(header.final, true);
   assert.equal(header.connected, true);
   assert.equal(header.close_code, 1000);
