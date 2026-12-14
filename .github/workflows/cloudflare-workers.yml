@@ -1,16 +1,25 @@
 name: Cloudflare Workers, test, deploy and verify
 
-# The two Hyperliquid collectors (cloudflare/hl-book-collector, cloudflare/hl-ctx-collector) are
-# Cloudflare Workers. This workflow is the only deploy route (#1103, #1088): a manual dashboard
+# The Hyperliquid collectors (cloudflare/hl-book-collector, cloudflare/hl-ctx-collector,
+# cloudflare/hl-trades-collector) are Cloudflare Workers. This workflow is the only deploy route (#1103, #1088): a manual dashboard
 # redeploy once put the ctx collector's code into the order-book Worker, collection stopped,
 # and nothing went red. It uses curl and jq against the Cloudflare REST API (no wrangler) through
 # scripts/cf_worker_deploy.sh, which replaces the script CONTENT of an existing Worker only and
-# never creates a Worker or touches its cron triggers or bindings.
+# never creates a Worker or touches its cron triggers or bindings. The one exception to "never
+# creates" is the trade collector (#1167): in deploy mode scripts/cf_worker_create.sh first
+# creates its D1 database, Worker and cron trigger IF ABSENT (never overwriting), so the
+# owner's only step is the merge.
 #
 #   pull_request (cloudflare/**, tests/hl_*)  test job only; no secret is available to it
-#   push to main (cloudflare/*/worker.js)     test, then deploy both Workers
+#   push to main (cloudflare/*/worker.js)     test, then create-if-absent and deploy the Workers
 #   workflow_dispatch (mode verify|deploy)    verify is the default
-#   schedule (daily)                          verify only: does each deployed Worker still equal the repo file?
+#   schedule (daily)                          verify only: does each deployed Worker still equal the repo file,
+#                                             and is the trade collector writing (scripts/cf_hl_trades_health.sh)?
+#
+# Before the trade collector exists: a pull request runs no Cloudflare call at all, and the
+# scheduled run uses main's copy of this file, so it first asks about the trade collector after
+# the merge, whose push run creates it. From then on an absent Worker or database is a real
+# fault and fails the run.
 #
 # Deploy, per Worker (details in the header of scripts/cf_worker_deploy.sh): read the deployed
 # content and save it (kept 7 days as an artifact); refuse unless it equals some committed
@@ -22,6 +31,8 @@ name: Cloudflare Workers, test, deploy and verify
 # Secrets (repository secrets; each token needs the Workers Scripts edit permission, added in the
 # Cloudflare dashboard to the token that already exists):
 #   book account: CF_D1_ACCOUNT_ID, CF_D1_API_TOKEN, CF_D1_DATABASE_ID
+#   trade collector: the book account's CF_D1_ACCOUNT_ID and CF_D1_API_TOKEN (the token also
+#   needs D1 edit); its database is looked up by name, so no database id secret.
 #   ctx account:  CF_ACCOUNT_ID, CF_API_TOKEN, CF_KV_NAMESPACE_ID
 # The log shows only HTTP status codes and sha256 hashes: no id, Worker name or host.
 # The Workers hold no secret, so committed code may sit in a public-repo artifact; the script
@@ -36,12 +47,16 @@ on:
       - 'tests/hl_*/**'
       - 'scripts/cf_worker_deploy.sh'
       - 'scripts/cf_extract_main_module.py'
+      - 'scripts/cf_worker_create.sh'
+      - 'scripts/cf_hl_trades_lib.sh'
+      - 'scripts/cf_hl_trades_health.sh'
       - 'tests/hl_cf_deploy/**'
       - '.github/workflows/cloudflare-workers.yml'
   push:
     branches: [main]
     paths:
       - 'cloudflare/*/worker.js'
+      - 'scripts/cf_worker_create.sh'
   workflow_dispatch:
     inputs:
       mode:
@@ -79,21 +94,24 @@ jobs:
         with:
           node-version: '22'
 
-      # Both Workers' tests (each includes the check that the README hash equals worker.js) and
-      # the deploy script's tests against a fake API.
+      # Every Worker's tests (each includes the check that the README hash equals worker.js) and
+      # the create, health and deploy scripts' tests against a fake API.
       - name: Node tests
         run: |
           node --test \
             tests/hl_book_collector/worker.test.mjs \
             tests/hl_ctx_collector/worker.test.mjs \
-            tests/hl_cf_deploy/deploy.test.mjs
+            tests/hl_trades_collector/worker.test.mjs \
+            tests/hl_cf_deploy/deploy.test.mjs \
+            tests/hl_cf_create/create.test.mjs
 
   cloudflare:
     needs: test
     # `test` is skipped (not failed) for a read-only verify; a failed test blocks a deploy.
     if: ${{ always() && github.event_name != 'pull_request' && (needs.test.result == 'success' || needs.test.result == 'skipped') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # up to 30 minutes to prove the trade collector runs, 10 per deploy liveness
+    timeout-minutes: 80
     env:
       MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || (github.event_name == 'push' && 'deploy' || 'verify') }}
     steps:
@@ -173,6 +191,58 @@ jobs:
           echo "context Worker exit code: $code"
           exit 0
 
+      # Create-if-absent, then the same guarded deploy as the others, then proof that it
+      # collects, or (verify) the equality check and the health gate. An existing Worker that
+      # never worked is still deployed to, so a corrected worker.js can replace it. A push that
+      # touched only other collectors still creates what is missing, but neither deploys nor
+      # waits for a proof: a deploy would upload again over a Worker an earlier run rolled
+      # back. The daily health gate covers it. If the changed files cannot be listed, the push
+      # counts as touching this one.
+      - name: Trade collector
+        id: trades
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_D1_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_D1_API_TOKEN }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          set +e
+          export CF_SAVE_DIR="$RUNNER_TEMP/cf-previous"
+          if [ "$MODE" = "deploy" ]; then
+            touched=1
+            if [ "$EVENT" = "push" ] && changed="$(git diff --name-only "$BEFORE" "$SHA" 2>/dev/null)"; then
+              grep -qE '^(cloudflare/hl-trades-collector/|scripts/cf_worker_create\.sh$)' <<< "$changed" || touched=0
+            fi
+            bash scripts/cf_worker_create.sh
+            code=$?
+            echo "create exit code: $code"
+            if [ "$code" -eq 0 ] && [ "$touched" -eq 1 ]; then
+              bash scripts/cf_worker_deploy.sh --worker trades --mode deploy
+              code=$?
+              echo "deploy exit code: $code"
+            fi
+            if [ "$code" -eq 0 ] && [ "$touched" -eq 1 ]; then
+              bash scripts/cf_worker_create.sh --prove
+              code=$?
+              echo "proof exit code: $code"
+            fi
+          else
+            bash scripts/cf_worker_deploy.sh --worker trades --mode verify
+            verify=$?
+            bash scripts/cf_hl_trades_health.sh
+            health=$?
+            echo "verify exit code: $verify, health exit code: $health"
+            code=0
+            for c in "$verify" "$health"; do
+              if [ "$c" = "1" ]; then code=1; fi
+              if [ "$c" != "0" ] && [ "$c" != "1" ] && [ "$code" -eq 0 ]; then code=3; fi
+            done
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "trade collector exit code: $code"
+          exit 0
+
       # The content each Worker had before this run (the recovery trail), kept 7 days.
       - name: Keep the previous Worker content as an artifact
         if: always()
@@ -188,10 +258,11 @@ jobs:
         env:
           BOOK: ${{ steps.book.outputs.code }}
           CTX: ${{ steps.ctx.outputs.code }}
+          TRADES: ${{ steps.trades.outputs.code }}
         run: |
-          echo "mode=$MODE book=${BOOK:-unknown} ctx=${CTX:-unknown}"
+          echo "mode=$MODE book=${BOOK:-unknown} ctx=${CTX:-unknown} trades=${TRADES:-unknown}"
           worst=0
-          for c in "${BOOK:-3}" "${CTX:-3}"; do
+          for c in "${BOOK:-3}" "${CTX:-3}" "${TRADES:-3}"; do
             if [ "$c" = "1" ]; then worst=1; fi
             if [ "$c" != "0" ] && [ "$c" != "1" ] && [ "$worst" -eq 0 ]; then worst=3; fi
           done
