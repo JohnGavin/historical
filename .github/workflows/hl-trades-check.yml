@@ -1,7 +1,8 @@
 name: Hyperliquid stablecoin trades, coverage gate
 
 # Daily and by hand (#1167): judge what the trade collector (cloudflare/hl-trades-collector)
-# stored in D1 against the official candles, with scripts/check_hl_trades_coverage.R. It is the
+# stored (D1, plus what the drain published to Hugging Face) against the official candles,
+# with scripts/check_hl_trades_coverage.R. It is the
 # check that sees a websocket which answers pings but pushes nothing. The first run that can
 # pass is 24 hours after the Worker is deployed. Read only: it writes nothing anywhere.
 # Before anything is deployed the scheduled run says NOT CHECKED and passes (--if-deployed).
@@ -56,7 +57,7 @@ jobs:
         run: |
           repos <- Sys.getenv("RSPM", unset = "")
           if (!nzchar(repos)) repos <- "https://cloud.r-project.org"
-          need <- c("cli", "httr2", "jsonlite")
+          need <- c("cli", "httr2", "jsonlite", "arrow", "dplyr", "rlang", "here")
           install.packages(need, repos = repos)
           missing <- need[!need %in% rownames(installed.packages())]
           if (length(missing) > 0L) stop("Failed to install: ", paste(missing, collapse = ", "))
