@@ -15,13 +15,16 @@ candles and an empty order book. Until it trades, the gate reports it as `NO TRA
 public dataset `JohnGavin/finance-data`, in one commit read back afterwards:
 
 - `hyperliquid/spot_trades/date=<day of the trade>/cf-1t.parquet`: one row per trade, key
-  (`coin`, `time`, `tid`), with `px`, `sz`, `side`, `hash` and `live` (seen as a push);
+  (`coin`, `time`, `tid`), with `px`, `sz`, `side`, `hash` and `live` (seen as a push). A
+  published `px`, `sz`, `side` or `hash` never changes; `live` can change from `false` to `true`
+  (never back) when a later drain reads the push;
 - `hyperliquid/spot_trades_runs/date=<day of the run>/cf-1t.parquet`: one row per D1 chunk;
 - `hyperliquid/spot_trades_raw/date=<day of the drain>/*.jsonl`: the text of a corrupt row or
   one with a server error message, wallet addresses removed.
 
 A D1 row is deleted only when its slot is older than 48 hours, the ledger lists it with the
-md5 of the row as it is now, and every trade in it is on Hugging Face with the same values.
+md5 of the row as it is now, and every trade in it is on Hugging Face with the same values
+(and flagged `live` if D1 shows it as a push).
 Anything that cannot be checked keeps the row. D1 therefore holds about 2 days (about 45 MB at
 the estimated 21 MB a day; free limit 500 MB, health alert at 300 MB).
 

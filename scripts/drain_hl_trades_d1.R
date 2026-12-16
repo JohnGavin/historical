@@ -22,13 +22,16 @@
 #   --mode=stage (default)  D1 -> staging folder. Deletes nothing. Takes slots at least
 #       HL_TDRAIN_SETTLE_S old (the run has finished) that the ledger does not list yet, at
 #       most HL_TDRAIN_MAX_SLOTS: beyond that, half the oldest and half the newest, so slots
-#       held back cannot fill the cap and keep new ones out. A published row always wins over
-#       a new one and a day file is only rewritten when it gains rows. A day that cannot be
+#       held back cannot fill the cap and keep new ones out. So slots are not drained in time
+#       order, and the order must not matter: a published px, sz, side or hash never changes,
+#       and `live` may only move from FALSE to TRUE (TRUE if any copy of the trade was a
+#       push). A day file is rewritten when it gains rows or a flag. A day that cannot be
 #       read, or that disagrees, keeps its chunks off the ledger, so a later drain takes them
 #       again. The live flag is read from every chunk of a run, ledgered ones included.
 #   --mode=ack              Reads Hugging Face again and deletes a D1 row only when ALL hold:
 #       the slot is older than HL_TDRAIN_KEEP_S; the ledger lists the chunk with the md5 of
-#       the row as it is now; every trade of the row is in its day file with the same values;
+#       the row as it is now; every trade of the row is in its day file with the same values
+#       and is flagged live there if D1 shows it as a push;
 #       and, for a corrupt row or one with server errors, its raw record is there; and every
 #       other chunk of its slot is on the ledger (a held chunk needs its siblings).
 #       Anything else stays in D1.
@@ -198,10 +201,13 @@ hl_trades_client <- function(account, token, pace = hl_drain_pacer()) {
   paste(df$coin, sprintf("%.0f", df$time), sprintf("%.0f", df$tid), sep = "\r")
 }
 
-# Published rows win; new keys are added.
+# Published values win; new keys are added; live is TRUE if either side says so.
 hl_trades_merge <- function(old, new) {
   both <- dplyr::bind_rows(old, new[, HL_TDRAIN_COLS, drop = FALSE])
-  both <- both[!duplicated(.tdrain_key(both)), , drop = FALSE]
+  keys <- .tdrain_key(both)
+  pushed <- keys[both$live %in% TRUE]
+  both <- both[!duplicated(keys), , drop = FALSE]
+  both$live <- .tdrain_key(both) %in% pushed
   both[order(both$coin, both$time, both$tid), , drop = FALSE]
 }
 
@@ -213,13 +219,20 @@ hl_trades_merge <- function(old, new) {
   sum(!is.na(at) & (is.na(differs) | differs))
 }
 
+# How many trades of `old` have a different live flag in `merged`, which holds all of them.
+.tdrain_flagged <- function(old, merged) {
+  if (is.null(old) || nrow(old) == 0L) return(0L)
+  sum(merged$live[match(.tdrain_key(old), .tdrain_key(merged))] != old$live)
+}
+
 # NULL when `merged` is a safe replacement of the published `old`, else the reason.
 hl_trades_guard <- function(old, merged) {
   if (is.null(old) || nrow(old) == 0L) return(NULL)
   if (nrow(merged) < nrow(old)) return(sprintf("merged file has %d rows, the published one has %d", nrow(merged), nrow(old)))
   at <- match(.tdrain_key(old), .tdrain_key(merged))
   if (anyNA(at)) return(sprintf("%d published trade(s) are missing from the merged file", sum(is.na(at))))
-  changed <- vapply(c(HL_TDRAIN_VALUES, "live"), function(cl) !identical(old[[cl]], merged[[cl]][at]), logical(1))
+  changed <- vapply(HL_TDRAIN_VALUES, function(cl) !identical(old[[cl]], merged[[cl]][at]), logical(1))
+  changed <- c(changed, live = any(old$live %in% TRUE & !merged$live[at] %in% TRUE))
   if (any(changed)) return(paste("published values would change:", paste(names(changed)[changed], collapse = ", ")))
   NULL
 }
@@ -387,7 +400,7 @@ hl_trades_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_tdrai
       next
     }
     added <- nrow(merged) - if (is.null(old$df)) 0L else nrow(old$df)
-    if (added > 0L) {
+    if (added > 0L || .tdrain_flagged(old$df, merged) > 0L) {
       n_trades <- n_trades + added
       .book_write_parquet(merged, file.path(stage_dir, hl_book_hf_path(HL_TDRAIN_DIR, d, collector)))
     }
@@ -470,6 +483,8 @@ hl_trades_ack_run <- function(client, work_dir = tempfile("hl_tack_"), now = Sys
   fetched <- .tdrain_bodies(client, cand)
   undecided <- c(undecided, fetched$undecided)
   rows <- fetched$rows
+  # live as D1 shows it now, read from every chunk of the slots, as stage does
+  whole <- hl_trades_rows(fetched$slot_rows)$trades
 
   cache <- new.env()
   cached <- function(name, read) {
@@ -503,8 +518,14 @@ hl_trades_ack_run <- function(client, work_dir = tempfile("hl_tack_"), now = Sys
         new <- mine[days == d, , drop = FALSE]
         absent <- sum(!.tdrain_key(new) %in% .tdrain_key(old$df))
         differ <- .tdrain_conflicts(old$df, new)
-        if (absent > 0L || differ > 0L) {
-          fail <- c(fail, sprintf("%s: %d trade(s) absent from and %d different in the published day %s; kept", at, absent, differ, d))
+        pushed <- whole$live[match(.tdrain_key(new), .tdrain_key(whole))] %in% TRUE
+        at_old <- match(.tdrain_key(new), .tdrain_key(old$df))
+        unflagged <- sum(pushed & !is.na(at_old) & !old$df$live[at_old] %in% TRUE)
+        if (absent > 0L || differ > 0L || unflagged > 0L) {
+          fail <- c(fail, sprintf(
+            "%s: %d trade(s) absent from, %d different and %d live not flagged in the published day %s; kept",
+            at, absent, differ, unflagged, d
+          ))
           ok <- FALSE
         }
       }

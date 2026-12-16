@@ -310,6 +310,66 @@ test_that("planted fault: slots held by one bad day do not crowd newer slots out
   expect_equal(read_day(cl, "2026-12-17")$tid, c(1, 2, 3))
 })
 
+# Trade 5 is pushed in the run of `push_s` and repeated in the snapshot of a later run.
+push_s <- OLD + 300
+pushed <- function() row(push_s, frame(push_s, c(msg(2, push_s - 50), msg(5, push_s + 10))))
+snapshot_of <- function(slot_s) row(slot_s, frame(slot_s, msg(5, push_s + 10)))
+live_of <- function(client, tid) {
+  d <- read_day(client, "2026-12-17")
+  d$live[d$tid == tid]
+}
+
+test_that("planted fault: a later snapshot drained before the push still ends live = TRUE (#1186)", {
+  cl <- fake(rbind(
+    row(OLD, frame(OLD, msg(1, OLD - 50))), pushed(), snapshot_of(OLD + 600), snapshot_of(OLD + 900)
+  ))
+  # cap of 2: the oldest and the newest slot go first, the push waits for a later drain
+  for (i in 1:2) expect_equal(publish(cl, max_slots = 2L, run_id = paste0("r", i))$status, 0L)
+  expect_true(live_of(cl, 5))
+  expect_equal(ack(cl)$deleted, 4L)
+})
+
+test_that("a change of the live flag alone rewrites the day file, and nothing else changes (#1186)", {
+  cl <- fake(snapshot_of(OLD + 600))
+  publish(cl)
+  d <- read_day(cl, "2026-12-17")
+  expect_false(d$live)
+  # trade 5 again, the second message of its connection: a push, and no new trade
+  only_flag <- row(push_s, frame(push_s, c(msg(5, push_s + 10), msg(5, push_s + 10))))
+  res <- publish(fake(only_flag, cl$remote), run_id = "r2")
+  expect_equal(c(res$status, res$n_trades), c(0L, 0L))
+  expect_length(grep("spot_trades/date=2026-12-17", res$staged, fixed = TRUE), 1L)
+  after <- read_day(cl, "2026-12-17")
+  expect_true(after$live)
+  expect_equal(after[names(after) != "live"], d[names(d) != "live"])
+})
+
+test_that("live goes from FALSE to TRUE, never back (#1186)", {
+  cl <- fake(pushed())
+  publish(cl)
+  expect_true(live_of(cl, 5))
+  publish(fake(snapshot_of(OLD + 600), cl$remote), run_id = "r2")
+  expect_true(live_of(cl, 5))
+  yes <- read_day(cl, "2026-12-17")
+  no <- yes
+  no$live <- FALSE
+  expect_true(all(td$hl_trades_merge(yes, no)$live == yes$live))
+  expect_true(all(td$hl_trades_merge(no, yes)$live == yes$live))
+  expect_null(td$hl_trades_guard(no, yes))
+  expect_match(td$hl_trades_guard(yes, no), "would change: live")
+})
+
+test_that("planted fault: D1 says live, the published row does not: ack keeps the row (FAIL) (#1186)", {
+  cl <- fake(pushed())
+  publish(cl)
+  d <- read_day(cl, "2026-12-17")
+  d$live <- FALSE
+  arrow::write_parquet(d, day_path(cl, "2026-12-17"))
+  got <- ack(cl)
+  expect_equal(c(got$status, got$deleted, nrow(cl$db$rows)), c(1L, 0L, 1L))
+  expect_match(got$fail, "1 live not flagged", fixed = TRUE)
+})
+
 test_that("after the drain has emptied D1, the coverage check reads the published data", {
   slots <- OLD + 300 * 0:11
   rows <- do.call(rbind, lapply(seq_along(slots), function(i) {
