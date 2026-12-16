@@ -20,14 +20,17 @@
 #
 # MODES (the workflow runs them around the upload)
 #   --mode=stage (default)  D1 -> staging folder. Deletes nothing. Takes slots at least
-#       HL_TDRAIN_SETTLE_S old (the run has finished) that the ledger does not list yet, the
-#       oldest HL_TDRAIN_MAX_SLOTS first. A published row always wins over a new one and a
-#       day file is only rewritten when it gains rows. A day that cannot be read, or that
-#       disagrees, keeps its chunks off the ledger, so a later drain takes them again.
+#       HL_TDRAIN_SETTLE_S old (the run has finished) that the ledger does not list yet, at
+#       most HL_TDRAIN_MAX_SLOTS: beyond that, half the oldest and half the newest, so slots
+#       held back cannot fill the cap and keep new ones out. A published row always wins over
+#       a new one and a day file is only rewritten when it gains rows. A day that cannot be
+#       read, or that disagrees, keeps its chunks off the ledger, so a later drain takes them
+#       again. The live flag is read from every chunk of a run, ledgered ones included.
 #   --mode=ack              Reads Hugging Face again and deletes a D1 row only when ALL hold:
 #       the slot is older than HL_TDRAIN_KEEP_S; the ledger lists the chunk with the md5 of
 #       the row as it is now; every trade of the row is in its day file with the same values;
-#       and, for a corrupt row or one with server errors, its raw record is there.
+#       and, for a corrupt row or one with server errors, its raw record is there; and every
+#       other chunk of its slot is on the ledger (a held chunk needs its siblings).
 #       Anything else stays in D1.
 #
 # The 48 hours of HL_TDRAIN_KEEP_S keep the daily health check of cf_hl_trades_health.sh
@@ -273,9 +276,11 @@ hl_trades_ledgers <- function(client, days, work_dir, collector) {
 .tdrain_ledger_keys <- function(df) if (is.null(df) || nrow(df) == 0L) character() else paste(.book_ledger_times(df), df$chunk)
 
 # Fetches the bodies of `keys`, a few slots at a time. A read that fails or a listed row that
-# is not returned is reported in `undecided`.
+# is not returned is reported in `undecided`. `slot_rows` also holds the other chunks of the
+# same slots that D1 returned.
 .tdrain_bodies <- function(client, keys) {
   got <- list()
+  all_got <- list()
   undecided <- character()
   slots <- unique(keys$run_time)
   for (part in split(slots, ceiling(seq_along(slots) / HL_TDRAIN_GET_SLOTS))) {
@@ -285,17 +290,29 @@ hl_trades_ledgers <- function(client, days, work_dir, collector) {
       next
     }
     want <- keys[keys$run_time %in% part, , drop = FALSE]
+    all_got[[length(all_got) + 1L]] <- res
     res <- res[.tdrain_row_key(res) %in% .tdrain_row_key(want), , drop = FALSE]
     missing <- nrow(want) - nrow(res)
     if (missing > 0L) undecided <- c(undecided, sprintf("%d listed row(s) from %s were not returned by D1", missing, part[1]))
     got[[length(got) + 1L]] <- res
   }
   rows <- if (length(got) > 0L) do.call(rbind, got) else data.frame(run_time = character(), chunk = integer(), body = character())
-  list(rows = rows, undecided = undecided)
+  slot_rows <- if (length(all_got) > 0L) do.call(rbind, all_got) else rows
+  list(rows = rows, slot_rows = slot_rows, undecided = undecided)
 }
 
 .tdrain_slot_keys <- function(keys, max_slots) {
   keys[keys$run_time %in% utils::head(sort(unique(keys$run_time)), max_slots), , drop = FALSE]
+}
+
+# Stage's choice of slots. Held slots are only known once fetched, so oldest-first alone would
+# let them fill the cap for ever: beyond the cap, take half from each end.
+.tdrain_stage_keys <- function(keys, max_slots) {
+  slots <- sort(unique(keys$run_time))
+  if (length(slots) > max_slots) {
+    slots <- c(utils::head(slots, max_slots - max_slots %/% 2L), utils::tail(slots, max_slots %/% 2L))
+  }
+  keys[keys$run_time %in% slots, , drop = FALSE]
 }
 
 # ── Stage ───────────────────────────────────────────────────────────
@@ -328,7 +345,7 @@ hl_trades_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_tdrai
   todo <- keys[!substr(keys$run_time, 1L, 10L) %in% names(led$unread), , drop = FALSE]
   todo <- todo[!.tdrain_row_key(todo) %in% .tdrain_ledger_keys(led$df), , drop = FALSE]
   if (nrow(todo) == 0L) return(done())
-  fetched <- .tdrain_bodies(client, .tdrain_slot_keys(todo, max_slots))
+  fetched <- .tdrain_bodies(client, .tdrain_stage_keys(todo, max_slots))
   undecided <- c(undecided, fetched$undecided)
   rows <- fetched$rows
   if (nrow(rows) == 0L) return(done())
@@ -340,8 +357,13 @@ hl_trades_drain_run <- function(client, stage_dir, work_dir = tempfile("hl_tdrai
   }
   if (any(ledger$n_errors > 0L)) fail <- c(fail, sprintf("%d chunk(s) hold a server error message", sum(ledger$n_errors > 0L)))
 
-  # Trades of the readable rows, de-duplicated, with the live flag (needs whole runs).
+  # Trades of the readable rows, de-duplicated. The live flag needs whole runs, so it is read
+  # from every chunk of their slots, also one ledgered by an earlier drain.
   trades <- hl_trades_rows(rows[ledger$reason != "corrupt", , drop = FALSE])$trades
+  if (nrow(trades) > 0L) {
+    whole <- hl_trades_rows(fetched$slot_rows)$trades
+    trades$live <- whole$live[match(.tdrain_key(trades), .tdrain_key(whole))]
+  }
   days <- if (nrow(trades) > 0L) .tdrain_date(trades$time) else character()
   bad_days <- character()
   for (d in sort(unique(days))) {
@@ -441,7 +463,9 @@ hl_trades_ack_run <- function(client, work_dir = tempfile("hl_tack_"), now = Sys
   led <- hl_trades_ledgers(client, unique(substr(keys$run_time, 1L, 10L)), work_dir, collector)
   undecided <- c(undecided, unname(led$unread))
   ledger_keys <- .tdrain_ledger_keys(led$df)
-  cand <- .tdrain_slot_keys(keys[.tdrain_row_key(keys) %in% ledger_keys, , drop = FALSE], max_slots)
+  on_ledger <- .tdrain_row_key(keys) %in% ledger_keys
+  # a slot with a chunk still off the ledger keeps all of them: the retry reads its live flags
+  cand <- .tdrain_slot_keys(keys[on_ledger & !keys$run_time %in% keys$run_time[!on_ledger], , drop = FALSE], max_slots)
   if (nrow(cand) == 0L) return(done())
   fetched <- .tdrain_bodies(client, cand)
   undecided <- c(undecided, fetched$undecided)
