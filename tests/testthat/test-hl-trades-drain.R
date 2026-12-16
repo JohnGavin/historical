@@ -23,14 +23,14 @@ msg <- function(tid, time_s, px = "0.9995", sz = "10.5", coin = "@166") {
   )
 }
 
-frame <- function(slot_s, messages, chunk = 0L, final = TRUE) {
+frame <- function(slot_s, messages, chunk = 0L, final = TRUE, first_seq = 0L) {
   header <- list(
     format = "hl-trades-v1", collector = "cf-1t", connected = TRUE, invocation = "a", slot = iso(slot_s),
     coins = list("@166"), chunk = chunk, final = final, flushed_at = iso(slot_s + 331), dropped = 0,
     connected_s = 330, connected_at = iso(slot_s + 1),
     connections = list(list(n = 0, opened_at = iso(slot_s + 1), closed_at = iso(slot_s + 331), close_code = 1000)),
     messages = lapply(seq_along(messages), function(i) {
-      list(conn = 0, seq = i - 1L, at = 0, bytes = nchar(messages[i], type = "bytes"))
+      list(conn = 0, seq = first_seq + i - 1L, at = 0, bytes = nchar(messages[i], type = "bytes"))
     })
   )
   paste0(jsonlite::toJSON(header, auto_unbox = TRUE, na = "null"), "\n", paste(messages, collapse = ""))
@@ -258,6 +258,116 @@ test_that("a backlog is taken oldest first, a bounded number of slots at a time"
   expect_equal(publish(cl, max_slots = 1L)$n_rows, 1L)
   expect_equal(publish(cl, max_slots = 1L, run_id = "r2")$n_rows, 1L)
   expect_equal(ack(cl)$deleted, 2L)
+})
+
+# One run split in two chunks: chunk 0 holds the snapshot (day 17), chunk 1 a push (day 18).
+rows_split <- function() {
+  rbind(
+    row(OLD, frame(OLD, msg(1, OLD + 2), final = FALSE)),
+    row(OLD, frame(OLD, msg(2, OLD + 700), chunk = 1L, first_seq = 1L), chunk = 1L)
+  )
+}
+# The same client, but one published day cannot be listed.
+unlistable <- function(client, day) {
+  bad <- client
+  bad$hf_list <- function(path) {
+    if (grepl(paste0("spot_trades/date=", day), path, fixed = TRUE)) stop("HF unavailable") else client$hf_list(path)
+  }
+  bad
+}
+
+test_that("planted fault: a chunk held back and retried alone keeps the live flag of its run (#1186)", {
+  cl <- fake(rows_split())
+  first <- publish(unlistable(cl, "2026-12-18"))
+  expect_equal(c(first$status, first$n_rows), c(3L, 1L))
+  expect_equal(publish(cl, run_id = "r2")$n_rows, 1L)
+  expect_true(read_day(cl, "2026-12-18")$live)
+})
+
+test_that("planted fault: an ack between the two drains keeps the sibling chunk of a held one (#1186)", {
+  cl <- fake(rows_split())
+  publish(unlistable(cl, "2026-12-18"))
+  # chunk 0 is published and old enough, but it is the context of the held chunk 1
+  expect_equal(ack(cl)$deleted, 0L)
+  publish(cl, run_id = "r2")
+  expect_true(read_day(cl, "2026-12-18")$live)
+  expect_equal(ack(cl)$deleted, 2L)
+})
+
+test_that("planted fault: slots held by one bad day do not crowd newer slots out of the cap (#1186)", {
+  held <- do.call(rbind, lapply(0:2, function(i) {
+    s <- OLD + 60 * i
+    row(s, frame(s, msg(i + 1, s + 2)))
+  }))
+  newer <- row(OLD + 900, frame(OLD + 900, msg(9, OLD + 901)))
+  cl <- fake(rbind(held, newer))
+  res <- publish(unlistable(cl, "2026-12-17"), max_slots = 2L)
+  expect_equal(c(res$status, res$n_rows), c(3L, 1L))
+  expect_equal(read_day(cl, "2026-12-18")$tid, 9)
+  # once the day can be read again, the held slots drain too
+  publish(cl, max_slots = 2L, run_id = "r2")
+  publish(cl, max_slots = 2L, run_id = "r3")
+  expect_equal(read_day(cl, "2026-12-17")$tid, c(1, 2, 3))
+})
+
+# Trade 5 is pushed in the run of `push_s` and repeated in the snapshot of a later run.
+push_s <- OLD + 300
+pushed <- function() row(push_s, frame(push_s, c(msg(2, push_s - 50), msg(5, push_s + 10))))
+snapshot_of <- function(slot_s) row(slot_s, frame(slot_s, msg(5, push_s + 10)))
+live_of <- function(client, tid) {
+  d <- read_day(client, "2026-12-17")
+  d$live[d$tid == tid]
+}
+
+test_that("planted fault: a later snapshot drained before the push still ends live = TRUE (#1186)", {
+  cl <- fake(rbind(
+    row(OLD, frame(OLD, msg(1, OLD - 50))), pushed(), snapshot_of(OLD + 600), snapshot_of(OLD + 900)
+  ))
+  # cap of 2: the oldest and the newest slot go first, the push waits for a later drain
+  for (i in 1:2) expect_equal(publish(cl, max_slots = 2L, run_id = paste0("r", i))$status, 0L)
+  expect_true(live_of(cl, 5))
+  expect_equal(ack(cl)$deleted, 4L)
+})
+
+test_that("a change of the live flag alone rewrites the day file, and nothing else changes (#1186)", {
+  cl <- fake(snapshot_of(OLD + 600))
+  publish(cl)
+  d <- read_day(cl, "2026-12-17")
+  expect_false(d$live)
+  # trade 5 again, the second message of its connection: a push, and no new trade
+  only_flag <- row(push_s, frame(push_s, c(msg(5, push_s + 10), msg(5, push_s + 10))))
+  res <- publish(fake(only_flag, cl$remote), run_id = "r2")
+  expect_equal(c(res$status, res$n_trades), c(0L, 0L))
+  expect_length(grep("spot_trades/date=2026-12-17", res$staged, fixed = TRUE), 1L)
+  after <- read_day(cl, "2026-12-17")
+  expect_true(after$live)
+  expect_equal(after[names(after) != "live"], d[names(d) != "live"])
+})
+
+test_that("live goes from FALSE to TRUE, never back (#1186)", {
+  cl <- fake(pushed())
+  publish(cl)
+  expect_true(live_of(cl, 5))
+  publish(fake(snapshot_of(OLD + 600), cl$remote), run_id = "r2")
+  expect_true(live_of(cl, 5))
+  yes <- read_day(cl, "2026-12-17")
+  no <- yes
+  no$live <- FALSE
+  expect_true(all(td$hl_trades_merge(yes, no)$live == yes$live))
+  expect_true(all(td$hl_trades_merge(no, yes)$live == yes$live))
+  expect_null(td$hl_trades_guard(no, yes))
+  expect_match(td$hl_trades_guard(yes, no), "would change: live")
+})
+
+test_that("planted fault: D1 says live, the published row does not: ack keeps the row (FAIL) (#1186)", {
+  cl <- fake(pushed())
+  publish(cl)
+  d <- read_day(cl, "2026-12-17")
+  d$live <- FALSE
+  arrow::write_parquet(d, day_path(cl, "2026-12-17"))
+  got <- ack(cl)
+  expect_equal(c(got$status, got$deleted, nrow(cl$db$rows)), c(1L, 0L, 1L))
+  expect_match(got$fail, "1 live not flagged", fixed = TRUE)
 })
 
 test_that("after the drain has emptied D1, the coverage check reads the published data", {

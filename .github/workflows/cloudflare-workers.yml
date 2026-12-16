@@ -14,7 +14,8 @@ name: Cloudflare Workers, test, deploy and verify
 #   push to main (cloudflare/*/worker.js)     test, then create-if-absent and deploy the Workers
 #   workflow_dispatch (mode verify|deploy)    verify is the default
 #   schedule (daily)                          verify only: does each deployed Worker still equal the repo file,
-#                                             and is the trade collector writing (scripts/cf_hl_trades_health.sh)?
+#                                             and is the trade collector writing (scripts/cf_hl_trades_health.sh),
+#                                             and has the drain published lately (scripts/check_hl_drain_staleness.sh)?
 #
 # Before the trade collector exists: a pull request runs no Cloudflare call at all, and the
 # scheduled run uses main's copy of this file, so it first asks about the trade collector after
@@ -51,6 +52,10 @@ on:
       - 'scripts/cf_hl_trades_lib.sh'
       - 'scripts/cf_hl_trades_health.sh'
       - 'tests/hl_cf_deploy/**'
+      - 'scripts/check_hl_drain_staleness.sh'
+      - 'tests/hl_drain_staleness/**'
+      # the staleness test reads the commit titles written there
+      - '.github/workflows/hl-book-drain.yml'
       - '.github/workflows/cloudflare-workers.yml'
   push:
     branches: [main]
@@ -103,7 +108,8 @@ jobs:
             tests/hl_ctx_collector/worker.test.mjs \
             tests/hl_trades_collector/worker.test.mjs \
             tests/hl_cf_deploy/deploy.test.mjs \
-            tests/hl_cf_create/create.test.mjs
+            tests/hl_cf_create/create.test.mjs \
+            tests/hl_drain_staleness/staleness.test.mjs
 
   cloudflare:
     needs: test
@@ -243,6 +249,23 @@ jobs:
           echo "trade collector exit code: $code"
           exit 0
 
+      # Has hl-book-drain.yml published lately (#1186)? Public Hugging Face commit list, no
+      # secret. Read only runs; a deploy records 0 without asking.
+      - name: Drain published lately (Hugging Face)
+        id: stale
+        run: |
+          set +e
+          if [ "$MODE" = "verify" ]; then
+            bash scripts/check_hl_drain_staleness.sh
+            code=$?
+          else
+            echo "Not checked in mode $MODE."
+            code=0
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "drain staleness exit code: $code"
+          exit 0
+
       # The content each Worker had before this run (the recovery trail), kept 7 days.
       - name: Keep the previous Worker content as an artifact
         if: always()
@@ -259,10 +282,11 @@ jobs:
           BOOK: ${{ steps.book.outputs.code }}
           CTX: ${{ steps.ctx.outputs.code }}
           TRADES: ${{ steps.trades.outputs.code }}
+          STALE: ${{ steps.stale.outputs.code }}
         run: |
-          echo "mode=$MODE book=${BOOK:-unknown} ctx=${CTX:-unknown} trades=${TRADES:-unknown}"
+          echo "mode=$MODE book=${BOOK:-unknown} ctx=${CTX:-unknown} trades=${TRADES:-unknown} stale=${STALE:-unknown}"
           worst=0
-          for c in "${BOOK:-3}" "${CTX:-3}" "${TRADES:-3}"; do
+          for c in "${BOOK:-3}" "${CTX:-3}" "${TRADES:-3}" "${STALE:-3}"; do
             if [ "$c" = "1" ]; then worst=1; fi
             if [ "$c" != "0" ] && [ "$c" != "1" ] && [ "$worst" -eq 0 ]; then worst=3; fi
           done

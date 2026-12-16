@@ -1,8 +1,10 @@
 name: Hyperliquid order-book drain
 
-# Every 3 hours: copy the order-book snapshots that the Cloudflare Worker keeps in D1 into
-# the public Hugging Face dataset, then delete from D1 only what Hugging Face provably holds
-# (#1103, Worker 2).
+# Copy the order-book snapshots that the Cloudflare Worker keeps in D1 into the public Hugging
+# Face dataset, then delete from D1 only what Hugging Face provably holds (#1103, Worker 2).
+# The cron asks for a run every 3 hours, but GitHub starts it about twice a day (measured
+# 1-15 December 2026: median gap 14.7 h, longest 26.2 h; #1186). cloudflare-workers.yml fails
+# when nothing has been published for too long (scripts/check_hl_drain_staleness.sh).
 #   cloudflare/hl-book-collector/    the Worker (cron every 5 minutes, runs on Cloudflare, not here)
 #   scripts/drain_hl_l2book_d1.R     --mode=stage: D1 -> staging folder (per-day existence by
 #                                    folder listing, merge guard; deletes nothing)
@@ -211,6 +213,9 @@ jobs:
           exit 0
 
       # A recovery copy of what was staged (public data only), kept 14 days, whatever happened.
+      # WARNING: never upload these files by hand over the dataset without comparing first. Each
+      # is a whole day file as of THIS run; a later drain may have added rows and then deleted
+      # them from D1, so an old copy would shrink the published file and those rows would be lost.
       - name: Keep the staged days as an artifact
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
