@@ -6,7 +6,7 @@ source(here::here("scripts", "hl_quality_gate.R"))
 
 .t0 <- as.POSIXct("2026-01-01 00:00:00", tz = "UTC")
 .now <- as.POSIXct("2026-01-10 12:34:00", tz = "UTC")
-.today <- as.Date("2026-01-10")
+.today <- as.Date("2026-01-10")   # the UTC day of .now
 
 # Four bars per market, two markets, shaped like the published table. `end` = last bar open.
 .gbars <- function(table, end = NULL) {
@@ -41,7 +41,7 @@ source(here::here("scripts", "hl_quality_gate.R"))
 }
 
 .run <- function(dir, exceptions = .tsv(env = parent.frame())) {
-  hl_gate_run(dir, exceptions, today = .today)
+  hl_gate_run(dir, exceptions, now = .now)
 }
 
 # Row 2 of a table gets a low above its open and close.
@@ -121,12 +121,55 @@ test_that("a missing, empty, unreadable or column-less table is 3, never 0", {
   expect_equal(.run(dir)$status, 3L)
 })
 
-test_that("a row with no bar time is 3; a NA price is counted and does not block", {
+test_that("a row with no bar time is 3; a NA price is counted and blocks", {
   r <- .run(.stage(list(perp_hourly = function(d) { d$time[2] <- NA; d })))
   expect_equal(r$status, 3L)
   r <- .run(.stage(list(perp_hourly = function(d) { d$close[2] <- NA; d })))
-  expect_equal(r$status, 0L)
+  expect_equal(r$status, 1L)
+  expect_equal(r$violations$rule, "na_value")
   expect_equal(r$counts$na_rows[r$counts$table == "perp_hourly"], 1L)
+})
+
+test_that("a wiped table or one NA volume is 1 in every bar table; a listed row passes", {
+  wipe <- function(d) { d[HL_GATE_VALUE_COLS] <- NA_real_; d }
+  one <- function(d) { d$volume_base[2] <- NA_real_; d }
+  for (t in HL_GATE_BARS$table) {
+    for (f in list(wipe, one)) {
+      r <- .run(.stage(stats::setNames(list(f), t)))
+      expect_equal(r$status, 1L, info = t)
+      expect_equal(unique(r$violations$table), t)
+      expect_equal(unique(r$violations$rule), "na_value")
+    }
+  }
+  expect_equal(nrow(.run(.stage(list(perp_hourly = wipe)))$violations), 8L)
+  d <- "perp_daily\tBTC\t2026-01-02\tna_value\tplanted"
+  h <- "perp_hourly\tBTC\t2026-01-01T01:00:00Z\tna_value\tplanted"
+  for (x in list(list("perp_daily", d), list("perp_hourly", h))) {
+    r <- .run(.stage(stats::setNames(list(one), x[[1]])), .tsv(x[[2]]))
+    expect_equal(r$status, 0L, info = x[[1]])
+    expect_equal(r$counts$excepted[r$counts$table == x[[1]]], 1L, info = x[[1]])
+  }
+})
+
+test_that("low above high is 1 on an untraded bar too, and can be listed", {
+  flip <- function(d) { d$low[2] <- 11; d$high[2] <- 10.5; d$volume_base[2] <- 0; d }
+  for (t in c("perp_daily", "perp_hourly", "spot_4h")) {
+    r <- .run(.stage(stats::setNames(list(flip), t)))
+    expect_equal(r$status, 1L, info = t)
+    expect_equal(r$violations$rule, "low_above_high", info = t)
+  }
+  line <- "perp_daily\tBTC\t2026-01-02\tlow_above_high\tplanted"
+  expect_equal(.run(.stage(list(perp_daily = flip)), .tsv(line))$status, 0L)
+})
+
+test_that("an intraday bar later than now is 1; the bar that opened just before now is not", {
+  for (t in c("perp_hourly", "perp_15m", "spot_4h")) {
+    r <- .run(.stage(stats::setNames(list(function(d) { d$time[4] <- .now + 60; d }), t)))
+    expect_equal(r$status, 1L, info = t)
+    expect_equal(r$violations$rule, "future_date", info = t)
+    r <- .run(.stage(stats::setNames(list(function(d) { d$time[4] <- .now - 60; d }), t)))
+    expect_equal(r$status, 0L, info = t)
+  }
 })
 
 test_that("1 outranks 3", {
@@ -177,6 +220,36 @@ test_that("withhold removes exactly the eight bar tables", {
   r <- hl_gate_withhold(dir, old_marker = file.path(dir, "absent.json"))   # no staged marker: not read
   expect_equal(r$status, 0L)
   expect_setequal(list.files(dir, recursive = TRUE), c(others, "raw/weekly/a.tar"))
+})
+
+test_that("withhold --keep copies the eight bar tables only, before removing them", {
+  dir <- .stage()
+  writeLines("x", file.path(dir, "perp_funding.parquet"))
+  keep <- file.path(withr::local_tempdir(), "full", "hyperliquid")
+  rc <- .gate_main(c("withhold", paste0("--dir=", dir), "--old-marker=absent.json",
+                     paste0("--keep=", keep)))
+  expect_equal(rc, 0L)
+  expect_setequal(list.files(keep), paste0(HL_GATE_BARS$table, ".parquet"))
+  expect_equal(list.files(dir), "perp_funding.parquet")
+})
+
+test_that("withhold removes nothing when the copy cannot be made", {
+  dir <- .stage()
+  blocked <- withr::local_tempfile()
+  writeLines("a file, not a folder", blocked)
+  r <- hl_gate_withhold(dir, "absent.json", keep = file.path(blocked, "hyperliquid"))
+  expect_equal(r$status, 3L)
+  expect_length(list.files(dir), 8L)
+})
+
+test_that("withhold rewrites the marker without rounding its numbers", {
+  dir <- .stage()
+  old <- .marker(withr::local_tempfile(fileext = ".json"), "perp_daily")
+  writeLines(paste0('{"format":"hl-seed-v1","tables":{"perp_daily":{"rows":1,"x":1.123456789},',
+                    '"perp_4h":{"rows":1}}}'), file.path(dir, "_seeded.json"))
+  expect_equal(hl_gate_withhold(dir, old)$status, 0L)
+  m <- jsonlite::fromJSON(file.path(dir, "_seeded.json"), simplifyVector = FALSE)
+  expect_equal(m$tables$perp_daily$x, 1.123456789, tolerance = 1e-12)
 })
 
 test_that("withhold drops from the staged marker only the bar tables this run added", {

@@ -9,12 +9,14 @@
 #   gate     --dir=D [--exceptions=F]
 #       Blocks. perp_daily goes through validate_perp_daily(); all eight bar tables go through
 #       Q2 (duplicate keys) and Q3 (bar consistency). A bar with volume_base exactly 0 is exempt
-#       from the two price-ORDER rules only. Rows listed in data/hl_quality_exceptions.tsv are
-#       skipped for the listed rule, and counted. NA price or volume rows are counted and
-#       printed, they do not block.
-#   withhold --dir=D --old-marker=F
-#       Removes the eight bar tables from the stage. A staged _seeded.json is kept, without the
-#       entries for bar tables that are not in the old marker F (added by this run).
+#       from the two price-ORDER rules against open and close only (not from low <= high). A row
+#       with NA in open, high, low, close or volume_base blocks (rule na_value), and so does a
+#       bar dated after today (daily) or timed after now (intraday), in UTC. Rows listed in
+#       data/hl_quality_exceptions.tsv are skipped for the listed rule, and counted.
+#   withhold --dir=D --old-marker=F [--keep=K]
+#       Removes the eight bar tables from the stage, after copying them to K when given. A
+#       staged _seeded.json is kept, without the entries for bar tables that are not in the old
+#       marker F (added by this run).
 #   report   --dir=D
 #       Never blocks: Q1 gaps, Q4 grains agree, Q6 zero-volume bars, Q9 freshness and the count
 #       of exempted untraded bars. The counts table also goes to $GITHUB_STEP_SUMMARY.
@@ -58,8 +60,9 @@ HL_GATE_BARS <- data.frame(
   stringsAsFactors = FALSE
 )
 HL_GATE_VALUE_COLS <- c("open", "high", "low", "close", "volume_base")
-HL_GATE_RULES <- c("low_above_open_or_close", "high_below_open_or_close", "low_not_positive",
-                   "volume_negative", "duplicate_key", "future_date")
+HL_GATE_RULES <- c("low_above_open_or_close", "high_below_open_or_close", "low_above_high",
+                   "low_not_positive", "volume_negative", "na_value", "duplicate_key",
+                   "future_date")
 HL_GATE_EXCEPTION_COLS <- c("table", "coin", "bar_time", "rule", "reason")
 HL_GATE_EXCEPTIONS <- c("data", "hl_quality_exceptions.tsv")
 HL_GATE_PRINT_MAX <- 200L   # violations listed in the log; the rest are counted
@@ -121,9 +124,10 @@ hl_gate_exceptions <- function(path) {
 .gate_key <- function(market, time) paste(market, time, sep = "\r")
 
 # One table. Returns list(violations, counts, undecided, other).
-hl_gate_table <- function(dir, table, exceptions, today) {
+hl_gate_table <- function(dir, table, exceptions, now) {
   grain <- .gate_grain(table)
   tcol <- if (grain == "1d") "date" else "time"
+  today <- as.Date(format(now, "%Y-%m-%d", tz = "UTC"))
   counts <- data.frame(table = table, rows = NA_integer_, exempted_untraded = NA_integer_,
                        na_rows = NA_integer_, excepted = NA_integer_, stringsAsFactors = FALSE)
   res <- function(violations = .gate_no_violations(), undecided = character(), other = character()) {
@@ -141,7 +145,8 @@ hl_gate_table <- function(dir, table, exceptions, today) {
   # perp_daily keeps them: validate_perp_daily() fails a missing key (a FAIL outranks).
   full <- d
   d <- d[!is.na(d$coin) & !is.na(d[[tcol]]), , drop = FALSE]
-  counts$na_rows <- sum(!stats::complete.cases(d[HL_GATE_VALUE_COLS]))
+  na_row <- which(!stats::complete.cases(d[HL_GATE_VALUE_COLS]))
+  counts$na_rows <- length(na_row)
 
   q2 <- hl_q2_duplicates(d, grain)
   q3 <- hl_q3_bar_consistency(d, grain, exempt_untraded = TRUE)
@@ -151,14 +156,18 @@ hl_gate_table <- function(dir, table, exceptions, today) {
     data.frame(table = table, market = det$market, time = hl_gate_time_key(det$time), rule = rule,
                stringsAsFactors = FALSE)
   }
-  future <- if (grain == "1d") which(d$date > today) else integer()
+  future <- if (grain == "1d") which(d$date > today) else which(d$time > now)
+  flagged <- function(i, rule) {
+    if (length(i) == 0L) return(NULL)
+    data.frame(table = table, market = d$coin[i], time = hl_gate_time_key(d[[tcol]][i]), rule = rule,
+               stringsAsFactors = FALSE)
+  }
   v <- dplyr::bind_rows(
     .gate_no_violations(),
     found(q3$details, q3$details$rule),
     found(q2$details, "duplicate_key"),
-    if (length(future) > 0L) data.frame(table = table, market = d$coin[future],
-                                        time = hl_gate_time_key(d$date[future]), rule = "future_date",
-                                        stringsAsFactors = FALSE))
+    flagged(na_row, "na_value"),
+    flagged(future, "future_date"))
   listed <- exceptions[exceptions$table == table, , drop = FALSE]
   is_listed <- paste(.gate_key(v$market, v$time), v$rule) %in%
     paste(.gate_key(listed$coin, listed$bar_time), listed$rule)
@@ -179,14 +188,14 @@ hl_gate_table <- function(dir, table, exceptions, today) {
   res(open, undecided, other)
 }
 
-hl_gate_run <- function(dir, exceptions_path, today = as.Date(format(Sys.time(), "%Y-%m-%d", tz = "UTC"))) {
+hl_gate_run <- function(dir, exceptions_path, now = Sys.time()) {
   ex <- tryCatch(hl_gate_exceptions(exceptions_path), error = function(e) e)
   if (inherits(ex, "error")) {
     return(list(status = 3L, violations = .gate_no_violations(), counts = NULL,
                 undecided = conditionMessage(ex), other = character()))
   }
   per <- lapply(HL_GATE_BARS$table, function(t) {
-    tryCatch(hl_gate_table(dir, t, ex, today), error = function(e) {
+    tryCatch(hl_gate_table(dir, t, ex, now), error = function(e) {
       list(violations = .gate_no_violations(), counts = NULL, other = character(),
            undecided = paste0(t, ": the checks could not run: ", conditionMessage(e)))
     })
@@ -202,7 +211,7 @@ hl_gate_run <- function(dir, exceptions_path, today = as.Date(format(Sys.time(),
 
 # ── withhold ────────────────────────────────────────────────────────
 # Nothing is removed unless everything needed to leave a consistent stage is readable.
-hl_gate_withhold <- function(dir, old_marker) {
+hl_gate_withhold <- function(dir, old_marker, keep = NA_character_) {
   out <- function(status, why = "", removed = character(), unlisted = character()) {
     list(status = status, why = why, removed = removed, unlisted = unlisted)
   }
@@ -224,11 +233,18 @@ hl_gate_withhold <- function(dir, old_marker) {
   }
   paths <- file.path(dir, paste0(HL_GATE_BARS$table, ".parquet"))
   here_now <- paths[file.exists(paths)]
+  if (!is.na(keep)) {
+    dir.create(keep, recursive = TRUE, showWarnings = FALSE)
+    if (!dir.exists(keep) || !all(file.copy(here_now, keep, overwrite = TRUE))) {
+      return(out(3L, paste("the bar tables could not be copied to", keep)))
+    }
+  }
   unlink(here_now)
   if (any(file.exists(paths))) return(out(3L, "a bar table could not be removed from the stage"))
   if (length(unlisted) > 0L) {
     marker$tables[unlisted] <- NULL
-    jsonlite::write_json(marker, staged_path, auto_unbox = TRUE, pretty = TRUE, na = "null", null = "null")
+    jsonlite::write_json(marker, staged_path, auto_unbox = TRUE, pretty = TRUE, na = "null", null = "null",
+                         digits = NA)
   }
   out(0L, removed = basename(here_now), unlisted = unlisted)
 }
@@ -320,9 +336,9 @@ hl_gate_markdown <- function(counts) {
 
 # ── Command line ────────────────────────────────────────────────────
 .gate_usage <- paste0("usage: hl_quality_gate.R gate --dir=D [--exceptions=F] | ",
-                      "withhold --dir=D --old-marker=F | report --dir=D")
+                      "withhold --dir=D --old-marker=F [--keep=K] | report --dir=D")
 .gate_required <- list(gate = "dir", withhold = c("dir", "old-marker"), report = "dir")
-.gate_optional <- list(gate = "exceptions")
+.gate_optional <- list(gate = "exceptions", withhold = "keep")
 
 .gate_main <- function(args = commandArgs(trailingOnly = TRUE), now = Sys.time()) {
   cmd <- if (length(args) > 0L) args[1] else ""
@@ -344,7 +360,7 @@ hl_gate_markdown <- function(counts) {
   if (cmd == "gate") {
     ex <- get("exceptions")
     if (is.na(ex)) ex <- do.call(.gate_find, as.list(HL_GATE_EXCEPTIONS))
-    r <- hl_gate_run(val[["dir"]], ex, today = as.Date(format(now, "%Y-%m-%d", tz = "UTC")))
+    r <- hl_gate_run(val[["dir"]], ex, now = now)
     if (!is.null(r$counts) && nrow(r$counts) > 0L) print(r$counts, row.names = FALSE)
     if (nrow(r$violations) > 0L) {
       cat("violations (table, market, time, rule):\n")
@@ -360,7 +376,7 @@ hl_gate_markdown <- function(counts) {
     return(r$status)
   }
   if (cmd == "withhold") {
-    r <- hl_gate_withhold(val[["dir"]], val[["old-marker"]])
+    r <- hl_gate_withhold(val[["dir"]], val[["old-marker"]], keep = get("keep"))
     if (r$status != 0L) {
       message("INDETERMINATE: ", r$why)
     } else {

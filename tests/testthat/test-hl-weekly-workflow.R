@@ -30,7 +30,7 @@ test_that("the job cannot overlap itself, stays inside the 6 hour limit and keep
   expect_lt(wf$jobs$weekly$timeout_minutes %||% wf$jobs$weekly$`timeout-minutes`, 360)
   art <- Filter(function(s) grepl("upload-artifact", s$uses %||% ""), wf$jobs$weekly$steps)[[1]]
   expect_identical(art$`if`, "always()")
-  expect_equal(art$with$`retention-days`, 14)
+  expect_equal(art$with$`retention-days`, 60)
   # (YAML 1.1 reads the key `on` as TRUE, so the triggers are checked in the text)
   expect_true(any(grepl("^\\s+- cron: '[^']+'$", .wf_lines())))
   expect_true(any(grepl("^\\s+workflow_dispatch:", .wf_lines())))
@@ -152,7 +152,7 @@ test_that("job conditions: backfill_5m runs only five-minute, trade_set_only onl
   dir.create(file.path(d, "bin")); dir.create(file.path(d, "hf_stage", "hyperliquid"), recursive = TRUE)
   writeLines("x", file.path(d, "hf_stage", "hyperliquid", "perp_daily.parquet"))
   fake <- file.path(d, "bin", "Rscript")
-  writeLines(c("#!/bin/sh", "echo \"$2\" >> calls",
+  writeLines(c("#!/bin/sh", "echo \"$2\" >> calls", "echo \"$*\" >> args",
                sprintf("if [ \"$2\" = gate ]; then exit %d; fi", gate_rc),
                sprintf("exit %d", withhold_rc)), fake)
   Sys.chmod(fake, "755")
@@ -162,7 +162,7 @@ test_that("job conditions: backfill_5m runs only five-minute, trade_set_only onl
                       GITHUB_OUTPUT = out)
   status <- withr::with_dir(d, suppressWarnings(system2("bash", c("-e", "step.sh"), stdout = FALSE, stderr = FALSE)))
   list(status = status, output = readLines(out), calls = readLines(file.path(d, "calls")),
-       copied = file.exists(file.path(d, "hl_stage_full", "hyperliquid", "perp_daily.parquet")))
+       args = readLines(file.path(d, "args")))
 }
 
 test_that("the gate runs after staging and before publishing, with a time limit and pointblank installed", {
@@ -173,7 +173,7 @@ test_that("the gate runs after staging and before publishing, with a time limit 
   expect_lt(at("hl_quality_gate.R report"), at("hf_upload_commit.sh"))
   gate <- .step("weekly", "hl_quality_gate.R gate")
   expect_identical(gate$id, "gate")
-  expect_equal(gate$`timeout-minutes`, 15)
+  expect_equal(gate$`timeout-minutes`, 30)
   expect_match(gate$run, "gate --dir=hf_stage/hyperliquid", fixed = TRUE)
   expect_match(gate$run, "withhold --dir=hf_stage/hyperliquid --old-marker=hl_old_marker.json", fixed = TRUE)
   rep <- .step("weekly", "hl_quality_gate.R report")
@@ -192,13 +192,13 @@ test_that("the download step saves the old marker before the gate step needs it"
 test_that("the gate step: pass publishes bars; fail or undecided withholds them and keeps a full copy", {
   ok <- .run_gate_step(0L)
   expect_equal(ok$status, 0L); expect_identical(ok$output, "bars=ok")
-  expect_identical(ok$calls, "gate"); expect_false(ok$copied)
+  expect_identical(ok$calls, "gate")
   for (rc in c(1L, 3L)) {
     r <- .run_gate_step(rc)
     expect_equal(r$status, 0L, info = rc)          # the job goes on: other tables still publish
     expect_identical(r$output, "bars=withheld")
     expect_identical(r$calls, c("gate", "withhold"))
-    expect_true(r$copied)
+    expect_match(r$args[2], "--keep=hl_stage_full/hyperliquid", fixed = TRUE)
   }
 })
 
@@ -230,6 +230,9 @@ test_that("bars-gate turns the run red when bars are withheld; trade-set does no
   expect_equal(run("ok"), 0L)
   expect_equal(run("withheld"), 1L)
   expect_equal(run(""), 1L)
+  msg <- grep("::error::", strsplit(step$run, "\n")[[1]], value = TRUE)
+  expect_match(msg, "until a fix or a line in data/hl_quality_exceptions.tsv is merged", fixed = TRUE)
+  expect_match(msg, "15-minute history starts to be lost after about six weekly runs", fixed = TRUE)
   expect_false("bars-gate" %in% unlist(wf$jobs$`trade-set`$needs))
 })
 

@@ -176,17 +176,19 @@ hl_q2_duplicates <- function(bars, grain) {
 }
 
 # -- Q3: bar consistency ------------------------------------------------------------
-# low <= min(open, close); high >= max(open, close); low > 0; volume_base >= 0.
+# low <= min(open, close); high >= max(open, close); low <= high; low > 0;
+# volume_base >= 0.
 # FAIL: an impossible bar (listed by rule). INDETERMINATE: a rule that cannot be
 # evaluated for a bar (a price or volume is NA) and no bar already impossible.
 # `exempt_untraded`: a bar with volume_base exactly 0 (not NA) is not judged by the two
-# price-ORDER rules; low > 0 and volume >= 0 still apply. per_market$n_exempted counts the
+# price-ORDER rules against open and close; low <= high, low > 0 and volume >= 0 still apply. per_market$n_exempted counts the
 # bars that broke an order rule and were let through.
 hl_q3_bar_consistency <- function(bars, grain, exempt_untraded = FALSE) {
   d <- hl_q_prepare(bars, grain, c("open", "high", "low", "close", "volume_base"))
   rules <- list(
     low_above_open_or_close = d$low > pmin(d$open, d$close),
     high_below_open_or_close = d$high < pmax(d$open, d$close),
+    low_above_high = d$low > d$high,
     low_not_positive = d$low <= 0,
     volume_negative = d$volume_base < 0
   )

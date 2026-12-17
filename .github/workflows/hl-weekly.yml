@@ -215,11 +215,12 @@ jobs:
       # Quality gate on the files that ship (#870, #1099). Exit 0: everything publishes. Any
       # other exit (1 a bar breaks a rule, 3 could not decide, or a crash): the eight bar
       # tables are withheld, the rest still publishes, and the bars-gate job fails the run.
-      # hl_stage_full keeps the whole stage for the artifact. If `withhold` fails, this step
-      # fails and nothing is published.
+      # `withhold` copies the withheld bar tables to hl_stage_full for the report and the
+      # artifact. If `withhold` fails, or this step TIMES OUT, the job fails and NOTHING is
+      # published, not only the bar tables.
       - name: Quality gate, bar tables
         id: gate
-        timeout-minutes: 15
+        timeout-minutes: 30
         run: |
           rc=0
           Rscript scripts/hl_quality_gate.R gate --dir=hf_stage/hyperliquid || rc=$?
@@ -228,11 +229,10 @@ jobs:
             exit 0
           fi
           echo "::error::quality gate exit $rc: the bar tables are withheld from this publish."
-          cp -a hf_stage hl_stage_full
-          Rscript scripts/hl_quality_gate.R withhold --dir=hf_stage/hyperliquid --old-marker=hl_old_marker.json
+          Rscript scripts/hl_quality_gate.R withhold --dir=hf_stage/hyperliquid --old-marker=hl_old_marker.json --keep=hl_stage_full/hyperliquid
           echo "bars=withheld" >> "$GITHUB_OUTPUT"
 
-      # Never blocks. In a withheld week it reads the full copy, so the report still sees the bars.
+      # Never blocks. In a withheld week it reads the kept copy, so the report still sees the bars.
       - name: Quality report
         continue-on-error: true
         timeout-minutes: 15
@@ -248,7 +248,7 @@ jobs:
         run: |
           bash scripts/hf_upload_commit.sh hf_stage "data: hyperliquid weekly history $(date -u +%Y-%m-%d) (Refs #1088)"
 
-      # A recovery copy of what was staged (public data only), kept 14 days, whatever happened.
+      # A recovery copy of what was staged (public data only), kept 60 days, whatever happened.
       - name: Keep the staged files as an artifact
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -258,7 +258,7 @@ jobs:
           path: |
             hf_stage
             hl_stage_full
-          retention-days: 14
+          retention-days: 60
           if-no-files-found: ignore
 
   # Turns the run red when the quality gate withheld the bar tables. Its own job: the rest of
@@ -274,7 +274,7 @@ jobs:
           BARS: ${{ needs.weekly.outputs.bars }}
         run: |
           if [ "$BARS" != "ok" ]; then
-            echo "::error::the bar tables were not published this week (quality gate): see the weekly job."
+            echo "::error::the bar tables were not published this week (quality gate): see the weekly job. They stay held until a fix or a line in data/hl_quality_exceptions.tsv is merged; 15-minute history starts to be lost after about six weekly runs."
             exit 1
           fi
           echo "bar tables published"

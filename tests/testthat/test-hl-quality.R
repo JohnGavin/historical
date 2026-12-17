@@ -108,8 +108,10 @@ test_that("Q3: an NA price is undecided, but an impossible bar elsewhere still f
 })
 
 test_that("Q3: exempt_untraded skips only the price-order rules on volume-0 bars, and counts them", {
-  d <- .bars(n = 4); d$low[2] <- 1.5; d$volume_base[2] <- 0
+  d <- .bars(n = 4); d$low[2] <- 1.5; d$high[2] <- 2; d$volume_base[2] <- 0
   expect_equal(hl_q3_bar_consistency(d, "1h")$status, "FAIL")          # default: unchanged
+  x <- d; x$high[2] <- 1                                               # low > high is never exempt
+  expect_equal(hl_q3_bar_consistency(x, "1h", exempt_untraded = TRUE)$details$rule, "low_above_high")
   r <- hl_q3_bar_consistency(d, "1h", exempt_untraded = TRUE)
   expect_equal(r$status, "PASS")
   expect_equal(r$per_market$n_exempted, 1L)
