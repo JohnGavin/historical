@@ -274,6 +274,19 @@ test_that("a missing input is downloaded from Hugging Face (the trade-set-only r
   expect_identical(r$status, 0L)
 })
 
+# A week in which the quality gate withholds the bar tables (Refs #870): perp_markets is newer
+# than perp_daily.
+test_that("a perp_markets newer than perp_daily adds no market without bars and does not fail", {
+  fx <- .ts_fixture()
+  newer <- .ts_markets(c(.ts_vols(), NEWLISTING = 9999), delisted = "A01")
+  arrow::write_parquet(newer, file.path(fx$dir, "perp_markets.parquet"))
+  r <- hl_ts_write(.hf_folder_client(fx$remote), fx$dir, fx$stage, .now())
+  expect_identical(r$status, 0L)
+  expect_false("NEWLISTING" %in% r$members$coin)
+  expect_false("A01" %in% r$members$coin)          # the delisting flag does apply
+  expect_setequal(r$members$coin, c(sprintf("A%02d", 2:11), .legs))
+})
+
 test_that("the set's own invariants are checked (red when broken)", {
   m <- data.frame(coin = c("a", "a"), stringsAsFactors = FALSE)
   expect_match(hl_ts_check(m, legs = character()), "listed twice")

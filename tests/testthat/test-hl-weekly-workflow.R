@@ -138,6 +138,101 @@ test_that("job conditions: backfill_5m runs only five-minute, trade_set_only onl
   expect_false(ev(t, Fa, Fa, Fa, "failure"))
 })
 
+# ── Quality gate (Refs #870, #1099) ──────────────────────────────────────────
+
+.step <- function(job, pat) {
+  steps <- .wf()$jobs[[job]]$steps
+  steps[[grep(pat, .runs_of(job), fixed = TRUE)[1]]]
+}
+
+# Runs a step's shell script the way Actions does (bash -e), with a fake Rscript on PATH that
+# exits `gate_rc` for `gate` and `withhold_rc` for `withhold`. Returns status and GITHUB_OUTPUT.
+.run_gate_step <- function(gate_rc, withhold_rc = 0L) {
+  d <- withr::local_tempdir(.local_envir = parent.frame())
+  dir.create(file.path(d, "bin")); dir.create(file.path(d, "hf_stage", "hyperliquid"), recursive = TRUE)
+  writeLines("x", file.path(d, "hf_stage", "hyperliquid", "perp_daily.parquet"))
+  fake <- file.path(d, "bin", "Rscript")
+  writeLines(c("#!/bin/sh", "echo \"$2\" >> calls",
+               sprintf("if [ \"$2\" = gate ]; then exit %d; fi", gate_rc),
+               sprintf("exit %d", withhold_rc)), fake)
+  Sys.chmod(fake, "755")
+  writeLines(.step("weekly", "hl_quality_gate.R gate")$run, file.path(d, "step.sh"))
+  out <- file.path(d, "output"); file.create(out)
+  withr::local_envvar(PATH = paste(file.path(d, "bin"), Sys.getenv("PATH"), sep = ":"),
+                      GITHUB_OUTPUT = out)
+  status <- withr::with_dir(d, suppressWarnings(system2("bash", c("-e", "step.sh"), stdout = FALSE, stderr = FALSE)))
+  list(status = status, output = readLines(out), calls = readLines(file.path(d, "calls")),
+       copied = file.exists(file.path(d, "hl_stage_full", "hyperliquid", "perp_daily.parquet")))
+}
+
+test_that("the gate runs after staging and before publishing, with a time limit and pointblank installed", {
+  runs <- .runs_of("weekly")
+  at <- function(pat) grep(pat, runs, fixed = TRUE)[1]
+  expect_lt(at("hl_history_guard.R pack"), at("hl_quality_gate.R gate"))
+  expect_lt(at("hl_quality_gate.R gate"), at("hl_quality_gate.R report"))
+  expect_lt(at("hl_quality_gate.R report"), at("hf_upload_commit.sh"))
+  gate <- .step("weekly", "hl_quality_gate.R gate")
+  expect_identical(gate$id, "gate")
+  expect_equal(gate$`timeout-minutes`, 15)
+  expect_match(gate$run, "gate --dir=hf_stage/hyperliquid", fixed = TRUE)
+  expect_match(gate$run, "withhold --dir=hf_stage/hyperliquid --old-marker=hl_old_marker.json", fixed = TRUE)
+  rep <- .step("weekly", "hl_quality_gate.R report")
+  expect_true(isTRUE(rep$`continue-on-error`))
+  expect_equal(rep$`timeout-minutes`, 15)
+  expect_match(.step("weekly", "install.packages")$run, "\"pointblank\"", fixed = TRUE)
+})
+
+test_that("the download step saves the old marker before the gate step needs it", {
+  runs <- .runs_of("weekly")
+  dl <- grep("hl_history_guard.R download", runs, fixed = TRUE)[1]
+  expect_match(runs[dl], "--marker-out=hl_old_marker.json", fixed = TRUE)
+  expect_lt(dl, grep("hl_quality_gate.R gate", runs, fixed = TRUE)[1])
+})
+
+test_that("the gate step: pass publishes bars; fail or undecided withholds them and keeps a full copy", {
+  ok <- .run_gate_step(0L)
+  expect_equal(ok$status, 0L); expect_identical(ok$output, "bars=ok")
+  expect_identical(ok$calls, "gate"); expect_false(ok$copied)
+  for (rc in c(1L, 3L)) {
+    r <- .run_gate_step(rc)
+    expect_equal(r$status, 0L, info = rc)          # the job goes on: other tables still publish
+    expect_identical(r$output, "bars=withheld")
+    expect_identical(r$calls, c("gate", "withhold"))
+    expect_true(r$copied)
+  }
+})
+
+test_that("if withhold itself fails, the gate step fails, so nothing is published", {
+  r <- .run_gate_step(1L, withhold_rc = 3L)
+  expect_false(r$status == 0L)
+  expect_false("bars=ok" %in% r$output)
+})
+
+test_that("the artifact keeps the staged files and the full copy of a withheld week", {
+  art <- Filter(function(s) grepl("upload-artifact", s$uses %||% ""), .wf()$jobs$weekly$steps)[[1]]
+  expect_setequal(strsplit(trimws(art$with$path), "\n")[[1]], c("hf_stage", "hl_stage_full"))
+})
+
+test_that("bars-gate turns the run red when bars are withheld; trade-set does not depend on it", {
+  wf <- .wf()
+  expect_identical(wf$jobs$weekly$outputs$bars, "${{ steps.gate.outputs.bars }}")
+  job <- wf$jobs$`bars-gate`
+  expect_identical(job$needs, "weekly")
+  expect_null(job$`if`)                                    # skipped when weekly is skipped
+  step <- job$steps[[1]]
+  expect_identical(step$env$BARS, "${{ needs.weekly.outputs.bars }}")
+  run <- function(v) {
+    f <- withr::local_tempfile()
+    writeLines(step$run, f)
+    withr::local_envvar(BARS = v)
+    system2("bash", c("-e", f), stdout = FALSE, stderr = FALSE)
+  }
+  expect_equal(run("ok"), 0L)
+  expect_equal(run("withheld"), 1L)
+  expect_equal(run(""), 1L)
+  expect_false("bars-gate" %in% unlist(wf$jobs$`trade-set`$needs))
+})
+
 test_that("the trade-set job writes from the published tables, after them, before publishing", {
   runs <- .runs_of("trade-set")
   expect_match(runs[grep("hl_trade_set.R write", runs)[1]], "hl_trade_set.R write --dir=hl_in --stage=hf_stage", fixed = TRUE)

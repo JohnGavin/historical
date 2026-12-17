@@ -35,6 +35,18 @@ test_that("each OHLC ordering break fails", {
   expect_error(validate_perp_daily(d, today = today), class = "perp_daily_invalid")
   d <- good(); d$low[2] <- 11.5        # low above close only
   d$open[2] <- 12; d$close[2] <- 11
+  d$volume_base[2] <- 5                # a traded bar (an untraded one is exempt)
+  expect_error(validate_perp_daily(d, today = today), class = "perp_daily_invalid")
+})
+
+test_that("an untraded bar (volume exactly 0) is exempt from the price-order rules only", {
+  d <- good(); d$high[2] <- 8; d$low[2] <- 11.5      # row 2 has volume 0
+  expect_no_error(validate_perp_daily(d, today = today))
+  d$volume_base <- 0; d$high[1] <- 8                 # every bar untraded
+  expect_no_error(validate_perp_daily(d, today = today))
+  d$volume_base[1] <- NA                             # NA volume is not exempt
+  expect_error(validate_perp_daily(d, today = today), class = "perp_daily_invalid")
+  d <- good(); d$high[2] <- 8; d$date[2] <- today + 1L    # other rules still apply
   expect_error(validate_perp_daily(d, today = today), class = "perp_daily_invalid")
 })
 

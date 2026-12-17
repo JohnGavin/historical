@@ -176,6 +176,21 @@ test_that("download returns 0 only with the marker and every expected table", {
   expect_setequal(sub("[.]parquet$", "", list.files(dir)), .required())
 })
 
+test_that("download --marker-out keeps a readable copy of the marker that was on Hugging Face", {
+  out <- file.path(withr::local_tempdir(), "hl_old_marker.json")
+  dir <- withr::local_tempdir()
+  invisible(capture.output(r <- suppressMessages(.hist_main(
+    c("download", paste0("--dir=", dir), paste0("--marker-out=", out)), client = .remote_with_seed()))))
+  expect_equal(r, 0L)
+  m <- jsonlite::fromJSON(out, simplifyVector = FALSE)
+  expect_setequal(names(m$tables), .required())
+  # without the argument it still works; an empty value is a usage error
+  invisible(capture.output(r2 <- suppressMessages(.hist_main(
+    c("download", paste0("--dir=", dir)), client = .remote_with_seed()))))
+  expect_equal(r2, 0L)
+  expect_equal(suppressMessages(.hist_main(c("download", paste0("--dir=", dir), "--marker-out="))), 2L)
+})
+
 test_that("FALSIFIED: no marker, a missing table, a truncated table or fewer rows than seeded is exit 3", {
   # no marker: the job refuses to run before the seed
   remote <- withr::local_tempdir(); .put_all(file.path(remote, "hyperliquid"))
