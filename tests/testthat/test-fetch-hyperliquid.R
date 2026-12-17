@@ -1516,13 +1516,18 @@ test_that("an empty reply: a zero-volume spot pair is 'no bars in window' and co
     expect_true(paste0(":", coin) %in% r$failed$item, info = coin)
     expect_match(r$failed$reason[r$failed$item == paste0(":", coin)], "empty candle reply")
   }
-  # a `null` reply is still a failure, for a zero-volume pair too
-  nul <- .spy_post(list(candleSnapshot = function(body) {
-    if (body$req$coin == "@3") NULL else .any_bars(body)
+  # a `null` reply is an error, not "no bars": for a zero-volume pair it is a counted skip
+  # (below the cap), for a traded pair it is a failure
+  nul <- function(coin) .spy_post(list(candleSnapshot = function(body) {
+    if (body$req$coin == coin) NULL else .any_bars(body)
   }))
-  r <- .run(nul$post, withr::local_tempdir(), coins = c("@3", "BTC"))
-  expect_true(":@3" %in% r$failed$item)
+  r <- .run(nul("@3")$post, withr::local_tempdir(), coins = c("@3", "BTC"))
+  expect_equal(r$n_spot_idle_failed, 1L)
+  expect_equal(nrow(r$failed), 0L)
   expect_equal(r$n_spot_no_bars, 0L)
+  r1 <- .run(nul("@1")$post, withr::local_tempdir(), coins = c("@1", "BTC"))
+  expect_true(":@1" %in% r1$failed$item)
+  expect_equal(r1$n_spot_no_bars, 0L)
 })
 
 test_that("--perp=false fetches spot pairs only: no perp candles, no funding, no open interest, no perp files", {
@@ -1555,4 +1560,203 @@ test_that("a rerun over the stored tables changes no stored value (idempotent)",
   second <- lapply(c("spot_daily", "spot_hourly", "perp_daily"), function(f)
     as.data.frame(arrow::read_parquet(file.path(out, paste0(f, ".parquet")))))
   expect_equal(second, first)
+})
+
+# ── A failed idle spot pair is a counted skip, up to a cap (Refs #1099, #870) ───
+# An idle pair (no 24 h volume) whose fetch fails for a determinate reason must not stop the
+# whole weekly publish. Perps, traded spot pairs and rate limiting keep their old behaviour.
+
+# The mock plus `idle` extra zero-volume spot pairs ("@101", "@102", ...) listed in spotMeta and
+# in the spot contexts. `fail` names the coins whose candle request raises `err()`; every other
+# candle request is answered like the plain mock. A `spy` environment records the coins asked.
+.idle_coins <- function(n) if (n == 0L) character() else paste0("@", 100L + seq_len(n))
+.idle_post <- function(idle = 0L, fail = character(), err = function() hl_unavailable("HTTP 404"),
+                       asked = NULL) {
+  coins <- .idle_coins(idle)
+  meta <- .spot_meta_run
+  meta$universe <- c(meta$universe, lapply(seq_len(idle), function(k) {
+    list(tokens = list(3L, 0L), name = coins[k], index = 100L + k, isCanonical = FALSE)
+  }))
+  ctx <- .spot_ctx
+  ctx[[2]] <- c(ctx[[2]], lapply(coins, function(cn) {
+    list(coin = cn, dayNtlVlm = "0.0", markPx = "1.0", midPx = NULL, dayBaseVlm = "0.0")
+  }))
+  base <- .mock_post(list(
+    spotMeta = function(body) meta,
+    spotMetaAndAssetCtxs = function(body) ctx,
+    candleSnapshot = function(body) {
+      if (!is.null(asked)) asked$coins <- c(asked$coins, body$req$coin)
+      if (body$req$coin %in% fail) err()
+      .candles                                   # whatever the start: these tests look at status, not rows
+    }
+  ))
+  base
+}
+.idle_run <- function(post, out, coins, ...) {
+  .run(post, out, coins = coins, intervals = "1d", funding = FALSE, ...)
+}
+.rate_limited <- function() cli::cli_abort("HTTP 429", class = c("hl_rate_limited", "hl_source_unavailable"))
+
+test_that("an idle spot pair that fails is a counted skip: status 0, stored rows unchanged, others written", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  out <- withr::local_tempdir()
+  .write_stored(out, "1d", "@3", "2026-11-10")
+  before <- as.data.frame(arrow::read_parquet(hl_bars_path(out, "spot", "1d")))
+  res <- .idle_run(.idle_post(fail = "@3"), out, c("BTC", "@1", "@3"), start = .late_start)
+  expect_equal(res$status, 0L)
+  expect_equal(res$n_spot_idle_failed, 1L)
+  expect_equal(res$spot_idle_failed$item, ":@3")
+  expect_match(res$spot_idle_failed$reason, "HTTP 404", fixed = TRUE)
+  expect_equal(nrow(res$failed), 0L)
+  expect_equal(res$n_failed, 0L)
+  expect_equal(res$n_not_attempted, 0L)
+  expect_true(":@3" %in% res$skipped)
+  expect_equal(res$n_done, 2L)
+  spot <- as.data.frame(arrow::read_parquet(hl_bars_path(out, "spot", "1d")))
+  expect_equal(spot[spot$coin == "@3", c("dex", "coin", "date")], before[before$coin == "@3", c("dex", "coin", "date")],
+               ignore_attr = TRUE)
+  expect_true("@1" %in% spot$coin)
+  expect_true("BTC" %in% arrow::read_parquet(hl_bars_path(out, "perp", "1d"))$coin)
+})
+
+test_that("with the cap at 0 the same failure is status 1 (the cap, not the skip, decides)", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  res <- .idle_run(.idle_post(fail = "@3"), withr::local_tempdir(), c("BTC", "@1", "@3"),
+                   max_idle_spot_failed = 0L)
+  expect_equal(res$status, 1L)
+  expect_equal(res$failed$item, ":@3")
+  expect_equal(res$n_spot_idle_failed, 0L)
+  expect_equal(res$n_not_attempted, 0L)
+})
+
+test_that("the same error on a TRADED spot pair is still status 1", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  res <- .idle_run(.idle_post(fail = "@1"), withr::local_tempdir(), c("BTC", "@1", "@3"))
+  expect_equal(res$status, 1L)
+  expect_equal(res$failed$item, ":@1")
+  expect_equal(res$n_spot_idle_failed, 0L)
+})
+
+test_that("the same error on a perp is still status 1", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  res <- .idle_run(.idle_post(fail = "BTC"), withr::local_tempdir(), c("BTC", "@1", "@3"))
+  expect_equal(res$status, 1L)
+  expect_equal(res$failed$item, ":BTC")
+  expect_equal(res$n_spot_idle_failed, 0L)
+})
+
+test_that("an idle spot pair that is rate limited stays INDETERMINATE (3) and feeds the streak", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  idle <- c("@3", .idle_coins(2L))
+  res <- .idle_run(.idle_post(idle = 2L, fail = idle, err = .rate_limited), withr::local_tempdir(),
+                   idle, max_rate_limited = 2L)
+  expect_equal(res$status, 3L)
+  expect_equal(nrow(res$failed), 2L)              # two rate-limited failures ...
+  expect_equal(res$n_not_attempted, 1L)           # ... stopped the run before the third pair
+  expect_true(all(res$failed$item %in% paste0(":", idle)))
+})
+
+test_that("six idle failures with the cap at 5 are all failures: status 1, all six listed", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  idle <- .idle_coins(6L)
+  res <- .idle_run(.idle_post(idle = 6L, fail = idle), withr::local_tempdir(), c("BTC", idle))
+  expect_equal(res$status, 1L)
+  expect_setequal(res$failed$item, paste0(":", idle))
+  expect_equal(res$n_spot_idle_failed, 0L)
+  expect_equal(res$n_not_attempted, 0L)
+})
+
+test_that("exactly 5 idle failures with the cap at 5 are skips: status 0, count 5", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  idle <- .idle_coins(5L)
+  res <- .idle_run(.idle_post(idle = 5L, fail = idle), withr::local_tempdir(), c("BTC", idle))
+  expect_equal(res$status, 0L)
+  expect_equal(res$n_spot_idle_failed, 5L)
+  expect_equal(nrow(res$failed), 0L)
+  expect_equal(res$n_not_attempted, 0L)
+})
+
+test_that("when nothing succeeds, idle failures are failures: the all-unavailable INDETERMINATE result is unchanged", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  idle <- c("@3", .idle_coins(2L))                # between 1 and 5 idle pairs and no other market
+  res <- .idle_run(.idle_post(idle = 2L, fail = idle), withr::local_tempdir(), idle)
+  expect_equal(res$status, 3L)
+  expect_match(res$reason, "every request failed: source unavailable", fixed = TRUE)
+  expect_setequal(res$failed$item, paste0(":", idle))
+})
+
+test_that("an idle pair with no context row (traded_24h NA) counts as idle", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  post <- .idle_post(idle = 1L, fail = "@101")
+  no_ctx <- function(body) {
+    r <- post(body)
+    if (body$type == "spotMetaAndAssetCtxs") {
+      r[[2]] <- Filter(function(x) x$coin != "@101", r[[2]])
+    }
+    r
+  }
+  res <- .idle_run(no_ctx, withr::local_tempdir(), c("BTC", "@1", "@101"))
+  expect_equal(res$status, 0L)
+  expect_equal(res$n_spot_idle_failed, 1L)
+})
+
+test_that("a skipped idle pair is refetched next run from its own last stored bar (no hole)", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  out <- withr::local_tempdir()
+  .write_stored(out, "1d", "@3", "2026-11-10")
+  r1 <- .idle_run(.idle_post(fail = "@3"), out, c("BTC", "@1", "@3"), start = .late_start)
+  expect_equal(r1$n_spot_idle_failed, 1L)
+  spy <- .spy_post(list(candleSnapshot = .any_bars))
+  r2 <- .idle_run(spy$post, out, c("BTC", "@1", "@3"), start = .late_start)
+  expect_equal(r2$status, 0L)
+  expect_equal(.start_of(spy, "@3", "1d"), .ms_of("2026-11-10"))
+})
+
+test_that("--resume after a run that ended non-zero requests the skipped idle pair again", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  out <- withr::local_tempdir()
+  # run 1: the idle pair is skipped, and a perp fails, so the status is 1 and the progress file stays
+  r1 <- .idle_run(.idle_post(fail = c("@3", "BTC")), out, c("BTC", "@1", "@3"))
+  expect_equal(r1$status, 1L)
+  expect_equal(r1$n_spot_idle_failed, 1L)
+  expect_false(":@3" %in% readLines(file.path(out, "hl_progress.txt")))
+  asked <- new.env(); asked$coins <- character()
+  r2 <- .idle_run(.idle_post(asked = asked), out, c("BTC", "@1", "@3"), resume = TRUE)
+  expect_equal(r2$status, 0L)
+  expect_setequal(unique(asked$coins), c("BTC", "@3"))     # @1 was done; the skipped pair is not
+})
+
+test_that("on GitHub Actions a skip emits one ::warning:: line naming the count and the pair; elsewhere none", {
+  out_file <- withr::local_tempfile()
+  withr::local_envvar(GITHUB_ACTIONS = "true", GITHUB_OUTPUT = out_file)
+  printed <- capture.output(res <- .idle_run(.idle_post(fail = "@3"), withr::local_tempdir(), c("BTC", "@1", "@3")))
+  expect_equal(res$n_spot_idle_failed, 1L)
+  warn <- grep("^::warning::", printed, value = TRUE)
+  expect_length(warn, 1L)
+  expect_match(warn, "1 idle spot pair(s) failed", fixed = TRUE)
+  expect_match(warn, ":@3", fixed = TRUE)
+  withr::local_envvar(GITHUB_ACTIONS = NA)
+  printed2 <- capture.output(.idle_run(.idle_post(fail = "@3"), withr::local_tempdir(), c("BTC", "@1", "@3")))
+  expect_length(grep("^::warning::", printed2), 0L)
+  withr::local_envvar(GITHUB_ACTIONS = "true")
+  printed3 <- capture.output(.idle_run(.idle_post(), withr::local_tempdir(), c("BTC", "@1", "@3")))
+  expect_length(grep("^::warning::", printed3), 0L)         # a clean run is quiet
+})
+
+test_that("hl_write_idle_output writes spot_idle_failed=<N> (0 on a clean run) and is a no-op without a path or a count", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  f <- withr::local_tempfile()
+  skipped_run <- .idle_run(.idle_post(fail = "@3"), withr::local_tempdir(), c("BTC", "@1", "@3"))
+  expect_true(hl_write_idle_output(skipped_run, f))
+  expect_identical(readLines(f), "spot_idle_failed=1")
+  g <- withr::local_tempfile()
+  clean_run <- .idle_run(.idle_post(), withr::local_tempdir(), c("BTC", "@1", "@3"))
+  expect_true(hl_write_idle_output(clean_run, g))
+  expect_identical(readLines(g), "spot_idle_failed=0")
+  hl_write_idle_output(skipped_run, g)                         # appends, never overwrites
+  expect_identical(readLines(g), c("spot_idle_failed=0", "spot_idle_failed=1"))
+  h <- withr::local_tempfile()
+  expect_false(hl_write_idle_output(skipped_run, ""))
+  expect_false(hl_write_idle_output(list(status = 3L), h))     # an early INDETERMINATE return has no count
+  expect_false(file.exists(h))
 })

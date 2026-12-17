@@ -79,6 +79,16 @@
 #                               the window" and is counted (n_spot_no_bars); an empty reply from a
 #                               pair that traded in the last 24 h, or from a live perp, is
 #                               INDETERMINATE.
+#                               A fetch that FAILS (determinate error, not rate limiting) for an
+#                               idle pair (no 24 h volume) is a counted skip, at most 5 per run
+#                               and only when another market succeeded: exit status unaffected,
+#                               a warning names the pair, its stored rows are unchanged and the
+#                               next run refetches it from its last stored bar. Over 5, or with
+#                               nothing done, they are failures (exit 1). Perps and traded spot
+#                               pairs are unchanged: any failure is exit 1. On GitHub Actions the
+#                               count is written to $GITHUB_OUTPUT as spot_idle_failed=<N>, and
+#                               the bars-gate job of hl-weekly.yml turns the run red after the
+#                               publish when it is above 0.
 #   perp_funding_daily.parquet  upsert on (dex, coin, date); sum of hourly
 #                               fundingRate + n_hours (partial days visible)
 #   perp_funding.parquet        RAW funding rows keyed (dex, coin, time_ms):
@@ -1178,6 +1188,13 @@ hl_fmt_hms <- function(s) {
 # `max_rate_limited` consecutive rate-limited markets (the run stops; the rest
 # is counted in n_not_attempted). Successes are still written. Other per-market
 # failures are isolated and give status 1.
+# One exception (#1099): an IDLE spot pair (traded_24h not TRUE) whose fetch fails for a
+# determinate reason (not rate limited, not an empty reply) is a counted skip, at most
+# `max_idle_spot_failed` of them and only if some market succeeded: status is unaffected, the
+# pair's stored rows are unchanged, and the next run refetches it from its own last stored
+# bar. Over the cap, or with nothing done, they are failures like any other. The count is
+# returned as n_spot_idle_failed (and the pairs as spot_idle_failed); the weekly workflow
+# turns the run red after publishing when it is above 0.
 #
 # Writes are INCREMENTAL: every `batch` completed markets (and on exit, also on
 # an interrupt) the buffered rows are upserted and the markets are recorded in
@@ -1192,7 +1209,7 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
                    intervals = HL_DEFAULT_INTERVALS, spot = TRUE, perp = TRUE,
                    funding = TRUE, resume = FALSE, batch = HL_FLUSH_BATCH,
                    max_markets = NULL, max_rate_limited = 3L, dexes = NULL,
-                   coins = NULL, seed = NULL) {
+                   coins = NULL, seed = NULL, max_idle_spot_failed = 5L) {
   invisible(lapply(intervals, hl_check_interval))
   if (!isTRUE(spot) && !isTRUE(perp)) {
     hl_bad_arg("spot/perp", "at least one of spot and perp must be TRUE")
@@ -1292,6 +1309,7 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
   n_ok <- 0L; n_dropped <- 0L; cap_rows <- list()
   n_rl_streak <- 0L; aborted_rl <- FALSE; n_premium_nan <- 0L
   aborted_offline <- FALSE
+  idle_spot_failed <- list()
   attempted <- character()
   for (j in seq_along(todo)) {
     i <- todo[j]
@@ -1355,12 +1373,26 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
     attempted <- c(attempted, key)
     if (inherits(r, "error")) {
       rl <- inherits(r, "hl_rate_limited")
-      failed[[key]] <- list(reason = conditionMessage(r),
-                            unavailable = inherits(r, "hl_source_unavailable"),
-                            indeterminate = inherits(r, "hl_empty_reply") || rl)
-      n_rl_streak <- if (rl) n_rl_streak + 1L else 0L
-      outcome <- "FAILED"
-      cli::cli_alert_danger("{key}: FAILED ({conditionMessage(r)})")
+      entry <- list(reason = conditionMessage(r),
+                    unavailable = inherits(r, "hl_source_unavailable"),
+                    indeterminate = inherits(r, "hl_empty_reply") || rl)
+      # An IDLE spot pair (no 24 h volume, or no context row at all: traded_24h NA counts as
+      # idle, as in the empty-reply rule above) that fails for a determinate reason is left
+      # out of this run, counted, and refetched next run from its own last stored bar. A
+      # rate-limited or empty-reply error never qualifies. After the loop the cap decides.
+      idle_spot <- itype == "spot" && !isTRUE(markets$traded_24h[i]) && !rl &&
+        !inherits(r, "hl_empty_reply")
+      if (idle_spot) {
+        idle_spot_failed[[key]] <- entry
+        n_rl_streak <- 0L
+        outcome <- "idle spot pair left out"
+        cli::cli_alert_warning("{key}: idle spot pair FAILED and is left out of this run ({conditionMessage(r)})")
+      } else {
+        failed[[key]] <- entry
+        n_rl_streak <- if (rl) n_rl_streak + 1L else 0L
+        outcome <- "FAILED"
+        cli::cli_alert_danger("{key}: FAILED ({conditionMessage(r)})")
+      }
     } else {
       n_rl_streak <- 0L
       for (itv in names(r$bars)) {
@@ -1392,10 +1424,31 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
     }
   }
   flush()
+  # Idle spot failures stay counted skips only up to the cap and only when something else
+  # succeeded: over the cap, or with nothing done (a broken source looks the same for every
+  # pair), they join `failed` and today's status logic applies. Done before n_failed and the
+  # all-unavailable test below, so both see the moved markets.
+  if (length(idle_spot_failed) > max_idle_spot_failed || n_ok == 0L) {
+    for (k in names(idle_spot_failed)) failed[[k]] <- idle_spot_failed[[k]]
+    idle_spot_failed <- list()
+  }
+  n_spot_idle_failed <- length(idle_spot_failed)
+  spot_idle_df <- data.frame(
+    item = as.character(names(idle_spot_failed)),
+    reason = as.character(vapply(idle_spot_failed, `[[`, character(1), "reason")),
+    stringsAsFactors = FALSE
+  )
   n_failed <- length(failed)
-  n_not_attempted <- length(todo) - n_ok - n_failed
+  n_not_attempted <- length(todo) - n_ok - n_failed - n_spot_idle_failed
   message(sprintf("Markets: %d done, %d skipped as already done, %d failed, %d not attempted",
                   n_ok, n_skipped, n_failed, n_not_attempted))
+  if (n_spot_idle_failed > 0L) {
+    cli::cli_alert_warning("{n_spot_idle_failed} idle spot pair{?s} failed and w{?as/ere} left out; their stored rows are unchanged and the next run refetches them from their last stored bar")
+    if (identical(Sys.getenv("GITHUB_ACTIONS"), "true")) {
+      cat(sprintf("::warning::%d idle spot pair(s) failed and were left out of this run: %s\n",
+                  n_spot_idle_failed, paste(spot_idle_df$item, collapse = ", ")))
+    }
+  }
   cli::cli_inform("Dropped {n_dropped} in-progress bar{?s} (close time after fetch time)")
   if (n_spot_no_bars > 0L) {
     cli::cli_inform("{n_spot_no_bars} spot pair{?s} with no 24 h volume and no bars in the window (empty reply, not a failure)")
@@ -1461,7 +1514,8 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
 
   # Markets left out of this run: failed ones and, after a stop, the ones never tried. Their
   # rows in any published file are not touched by this run.
-  skipped <- c(intersect(names(failed), mk_keys), setdiff(mk_keys[todo], attempted))
+  skipped <- c(intersect(names(failed), mk_keys), names(idle_spot_failed),
+               setdiff(mk_keys[todo], attempted))
   failed_df <- data.frame(
     item = names(failed),
     reason = vapply(failed, `[[`, character(1), "reason"),
@@ -1493,8 +1547,23 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
        n_not_attempted = n_not_attempted, skipped = skipped,
        n_in_progress_dropped = n_dropped, out_of_scope = enum$out_of_scope,
        n_spot_no_bars = n_spot_no_bars,
+       n_spot_idle_failed = n_spot_idle_failed, spot_idle_failed = spot_idle_df,
        n_premium_nan = n_premium_nan, n_funding_capped = n_capped, n_funding_no_traded_bar = n_no_traded,
        funding_cap = funding_cap)
+}
+
+# Append `spot_idle_failed=<N>` to the GitHub Actions output file `path` (the value of
+# GITHUB_OUTPUT), so the workflow can turn the run red after the publish when an idle spot
+# pair was left out (#1099). A no-op when `path` is empty (not on Actions) or when the run
+# ended before it had a count (an early INDETERMINATE return carries none). Returns TRUE
+# when a line was written.
+hl_write_idle_output <- function(res, path) {
+  n <- res$n_spot_idle_failed
+  if (!is.character(path) || length(path) != 1L || is.na(path) || !nzchar(path) || is.null(n)) {
+    return(invisible(FALSE))
+  }
+  cat(sprintf("spot_idle_failed=%d\n", as.integer(n)), file = path, append = TRUE)
+  invisible(TRUE)
 }
 
 .fetch_hyperliquid_main <- function() {
@@ -1541,6 +1610,7 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
                 batch = as.integer(opt("batch", HL_FLUSH_BATCH)),
                 max_markets = if (is.na(mm)) NULL else as.integer(mm))
   code <- hl_exit_report(res)
+  hl_write_idle_output(res, Sys.getenv("GITHUB_OUTPUT", ""))
   if (code != 0L) quit(save = "no", status = code)
   invisible(TRUE)
 }
