@@ -74,7 +74,9 @@ backtest_weekly_momentum <- function(signals, returns, cost_bps = 30,
   daily_positions <- returns |>
     dplyr::select(date, ticker) |>
     dplyr::left_join(positions, by = "ticker") |>
-    dplyr::filter(rebalance_date <= date) |>
+    # Positions chosen with information up to and including the rebalance day
+    # earn returns from the next return date on (no t+0 execution, #1192).
+    dplyr::filter(rebalance_date < date) |>
     dplyr::group_by(ticker, date) |>
     dplyr::filter(rebalance_date == max(rebalance_date)) |>
     dplyr::ungroup()
@@ -106,16 +108,14 @@ backtest_weekly_momentum <- function(signals, returns, cost_bps = 30,
 
   avg_turnover <- mean(turnover_calc$turnover, na.rm = TRUE)
 
-  # Apply transaction costs at each rebalance
-  portfolio_rets <- portfolio_rets |>
-    dplyr::left_join(
-      turnover_calc |> dplyr::select(date = rebalance_date, turnover),
-      by = "date"
-    ) |>
-    dplyr::mutate(
-      cost = dplyr::if_else(is.na(turnover), 0, turnover * cost_bps / 10000),
-      net_ret = port_ret - cost
-    )
+  # Apply transaction costs at each rebalance, on the rebalance date itself
+  # (apply_rebalance_costs() lives in R/crypto_momentum.R)
+  portfolio_rets <- apply_rebalance_costs(
+    portfolio_rets, turnover_calc,
+    calendar_dates = unique(returns$date),
+    cost_bps = cost_bps,
+    fn_name = "backtest_weekly_momentum"
+  )
 
   # Compute cumulative returns
   portfolio_rets <- portfolio_rets |>

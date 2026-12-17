@@ -154,6 +154,63 @@ build_crypto_signals <- function(returns, btc_betas, lookback = 252) {
 }
 
 
+#' Charge each rebalance's cost on its own rebalance date (internal)
+#'
+#' Shared by backtest_crypto_momentum() and backtest_weekly_momentum(). Positions
+#' chosen on a rebalance date earn returns from the NEXT return date on, so the
+#' first rebalance date (and any later one on which no held ticker has a return
+#' row) has no portfolio row. Each such date inside the returns calendar gets a
+#' zero-return row (no positions were held) so that its cost is not dropped.
+#' Then the cost is joined on the rebalance date and the total is checked
+#' against `sum(turnover) * cost_bps / 10000` for the rebalance dates inside the
+#' returns calendar. A rebalance date outside the calendar is not charged.
+#'
+#' @param portfolio_rets Tibble with columns date, port_ret.
+#' @param turnover_calc Tibble with columns rebalance_date, turnover.
+#' @param calendar_dates Dates of the returns calendar (`unique(returns$date)`).
+#' @param cost_bps Numeric. Transaction cost in basis points.
+#' @param fn_name Character. Calling function name, for the error message.
+#' @return `portfolio_rets` plus the zero-return rows and columns turnover,
+#'   cost, net_ret.
+#' @noRd
+apply_rebalance_costs <- function(portfolio_rets, turnover_calc, calendar_dates,
+                                  cost_bps, fn_name) {
+  in_calendar <- turnover_calc |>
+    dplyr::filter(rebalance_date %in% calendar_dates)
+
+  missing_dates <- in_calendar$rebalance_date[
+    !in_calendar$rebalance_date %in% portfolio_rets$date
+  ]
+  if (length(missing_dates) > 0L) {
+    portfolio_rets <- dplyr::bind_rows(
+      portfolio_rets,
+      tibble::tibble(date = missing_dates, port_ret = 0)
+    ) |>
+      dplyr::arrange(date)
+  }
+
+  portfolio_rets <- portfolio_rets |>
+    dplyr::left_join(
+      turnover_calc |> dplyr::select(date = rebalance_date, turnover),
+      by = "date"
+    ) |>
+    dplyr::mutate(
+      cost = dplyr::if_else(is.na(turnover), 0, turnover * cost_bps / 10000),
+      net_ret = port_ret - cost
+    )
+
+  expected_cost <- sum(in_calendar$turnover) * cost_bps / 10000
+  if (!isTRUE(all.equal(sum(portfolio_rets$cost), expected_cost, tolerance = 1e-9))) {
+    cli::cli_abort(c(
+      "x" = "{fn_name}(): rebalance costs are not conserved.",
+      "i" = "Charged {sum(portfolio_rets$cost)}, expected {expected_cost} (sum(turnover) * cost_bps / 10000 over rebalance dates in the returns calendar)."
+    ))
+  }
+
+  portfolio_rets
+}
+
+
 #' Backtest Crypto Momentum
 #'
 #' Long-short portfolio: long top 5, short bottom 5 by signal. Monthly rebalancing.
@@ -237,7 +294,9 @@ backtest_crypto_momentum <- function(signals, returns, cost_bps = 30,
   daily_positions <- returns |>
     dplyr::select(date, ticker) |>
     dplyr::left_join(positions, by = "ticker") |>
-    dplyr::filter(rebalance_date <= date) |>
+    # Positions chosen with information up to and including the rebalance day
+    # earn returns from the next return date on (no t+0 execution, #1192).
+    dplyr::filter(rebalance_date < date) |>
     dplyr::group_by(ticker, date) |>
     dplyr::filter(rebalance_date == max(rebalance_date)) |>
     dplyr::ungroup()
@@ -269,16 +328,13 @@ backtest_crypto_momentum <- function(signals, returns, cost_bps = 30,
 
   avg_turnover <- mean(turnover_calc$turnover, na.rm = TRUE)
 
-  # Apply transaction costs at each rebalance
-  portfolio_rets <- portfolio_rets |>
-    dplyr::left_join(
-      turnover_calc |> dplyr::select(date = rebalance_date, turnover),
-      by = "date"
-    ) |>
-    dplyr::mutate(
-      cost = dplyr::if_else(is.na(turnover), 0, turnover * cost_bps / 10000),
-      net_ret = port_ret - cost
-    )
+  # Apply transaction costs at each rebalance, on the rebalance date itself
+  portfolio_rets <- apply_rebalance_costs(
+    portfolio_rets, turnover_calc,
+    calendar_dates = unique(returns$date),
+    cost_bps = cost_bps,
+    fn_name = "backtest_crypto_momentum"
+  )
 
   # Compute cumulative returns
   portfolio_rets <- portfolio_rets |>
