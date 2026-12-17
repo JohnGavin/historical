@@ -309,3 +309,50 @@ test_that("backfill_spot still goes through the guard, the gate, packing and pub
   expect_match(cov$`if`, "!inputs.backfill_spot", fixed = TRUE)
   expect_match(cov$`if`, "!inputs.backfill_4h", fixed = TRUE)
 })
+
+# ── A skipped idle spot pair turns the run red after the publish (Refs #1099, #870) ──────────
+
+test_that("the fetch step has id `fetch` and the weekly job exports its spot_idle_failed output", {
+  expect_identical(.fetch_step()$id, "fetch")
+  expect_identical(.wf()$jobs$weekly$outputs$spot_idle_failed, "${{ steps.fetch.outputs.spot_idle_failed }}")
+  expect_identical(.wf()$jobs$weekly$outputs$bars, "${{ steps.gate.outputs.bars }}")   # the existing output stays
+})
+
+test_that("bars-gate has a second step that always runs, reads the count, and the job still has no `if`", {
+  job <- .wf()$jobs$`bars-gate`
+  expect_length(job$steps, 2L)
+  expect_null(job$`if`)                                    # skipped when weekly is skipped, as before
+  expect_identical(job$needs, "weekly")
+  expect_null(job$steps[[1]]$`if`)                          # the first step is unchanged
+  expect_identical(job$steps[[1]]$env$BARS, "${{ needs.weekly.outputs.bars }}")
+  step <- job$steps[[2]]
+  expect_identical(step$`if`, "always()")
+  expect_identical(step$env$IDLE, "${{ needs.weekly.outputs.spot_idle_failed }}")
+})
+
+test_that("the idle-pair step is green for 0, red for a positive count, and red (could not decide) for empty or non-numeric", {
+  step <- .wf()$jobs$`bars-gate`$steps[[2]]
+  run <- function(v) {
+    f <- withr::local_tempfile()
+    writeLines(step$run, f)
+    withr::local_envvar(IDLE = v)
+    system2("bash", c("-e", f), stdout = FALSE, stderr = FALSE)
+  }
+  expect_equal(run("0"), 0L)
+  expect_equal(run("2"), 1L)
+  expect_equal(run("12"), 1L)
+  expect_equal(run(""), 1L)
+  expect_equal(run("abc"), 1L)
+  expect_equal(run("-1"), 1L)
+  expect_equal(run("1.5"), 1L)
+  msg <- grep("::error::", strsplit(step$run, "\n")[[1]], value = TRUE)
+  expect_length(msg, 2L)
+  expect_true(any(grepl("could not decide", msg, fixed = TRUE)))
+  expect_true(any(grepl("idle spot pair(s) failed and were left out", msg, fixed = TRUE)))
+})
+
+test_that("the fetch step's R script writes its count with the helper the workflow reads (names agree)", {
+  src <- paste(readLines(here::here("scripts", "fetch_hyperliquid.R"), warn = FALSE), collapse = "\n")
+  expect_match(src, "spot_idle_failed=%d", fixed = TRUE)
+  expect_match(src, "hl_write_idle_output(res, Sys.getenv(\"GITHUB_OUTPUT\", \"\"))", fixed = TRUE)
+})
