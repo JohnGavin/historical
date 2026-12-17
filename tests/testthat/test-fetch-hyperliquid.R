@@ -728,12 +728,14 @@ test_that("LIVE: hourly BTC candles come back and the in-progress bar is detecta
 # a visible diff, not a silent change.
 
 test_that("snapshot: perp market table from allPerpMetas", {
-  expect_snapshot(print(hl_parse_perp_markets(.apm)))
+  .nm <- c("pair_name", "base_token", "quote_token")   # G1 columns: own tests below
+  expect_snapshot(print(hl_parse_perp_markets(.apm)[setdiff(names(hl_parse_perp_markets(.apm)), .nm)]))
 })
 
 test_that("snapshot: spot market table and out-of-scope counts", {
   s <- hl_parse_spot_markets(.spot_meta, .spot_ctx)
-  expect_snapshot(print(s$markets))
+  expect_snapshot(print(s$markets[setdiff(names(s$markets),
+                                          c("pair_name", "base_token", "quote_token"))]))
   expect_snapshot(print(s$out_of_scope))
 })
 
@@ -1324,4 +1326,89 @@ test_that("--coins keeps exactly the named markets; an unlisted name is INDETERM
   expect_length(asked, 0L)                                  # nothing was fetched
   expect_error(hl_filter_coins(data.frame(coin = "BTC"), c("BTC", NA)), class = "hl_bad_arg")
   expect_identical(hl_filter_coins(data.frame(coin = "BTC"), NULL), data.frame(coin = "BTC"))
+})
+
+# ── G1 (#1099): spot pair names from spotMeta ──────────────────────
+
+test_that("G1: each @NNN resolves to base and quote token names from spotMeta", {
+  n <- suppressWarnings(hl_spot_names(.spot_meta))
+  expect_equal(n$coin, c("PURR/USDC", "@1", "@3"))
+  expect_equal(n$base_token[1:2], c("PURR", "HFUN"))
+  expect_equal(n$quote_token[1:2], c("USDC", "USDC"))
+  expect_equal(n$pair_name[1:2], c("PURR/USDC", "HFUN/USDC"))
+})
+
+test_that("G1: the real fixture's @3 names token index 4, absent from the trimmed token list: NA and a warning, no guess", {
+  expect_warning(n <- hl_spot_names(.spot_meta), class = "hl_unknown_spot_token")
+  expect_true(is.na(n$base_token[n$coin == "@3"]))
+  expect_true(is.na(n$pair_name[n$coin == "@3"]))
+  expect_equal(n$quote_token[n$coin == "@3"], "USDC")   # the resolvable half is kept
+  # Red: a resolver that fell back to the position in the list would name token 4
+  # something; NA here is the check.
+})
+
+test_that("G1: tokens are matched by their `index` field, not by list position", {
+  shuffled <- .spot_meta
+  shuffled$tokens <- rev(.spot_meta$tokens)   # position no longer equals index
+  n <- suppressWarnings(hl_spot_names(shuffled))
+  expect_equal(n$pair_name[1:2], c("PURR/USDC", "HFUN/USDC"))
+  # Red: reading by position from the reversed list would name @1 (tokens 2, 0)
+  # after entries 3 and 1 of the reversed list: PURR/LICK, not HFUN/USDC
+  pos <- vapply(shuffled$tokens, `[[`, "", "name")
+  expect_false(identical(paste0(pos[2 + 1], "/", pos[0 + 1]), "HFUN/USDC"))
+})
+
+test_that("G1: a malformed `tokens` entry (not two indices) is NA with a warning", {
+  bad <- .spot_meta
+  bad$universe[[2]]$tokens <- list(2)
+  expect_warning(n <- hl_spot_names(bad), class = "hl_unknown_spot_token")
+  expect_true(is.na(n$pair_name[n$coin == "@1"]))
+  expect_equal(n$pair_name[n$coin == "PURR/USDC"], "PURR/USDC")
+})
+
+test_that("G1: a fully resolvable spotMeta raises no warning (the warning is not constant noise)", {
+  ok <- .spot_meta
+  ok$universe <- ok$universe[1:2]              # drop @3 (unresolvable in the trimmed fixture)
+  expect_no_warning(hl_spot_names(ok))
+})
+
+test_that("G1: market table carries the names; perps carry NA", {
+  s <- hl_parse_spot_markets(.spot_meta, .spot_ctx)$markets
+  expect_equal(s$base_token[s$coin == "@1"], "HFUN")
+  expect_equal(s$coin, c("PURR/USDC", "@1", "@3"))           # @NNN stays the key
+  p <- hl_parse_perp_markets(.apm)
+  expect_true(all(is.na(p$pair_name) & is.na(p$base_token) & is.na(p$quote_token)))
+})
+
+test_that("G1 end to end: hl_run writes the names into the spot bar files (fixtures, temp dir, no network)", {
+  out <- withr::local_tempdir()
+  res <- .run(.mock_post(), out)
+  expect_equal(res$status, 0L)
+  for (f in c("spot_daily", "spot_hourly")) {
+    sp <- arrow::read_parquet(file.path(out, paste0(f, ".parquet")))
+    expect_setequal(unique(sp$coin), c("PURR/USDC", "@1"))
+    expect_equal(unique(sp$pair_name[sp$coin == "@1"]), "HFUN/USDC")
+    expect_equal(unique(sp$base_token[sp$coin == "@1"]), "HFUN")
+    expect_equal(unique(sp$quote_token[sp$coin == "@1"]), "USDC")
+    expect_false(anyNA(sp$pair_name))
+  }
+  pd <- arrow::read_parquet(file.path(out, "perp_daily.parquet"))
+  expect_true(all(c("pair_name", "base_token", "quote_token") %in% names(pd)))
+  expect_true(all(is.na(pd$pair_name)))
+  # a second run is idempotent on the key (names did not change the key)
+  .run(.mock_post(), out)
+  sp2 <- arrow::read_parquet(file.path(out, "spot_daily.parquet"))
+  expect_false(anyDuplicated(sp2[c("dex", "coin", "date")]) > 0)
+})
+
+test_that("G1 end to end: an unresolvable token leaves NA in the file and warns; the key stays", {
+  bad <- .spot_meta
+  bad$universe[[2]]$tokens <- list(99, 0)    # @1
+  out <- withr::local_tempdir()
+  expect_warning(.run(.mock_post(list(spotMeta = function(body) bad)), out),
+                 class = "hl_unknown_spot_token")
+  sp <- arrow::read_parquet(file.path(out, "spot_daily.parquet"))
+  expect_true("@1" %in% sp$coin)
+  expect_true(all(is.na(sp$pair_name[sp$coin == "@1"])))
+  expect_equal(unique(sp$pair_name[sp$coin == "PURR/USDC"]), "PURR/USDC")
 })
