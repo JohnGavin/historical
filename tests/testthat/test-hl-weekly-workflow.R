@@ -79,9 +79,9 @@ test_that("the weekly stage never takes perp_1m / perp_5m as whole-table files (
   expect_false(any(grepl("perp_5m|perp_1m", runs)))        # the tables job never names them
 })
 
-test_that("the three dispatch inputs are booleans defaulting to false, and two at once fail (exit 2)", {
+test_that("the four dispatch inputs are booleans defaulting to false, and two at once fail (exit 2)", {
   txt <- paste(.wf_lines(), collapse = "\n")
-  for (i in c("backfill_4h", "backfill_5m", "trade_set_only")) {
+  for (i in c("backfill_4h", "backfill_5m", "trade_set_only", "backfill_spot")) {
     expect_match(txt, sprintf("%s:\\s+description:[^\n]*\n\\s+type: boolean\n\\s+default: false", i))
   }
   expect_match(paste(.runs_of("inputs"), collapse = "\n"), "exit 2", fixed = TRUE)
@@ -117,9 +117,10 @@ test_that("each job's HF_TOKEN reaches only its preflight comparison and its pub
 test_that("job conditions: backfill_5m runs only five-minute, trade_set_only only trade-set, backfill_4h only weekly", {
   jobs <- .wf()$jobs
   w <- jobs$weekly$`if`; f <- jobs$`five-minute`$`if`; t <- jobs$`trade-set`$`if`
-  ev <- function(expr, b4, b5, ts, wres = "success") {
+  ev <- function(expr, b4, b5, ts, wres = "success", bs = "FALSE") {
     e <- gsub("^\\$\\{\\{ | \\}\\}$", "", expr)
     e <- gsub("!cancelled\\(\\)", "TRUE", e)
+    e <- gsub("inputs\\.backfill_spot", bs, e)
     e <- gsub("inputs\\.backfill_4h", b4, e); e <- gsub("inputs\\.backfill_5m", b5, e)
     e <- gsub("inputs\\.trade_set_only", ts, e)
     e <- gsub("needs\\.weekly\\.result", sprintf("'%s'", wres), e)
@@ -136,6 +137,9 @@ test_that("job conditions: backfill_5m runs only five-minute, trade_set_only onl
   expect_false(ev(w, Fa, Fa, Tr)); expect_false(ev(f, Fa, Fa, Tr)); expect_true(ev(t, Fa, Fa, Tr, "skipped"))
   # a failed weekly run does not write a trade set
   expect_false(ev(t, Fa, Fa, Fa, "failure"))
+  # backfill_spot (#1099): only the weekly job runs, as for backfill_4h
+  expect_true(ev(w, Fa, Fa, Fa, bs = Tr)); expect_false(ev(f, Fa, Fa, Fa, bs = Tr))
+  expect_false(ev(t, Fa, Fa, Fa, bs = Tr))
 })
 
 # ── Quality gate (Refs #870, #1099) ──────────────────────────────────────────
@@ -178,7 +182,7 @@ test_that("the gate runs after staging and before publishing, with a time limit 
   expect_match(gate$run, "withhold --dir=hf_stage/hyperliquid --old-marker=hl_old_marker.json", fixed = TRUE)
   rep <- .step("weekly", "hl_quality_gate.R report")
   expect_true(isTRUE(rep$`continue-on-error`))
-  expect_equal(rep$`timeout-minutes`, 15)
+  expect_equal(rep$`timeout-minutes`, 30)               # 7.5 minutes before the spot tables grew
   expect_match(.step("weekly", "install.packages")$run, "\"pointblank\"", fixed = TRUE)
 })
 
@@ -241,4 +245,67 @@ test_that("the trade-set job writes from the published tables, after them, befor
   expect_match(runs[grep("hl_trade_set.R write", runs)[1]], "hl_trade_set.R write --dir=hl_in --stage=hf_stage", fixed = TRUE)
   expect_lt(grep("hl_trade_set.R write", runs)[1], grep("hf_upload_commit.sh", runs)[1])
   expect_match(paste(.wf()$jobs$`trade-set`$needs, collapse = " "), "weekly")
+})
+
+# ── Spot backfill (#1099) ────────────────────────────────────────────────────
+
+.fetch_step <- function() .step("weekly", "fetch_hyperliquid.R")
+
+# Runs the fetch step's script with a fake Rscript that records its arguments; returns them.
+.run_fetch_step <- function(spot = "false", b4 = "false") {
+  d <- withr::local_tempdir(.local_envir = parent.frame())
+  dir.create(file.path(d, "bin"))
+  fake <- file.path(d, "bin", "Rscript")
+  writeLines(c("#!/bin/sh", "echo \"$*\" >> args",
+               "if [ \"$2\" = start-date ]; then echo 2026-11-14; fi", "exit 0"), fake)
+  Sys.chmod(fake, "755")
+  writeLines(.fetch_step()$run, file.path(d, "step.sh"))
+  withr::local_envvar(PATH = paste(file.path(d, "bin"), Sys.getenv("PATH"), sep = ":"),
+                      BACKFILL_SPOT = spot, BACKFILL_4H = b4)
+  status <- withr::with_dir(d, suppressWarnings(system2("bash", c("-e", "step.sh"), stdout = FALSE, stderr = FALSE)))
+  list(status = status, args = readLines(file.path(d, "args")))
+}
+
+test_that("backfill_spot: spot pairs only, every interval, from 2023-01-01, exactly these arguments", {
+  r <- .run_fetch_step(spot = "true")
+  expect_equal(r$status, 0L)
+  expect_identical(r$args, paste("scripts/fetch_hyperliquid.R --out-dir=hl_dist --raw-dir=hl_raw",
+                                 "--perp=false --funding=false --intervals=1d,1h,15m,4h --start=2023-01-01"))
+  expect_equal(.step("weekly", "fetch_hyperliquid.R")$env$BACKFILL_SPOT, "${{ inputs.backfill_spot }}")
+})
+
+test_that("the weekly path is unchanged by backfill_spot: derived start, no --perp=false, then the reference fetch", {
+  r <- .run_fetch_step(spot = "false")
+  expect_length(r$args, 3L)
+  expect_match(r$args[1], "hl_history_guard.R start-date", fixed = TRUE)
+  expect_match(r$args[2], "--intervals=1d,1h,15m,4h --start=2026-11-14", fixed = TRUE)
+  expect_false(grepl("--perp", r$args[2], fixed = TRUE))
+  expect_match(r$args[3], "fetch_hl_market_reference.R", fixed = TRUE)
+})
+
+test_that("backfill_spot is exclusive with the other inputs (the inputs job counts it, exit 2)", {
+  step <- .wf()$jobs$inputs$steps[[1]]
+  expect_identical(.wf()$jobs$inputs$env$BSP, "${{ inputs.backfill_spot }}")
+  run <- function(...) {
+    f <- withr::local_tempfile()
+    writeLines(step$run, f)
+    vars <- c(B4H = "", B5M = "", TSO = "", BSP = "")
+    given <- c(...)
+    vars[names(given)] <- given
+    withr::with_envvar(vars, system2("bash", c("-e", f), stdout = FALSE, stderr = FALSE))
+  }
+  expect_equal(run(BSP = "true"), 0L)
+  expect_equal(run(BSP = "true", B4H = "true"), 2L)
+  expect_equal(run(BSP = "true", TSO = "true"), 2L)
+})
+
+test_that("backfill_spot still goes through the guard, the gate, packing and publishing; coverage is skipped", {
+  runs <- .runs_of("weekly")
+  at <- function(pat) grep(pat, runs, fixed = TRUE)[1]
+  expect_lt(at("fetch_hyperliquid.R"), at("hl_history_guard.R guard"))
+  expect_lt(at("hl_history_guard.R guard"), at("hl_quality_gate.R gate"))
+  expect_lt(at("hl_quality_gate.R gate"), at("hf_upload_commit.sh"))
+  cov <- .step("weekly", "--check-coverage")
+  expect_match(cov$`if`, "!inputs.backfill_spot", fixed = TRUE)
+  expect_match(cov$`if`, "!inputs.backfill_4h", fixed = TRUE)
 })

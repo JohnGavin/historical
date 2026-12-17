@@ -38,6 +38,17 @@ name: Hyperliquid weekly history
 # About 700 markets: at most 700 x 6.9 s = 80 minutes, less for markets younger than 5,000
 # bars; plus parquet rewrites and setup (about 15 minutes). Under 100 minutes, well inside the
 # 300-minute cap. The weekly run then keeps 4h current.
+# One-off spot backfill (#1099), run from Actions with backfill_spot=true: every listed spot pair
+# (361 on 2026-12-17), spot only (--perp=false: no perp candles, no funding, no open-interest
+# rows), intervals 1d,1h,15m,4h, from 2023-01-01. Until the weekly run fetched every listed spot
+# pair, a pair idle on the run day was skipped and came back with only the last few days, so
+# holes and truncated starts remain in the stored spot tables, and 15-minute bars expire from
+# the API daily (it keeps 5,000). This one run repairs holes and truncated starts together.
+# Estimated: at most 361 pairs x 4 requests x 103 weight / 900 a minute = 165 minutes, plus
+# parquet rewrites and setup; the job is capped at 300 minutes. The weekly run no longer skips
+# idle pairs: about 115 of the 361 trade in 24 hours, so it fetches about 246 more pairs, about
+# 27 more minutes. A pair idle for more than 5,000 bars of an interval keeps a permanent gap of
+# untraded bars, which quality check Q1 keeps reporting: expected. The dispatch is an owner step.
 # No --resume: a fresh runner has no progress file, and a run that does not finish is simply
 # started again next week from the unchanged tables on Hugging Face.
 #
@@ -56,7 +67,7 @@ name: Hyperliquid weekly history
 #               published, from the published perp_daily and perp_markets. Its first write is the
 #               dispatch run with trade_set_only=true. A failure there (for example the legs alone
 #               exceeding the cap of 15: exit 3) leaves the tables published.
-# The three dispatch inputs are exclusive; two at once fail the run (exit 2), never a green no-op.
+# The four dispatch inputs are exclusive; two at once fail the run (exit 2), never a green no-op.
 #
 # Secret: HF_TOKEN (write access to the dataset; only the publish step sees it).
 # Every action is pinned by full commit SHA (external-code rule); the tag is in the comment.
@@ -78,6 +89,10 @@ on:
         description: 'One-off: write hyperliquid/trade_set.json only, the first write (#1103)'
         type: boolean
         default: false
+      backfill_spot:
+        description: 'One-off: fetch every listed spot pair (spot only, 1d,1h,15m,4h) from 2023-01-01 to repair holes and truncated starts (#1099)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -96,15 +111,16 @@ jobs:
       B4H: ${{ inputs.backfill_4h }}
       B5M: ${{ inputs.backfill_5m }}
       TSO: ${{ inputs.trade_set_only }}
+      BSP: ${{ inputs.backfill_spot }}
     steps:
       - name: At most one dispatch input
         run: |
           n=0
-          for v in "$B4H" "$B5M" "$TSO"; do
+          for v in "$B4H" "$B5M" "$TSO" "$BSP"; do
             if [ "$v" = "true" ]; then n=$((n + 1)); fi
           done
           if [ "$n" -gt 1 ]; then
-            echo "::error::at most one of backfill_4h, backfill_5m, trade_set_only may be true (exit 2)"
+            echo "::error::at most one of backfill_4h, backfill_5m, trade_set_only, backfill_spot may be true (exit 2)"
             exit 2
           fi
           echo "dispatch inputs ok ($n set)"
@@ -171,7 +187,15 @@ jobs:
       - name: Fetch what is new
         env:
           BACKFILL_4H: ${{ inputs.backfill_4h }}
+          BACKFILL_SPOT: ${{ inputs.backfill_spot }}
         run: |
+          if [ "$BACKFILL_SPOT" = "true" ]; then
+            # One-off (#1099): every listed spot pair, spot only, from 2023-01-01. The same
+            # guard, gate, pack and publish steps follow.
+            echo "Backfilling every listed spot pair from 2023-01-01"
+            Rscript scripts/fetch_hyperliquid.R --out-dir=hl_dist --raw-dir=hl_raw --perp=false --funding=false --intervals=1d,1h,15m,4h --start=2023-01-01
+            exit $?
+          fi
           if [ "$BACKFILL_4H" = "true" ]; then
             # One-off (#1103): the API keeps the last 5,000 bars per interval, so 4-hour bars
             # reach back to 2024-08 for BTC while hourly ones reach only 2026-04. Only 4h is
@@ -193,7 +217,7 @@ jobs:
       # Asset-class coverage (#1111): shows a red step when a live market is unclassified,
       # but never blocks the publish (an unclassified market is a to-do, not data loss).
       - name: Asset-class coverage
-        if: ${{ !inputs.backfill_4h }}
+        if: ${{ !inputs.backfill_4h && !inputs.backfill_spot }}
         continue-on-error: true
         run: Rscript scripts/fetch_hl_market_reference.R --check-coverage --out-dir=hl_dist
 
@@ -235,7 +259,7 @@ jobs:
       # Never blocks. In a withheld week it reads the kept copy, so the report still sees the bars.
       - name: Quality report
         continue-on-error: true
-        timeout-minutes: 15
+        timeout-minutes: 30
         run: |
           dir=hf_stage/hyperliquid
           if [ -d hl_stage_full ]; then dir=hl_stage_full/hyperliquid; fi
@@ -283,7 +307,7 @@ jobs:
   # blocks the tables, and the tables' failure never blocks this.
   five-minute:
     needs: inputs
-    if: ${{ !inputs.backfill_4h && !inputs.trade_set_only }}
+    if: ${{ !inputs.backfill_4h && !inputs.trade_set_only && !inputs.backfill_spot }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     env:
@@ -369,7 +393,7 @@ jobs:
   # perp_markets. Runs alone for the first write (trade_set_only=true).
   trade-set:
     needs: [inputs, weekly]
-    if: ${{ !cancelled() && !inputs.backfill_4h && !inputs.backfill_5m && (needs.weekly.result == 'success' || needs.weekly.result == 'skipped') }}
+    if: ${{ !cancelled() && !inputs.backfill_4h && !inputs.backfill_5m && !inputs.backfill_spot && (needs.weekly.result == 'success' || needs.weekly.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:

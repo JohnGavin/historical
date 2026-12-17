@@ -61,12 +61,24 @@
 #                               here, into a scratch --out-dir, and published ONLY as one
 #                               file per UTC day by scripts/hl_day_partitions.R.
 #   spot_daily.parquet / spot_hourly.parquet
-#                               spot pairs with non-zero 24h volume; same shape,
+#                               EVERY listed spot pair, traded in the last 24 h or not
+#                               (#1099); same shape,
 #                               instrument_type = "spot". Bar files also carry
 #                               pair_name, base_token, quote_token (the quote token
 #                               is the quote currency), resolved from spotMeta (#1099
 #                               G1); NA for perps and for an unresolvable token
 #                               index. `coin` ("@NNN") stays the key.
+#                               A spot pair is requested from the EARLIER of --start and its own
+#                               last stored bar in that interval's table (the spot floor
+#                               2023-01-01 when the table lacks the pair), so an idle pair that
+#                               trades again recovers the days it missed. The API serves only the
+#                               last 5,000 bars: a pair idle for more than 5,000 bars of an
+#                               interval comes back with a permanent gap of untraded bars, which
+#                               quality check Q1 keeps reporting. That is expected, not a fault.
+#                               An empty reply from a pair with no 24 h volume means "no bars in
+#                               the window" and is counted (n_spot_no_bars); an empty reply from a
+#                               pair that traded in the last 24 h, or from a live perp, is
+#                               INDETERMINATE.
 #   perp_funding_daily.parquet  upsert on (dex, coin, date); sum of hourly
 #                               fundingRate + n_hours (partial days visible)
 #   perp_funding.parquet        RAW funding rows keyed (dex, coin, time_ms):
@@ -112,13 +124,15 @@
 # Usage: Rscript scripts/fetch_hyperliquid.R [--out-dir=data/dist]
 #                                            [--start=2023-01-01] [--pace=0.75]
 #                                            [--raw-dir=data/raw/hyperliquid]
-#                                            [--intervals=1d,1h] [--spot=true]
+#                                            [--intervals=1d,1h] [--spot=true] [--perp=true]
 #                                            [--funding=true] [--resume]
 #                                            [--batch=10] [--max-markets=N]
 #                                            [--dexes=xyz] [--max-offline-min=180]
 #                                            [--coins=BTC,xyz:GOLD] [--seed=N]
 # (`--sleep` was removed: a fixed sleep cannot respect a weight-based limit.
 # `--max-markets` fetches only the first N markets: a bounded smoke test.
+# `--perp=false` fetches spot pairs only (no perp candles, funding, open-interest snapshot or
+# exchange tables); with `--spot=false` it is a usage error (exit 2).
 # `--dexes=xyz,flx` limits the run to those exchanges (default: all). "" is the
 # core exchange and spot pairs, so a run with --dexes skips them.
 # `--coins=` limits the run to those markets by exact coin name (the 1-minute job reads the
@@ -166,6 +180,8 @@ HL_MAX_OFFLINE_MIN <- 180
 # suspended (laptop asleep); the suspended time is not offline time.
 HL_CLOCK_JUMP_SLACK_S <- 60
 HL_PROGRESS_FILE <- "hl_progress.txt"
+# Earliest date a spot pair is requested from when its table holds none of its bars (#1099).
+HL_SPOT_FLOOR_MS <- as.numeric(as.POSIXct(as.Date("2023-01-01"), tz = "UTC")) * 1000
 
 # Candle intervals ingested (#1072, #1080): bar length in ms, one home.
 # The API keeps the last HL_CANDLE_PAGE_MAX bars per interval, so 15m reaches
@@ -772,7 +788,7 @@ hl_warn_unresolved_spot <- function(coins) {
 }
 
 # spotMeta (pair universe) + spotMetaAndAssetCtxs (contexts) -> list(
-#   markets = spot pairs with 24h volume; out_of_scope = counts by class).
+#   markets = every listed spot pair (traded_24h flags 24h volume); out_of_scope = counts by class).
 # Contexts are joined to the universe BY `coin`, never by position: there are
 # more contexts than pairs and their order is not the universe order.
 hl_parse_spot_markets <- function(spot_meta, spot_ctxs) {
@@ -1108,9 +1124,24 @@ hl_empty_reply <- function(what, coin) {
 # ── Progress file (resume) ──────────────────────────────────────────
 # Line 1: "# config: <fingerprint>"; then one done market key per line. A key is
 # appended only AFTER that market's rows were upserted to parquet.
-hl_run_fingerprint <- function(start, intervals, spot, funding) {
-  paste(as.character(start), paste(sort(intervals), collapse = ","),
-        spot, funding, sep = "|")
+hl_run_fingerprint <- function(start, intervals, spot, funding, perp = TRUE) {
+  parts <- c(as.character(start), paste(sort(intervals), collapse = ","), spot, funding)
+  paste(c(parts, if (!perp) "spot-only"), collapse = "|")
+}
+
+# Last stored bar (ms) of every coin in a spot table, as a named vector; an absent table or one
+# without the key column gives an empty vector (every pair then starts at the spot floor).
+hl_stored_last_ms <- function(out_dir, interval) {
+  path <- hl_bars_path(out_dir, "spot", interval)
+  none <- stats::setNames(numeric(), character())
+  if (!file.exists(path)) return(none)
+  keyc <- if (interval == "1d") "date" else "time"
+  d <- arrow::read_parquet(path, col_select = dplyr::all_of(c("coin", keyc)))
+  if (nrow(d) == 0L) return(none)
+  t_ms <- if (interval == "1d") as.numeric(d$date) * .ms_day else as.numeric(d$time) * 1000
+  ok <- !is.na(t_ms)
+  if (!any(ok)) return(none)
+  tapply(t_ms[ok], d$coin[ok], max)
 }
 
 # Done keys recorded for the SAME configuration; a file of another configuration
@@ -1158,11 +1189,14 @@ hl_fmt_hms <- function(s) {
 hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
                    start = as.Date("2023-01-01"), end = Sys.time(),
                    now = format(Sys.time(), tz = "UTC", usetz = TRUE),
-                   intervals = HL_DEFAULT_INTERVALS, spot = TRUE,
+                   intervals = HL_DEFAULT_INTERVALS, spot = TRUE, perp = TRUE,
                    funding = TRUE, resume = FALSE, batch = HL_FLUSH_BATCH,
                    max_markets = NULL, max_rate_limited = 3L, dexes = NULL,
                    coins = NULL, seed = NULL) {
   invisible(lapply(intervals, hl_check_interval))
+  if (!isTRUE(spot) && !isTRUE(perp)) {
+    hl_bad_arg("spot/perp", "at least one of spot and perp must be TRUE")
+  }
   if (!is.numeric(batch) || length(batch) != 1L || is.na(batch) || batch < 1) {
     hl_bad_arg("batch", "must be a whole number >= 1")
   }
@@ -1185,6 +1219,7 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
   if (inherits(enum, "error")) return(indeterminate(conditionMessage(enum)))
   markets <- enum$markets
   if (!spot) markets <- markets[markets$instrument_type == "perp", ]
+  if (!perp) markets <- markets[markets$instrument_type == "spot", ]
   markets <- hl_filter_dexes(markets, dexes)
   markets <- hl_filter_coins(markets, coins)
   unmatched <- attr(markets, "unmatched")
@@ -1192,9 +1227,8 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
     return(indeterminate(sprintf("not in the venue's market list: %s",
                                  paste(unmatched, collapse = ", "))))
   }
-  # Spot: only pairs with non-zero 24h volume are fetched (issue #1072, Phase 1).
-  markets <- markets[markets$instrument_type == "perp" |
-                       (!is.na(markets$traded_24h) & markets$traded_24h), ]
+  # Every listed spot pair is fetched, traded in the last 24 h or not (#1099): a pair idle on
+  # the run day would otherwise miss the days it comes back with.
   if (!is.null(max_markets)) markets <- utils::head(markets, max_markets)
   if (nrow(markets) == 0L) return(indeterminate("empty market list"))
   hl_warn_unresolved_spot(markets$coin[markets$instrument_type == "spot" &
@@ -1202,7 +1236,18 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
   markets <- hl_shuffle_markets(markets, seed)
   failed <- list()
 
-  fp <- hl_run_fingerprint(start, intervals, spot, funding)
+  fp <- hl_run_fingerprint(start, intervals, spot, funding, perp)
+  # Spot pairs start at their own last stored bar (see hl_stored_last_ms); read once per table.
+  stored_last <- if (any(markets$instrument_type == "spot")) {
+    stats::setNames(lapply(intervals, function(i) hl_stored_last_ms(out_dir, i)), intervals)
+  } else {
+    list()
+  }
+  spot_start_ms <- function(coin, itv) {
+    last <- stored_last[[itv]][coin]
+    if (is.na(last)) HL_SPOT_FLOOR_MS else min(start_ms, unname(last))
+  }
+  n_spot_no_bars <- 0L
   prog_path <- file.path(out_dir, HL_PROGRESS_FILE)
   if (resume) {
     done_keys <- hl_read_progress(prog_path, fp)
@@ -1255,12 +1300,21 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
     cls <- markets$market_class[i]
     key <- mk_keys[i]
     r <- tryCatch({
-      out <- list(bars = list(), n_dropped = 0L, cap = "none")
+      out <- list(bars = list(), n_dropped = 0L, cap = "none", no_bars = FALSE)
       # Daily bars FIRST: a delisted market's funding end time comes from them.
       for (itv in intervals[order(intervals != "1d")]) {
-        c_raw <- hl_fetch_candles(coin, start_ms, end_ms, post_fn,
+        c_start <- if (itype == "spot") spot_start_ms(coin, itv) else start_ms
+        c_raw <- hl_fetch_candles(coin, c_start, end_ms, post_fn,
                                   interval = itv, clamp = !delisted)
-        if (length(c_raw) == 0L && !delisted) hl_empty_reply("candle", coin)
+        if (length(c_raw) == 0L && !delisted) {
+          # A spot pair with no 24 h volume (or an unknown one) may have no bars in the
+          # window: that is counted, not a failure. A traded pair or a live perp is not.
+          if (itype == "spot" && !isTRUE(markets$traded_24h[i])) {
+            out$no_bars <- TRUE
+          } else {
+            hl_empty_reply("candle", coin)
+          }
+        }
         dp <- hl_drop_in_progress(c_raw, end_ms)
         out$n_dropped <- out$n_dropped + dp$n_dropped
         out$bars[[itv]] <- hl_parse_candles(dp$kept, dex, coin, itv, itype) |>
@@ -1317,6 +1371,7 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
         n_premium_nan <- n_premium_nan + r$n_premium_nan
       }
       n_dropped <- n_dropped + r$n_dropped
+      if (isTRUE(r$no_bars)) n_spot_no_bars <- n_spot_no_bars + 1L
       if (r$cap != "none") {
         cap_rows[[key]] <- data.frame(item = key, cap = r$cap,
                                       funding_end_ms = r$cap_end_ms,
@@ -1342,6 +1397,9 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
   message(sprintf("Markets: %d done, %d skipped as already done, %d failed, %d not attempted",
                   n_ok, n_skipped, n_failed, n_not_attempted))
   cli::cli_inform("Dropped {n_dropped} in-progress bar{?s} (close time after fetch time)")
+  if (n_spot_no_bars > 0L) {
+    cli::cli_inform("{n_spot_no_bars} spot pair{?s} with no 24 h volume and no bars in the window (empty reply, not a failure)")
+  }
   funding_cap <- if (length(cap_rows) > 0L) {
     bind_rows(cap_rows)
   } else {
@@ -1361,7 +1419,7 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
   # Open-interest snapshot: one call per perp exchange, current values only
   # (skipped when the run stopped on repeated rate limiting).
   oi <- list()
-  if (!aborted_rl && !aborted_offline) {
+  if (perp && !aborted_rl && !aborted_offline) {
     for (d in unique(markets$dex[markets$instrument_type == "perp"])) {
       body <- if (nzchar(d)) list(type = "metaAndAssetCtxs", dex = d) else list(type = "metaAndAssetCtxs")
       s <- tryCatch(hl_parse_oi_snapshot(post_fn(body), d, now), error = function(e) e)
@@ -1434,6 +1492,7 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
        n_done = n_ok, n_skipped = n_skipped, n_failed = n_failed,
        n_not_attempted = n_not_attempted, skipped = skipped,
        n_in_progress_dropped = n_dropped, out_of_scope = enum$out_of_scope,
+       n_spot_no_bars = n_spot_no_bars,
        n_premium_nan = n_premium_nan, n_funding_capped = n_capped, n_funding_no_traded_bar = n_no_traded,
        funding_cap = funding_cap)
 }
@@ -1451,6 +1510,10 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
   dx <- opt("dexes", NA_character_)
   cn <- opt("coins", NA_character_)
   cli_h1("Hyperliquid fetch (perpetual futures and spot pairs, NOT tokenised shares)")
+  if (identical(opt("spot", "true"), "false") && identical(opt("perp", "true"), "false")) {
+    cli_alert_danger("--spot=false with --perp=false fetches nothing: usage error")
+    quit(save = "no", status = 2L)
+  }
   max_off_raw <- as.character(opt("max-offline-min", HL_MAX_OFFLINE_MIN))
   if (!grepl("^[0-9]+([.][0-9]+)?$", max_off_raw)) {
     cli_alert_danger("--max-offline-min must be a number >= 0 (minutes)")
@@ -1469,6 +1532,7 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
                 start = as.Date(opt("start", "2023-01-01")),
                 intervals = strsplit(opt("intervals", paste(HL_DEFAULT_INTERVALS, collapse = ",")), ",", fixed = TRUE)[[1]],
                 spot = !identical(opt("spot", "true"), "false"),
+                perp = !identical(opt("perp", "true"), "false"),
                 funding = !identical(opt("funding", "true"), "false"),
                 dexes = if (is.na(dx)) NULL else strsplit(dx, ",", fixed = TRUE)[[1]],
                 coins = if (is.na(cn)) NULL else strsplit(cn, ",", fixed = TRUE)[[1]],
