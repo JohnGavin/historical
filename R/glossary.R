@@ -90,12 +90,15 @@ load_glossary <- function(path = .repo_data_file("glossary.yaml")) {
 #' Load the entity-resolution alias map (data/entity_resolution.yaml)
 #'
 #' @param path Character. Path to the entity-resolution YAML file.
+#' @param perp_etf_map_path Character or NULL. The perp/ETF CSV the
+#'   `perp_etf_ticker` entity is derived from (#870); NULL leaves it out.
 #' @return A named list of tibbles (columns `alias`, `canonical`), one per
 #'   entity that has at least one registered alias. An entity absent from
 #'   this file has no known aliases -- `resolve_entity()` then returns its
 #'   input unchanged.
 #' @noRd
-load_entity_resolution <- function(path = .repo_data_file("entity_resolution.yaml")) {
+load_entity_resolution <- function(path = .repo_data_file("entity_resolution.yaml"),
+                                   perp_etf_map_path = .repo_data_file("hl_cob/perp_etf_map.csv")) {
   if (!file.exists(path)) {
     cli::cli_abort(c(
       "x" = "Entity-resolution file not found: {.path {path}}.",
@@ -103,15 +106,51 @@ load_entity_resolution <- function(path = .repo_data_file("entity_resolution.yam
     ))
   }
   raw <- yaml::read_yaml(path)
-  if (is.null(raw) || length(raw) == 0L) {
-    return(list())
+  out <- if (is.null(raw) || length(raw) == 0L) {
+    list()
+  } else {
+    lapply(raw, function(entries) {
+      tibble::tibble(
+        alias     = vapply(entries, function(e) as.character(e$alias), character(1L)),
+        canonical = vapply(entries, function(e) as.character(e$canonical), character(1L))
+      )
+    })
   }
-  lapply(raw, function(entries) {
-    tibble::tibble(
-      alias     = vapply(entries, function(e) as.character(e$alias), character(1L)),
-      canonical = vapply(entries, function(e) as.character(e$canonical), character(1L))
-    )
-  })
+  if (!is.null(perp_etf_map_path)) {
+    out$perp_etf_ticker <- perp_etf_aliases(perp_etf_map_path)
+  }
+  out
+}
+
+#' Derive the perp -> ETF alias table from its one home (#870)
+#'
+#' `data/hl_cob/perp_etf_map.csv` holds the pairs (a Hyperliquid `xyz:` market and
+#' the ETF that is its comparator). They are read here, never copied into
+#' `data/entity_resolution.yaml`, so the two cannot drift. The CSV's `#` lines
+#' are comments.
+#'
+#' @param path Character. Path to the CSV (columns `coin`, `etf`).
+#' @return Tibble with columns `alias` (the perp market) and `canonical` (the ETF ticker).
+#' @noRd
+perp_etf_aliases <- function(path = .repo_data_file("hl_cob/perp_etf_map.csv")) {
+  if (!file.exists(path)) {
+    cli::cli_abort(c(
+      "x" = "Perp-to-ETF map not found: {.path {path}}.",
+      "i" = "It is the one home of the perp/ETF pairs (#1109)."
+    ))
+  }
+  m <- utils::read.csv(path, comment.char = "#", stringsAsFactors = FALSE)
+  if (!all(c("coin", "etf") %in% names(m)) || nrow(m) == 0L || anyNA(m$coin) || anyNA(m$etf)) {
+    cli::cli_abort(c(
+      "x" = "{.path {path}} needs non-empty {.field coin} and {.field etf} columns with no missing value."
+    ))
+  }
+  if (anyDuplicated(m$coin) > 0L) {
+    cli::cli_abort(c(
+      "x" = "{.path {path}} lists a perp market twice: {.val {unique(m$coin[duplicated(m$coin)])}}."
+    ))
+  }
+  tibble::tibble(alias = as.character(m$coin), canonical = as.character(m$etf))
 }
 
 #' Resolve a vector of observed values against one entity's alias map
