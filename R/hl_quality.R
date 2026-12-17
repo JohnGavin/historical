@@ -229,12 +229,26 @@ hl_q3_bar_consistency <- function(bars, grain, exempt_untraded = FALSE) {
 # Tolerances are the HLQ_*_REL_TOL constants. A grain left NULL skips its comparisons.
 # INDETERMINATE for a market and comparison with no complete overlapping bucket, or
 # an NA that blocks the comparison.
+# An untraded bar (volume 0) carries a high no trade made, so the high of a bucket is the
+# maximum over its TRADED bars only (n_child still counts every bar, so completeness is
+# unchanged). A complete bucket with no traded bar is left out of the high comparison and
+# counted (result$untraded: buckets and markets); a market with none left is INDETERMINATE.
+# An NA volume leaves the high undecided (NA), never passed.
+hl_q_traded_max <- function(high, volume_base) {
+  if (anyNA(volume_base)) return(NA_real_)
+  tr <- volume_base > 0
+  if (!any(tr)) return(NA_real_)
+  max(high[tr])
+}
+
 hl_q_rollup <- function(child, child_secs, parent_secs) {
   child <- child[!is.na(child$tsec) & !duplicated(child[c("market", "tsec")]), , drop = FALSE]
   child$pt <- floor(child$tsec / parent_secs) * parent_secs
   agg <- dplyr::summarise(dplyr::group_by(child, market, pt),
                           n_child = dplyr::n(), vol = sum(volume_base),
-                          hi = max(high), .groups = "drop")
+                          hi = hl_q_traded_max(high, volume_base),
+                          untraded = !anyNA(volume_base) && !any(volume_base > 0),
+                          .groups = "drop")
   agg[agg$n_child == parent_secs / child_secs, , drop = FALSE]
 }
 
@@ -254,6 +268,7 @@ hl_q4_grains <- function(bars_15m = NULL, bars_1h = NULL, bars_1d = NULL) {
     list(id = "daily high = max hourly high", child = "1h", parent = "1d", what = "hi")
   )
   rows <- list(); det <- list()
+  unt_buckets <- 0L; unt_markets <- character()
   for (cp in comps) {
     ch <- g[[cp$child]]; pa <- g[[cp$parent]]
     if (is.null(ch) || is.null(pa)) next
@@ -267,6 +282,19 @@ hl_q4_grains <- function(bars_15m = NULL, bars_1h = NULL, bars_1d = NULL) {
         rows[[paste(m, cp$id)]] <- hl_q_row(m, "INDETERMINATE", 0L,
                                             "no complete overlapping bucket", comparison = cp$id)
         next
+      }
+      if (cp$what == "hi") {
+        unt <- jm$untraded
+        if (any(unt)) {
+          unt_buckets <- unt_buckets + sum(unt)
+          unt_markets <- union(unt_markets, m)
+        }
+        jm <- jm[!unt, , drop = FALSE]
+        if (nrow(jm) == 0L) {
+          rows[[paste(m, cp$id)]] <- hl_q_row(m, "INDETERMINATE", 0L,
+                                              "no traded hour in any complete bucket", comparison = cp$id)
+          next
+        }
       }
       pv <- if (cp$what == "vol") jm$volume_base else jm$high
       cv <- if (cp$what == "vol") jm$vol else jm$hi
@@ -288,8 +316,10 @@ hl_q4_grains <- function(bars_15m = NULL, bars_1h = NULL, bars_1d = NULL) {
         comparison = cp$id)
     }
   }
-  hl_q_result("Q4 grains agree", "15m/1h/1d", hl_q_bind(rows), hl_q_bind(det),
-              reason = if (length(rows) == 0L) "fewer than two grains supplied" else NULL)
+  res <- hl_q_result("Q4 grains agree", "15m/1h/1d", hl_q_bind(rows), hl_q_bind(det),
+                     reason = if (length(rows) == 0L) "fewer than two grains supplied" else NULL)
+  res$untraded <- c(buckets = as.integer(unt_buckets), markets = length(unt_markets))
+  res
 }
 
 # -- Q5: stale prices ---------------------------------------------------------------

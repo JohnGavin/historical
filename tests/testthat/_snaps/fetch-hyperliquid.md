@@ -267,10 +267,10 @@
       [1] 0
       
       $n_markets
-      [1] 8
+      [1] 9
       
       $n_in_progress_dropped
-      [1] 8
+      [1] 9
       
 
 ---

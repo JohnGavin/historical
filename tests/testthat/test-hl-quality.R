@@ -148,6 +148,59 @@ test_that("Q4: hourly volume and the daily high agree with the daily bar; a wron
   expect_equal(hl_q4_grains(bars_1h = h, bars_1d = d)$status, "FAIL")
 })
 
+# An untraded hourly bar (volume 0) carries a high no trade made; only traded hours count
+# towards the daily high (#1099).
+.day_hours <- function(untraded = integer(), untraded_high = 9, vol = 1) {
+  h <- .bars(n = 24, grain = "1h", vol = vol)
+  h$high <- seq(1, 1.23, length.out = 24)
+  h$close <- h$open <- h$low <- 1
+  h$volume_base[untraded] <- 0
+  h$high[untraded] <- untraded_high
+  h
+}
+
+test_that("Q4: an untraded hour's high above the day's high is not a disagreement (PASS)", {
+  h <- .day_hours(untraded = 5L)                             # hour 5: no trade, high 9
+  d <- .bars(n = 1, grain = "1d", vol = 23); d$high <- 1.23
+  expect_equal(hl_q4_grains(bars_1h = h, bars_1d = d)$status, "PASS")
+})
+
+test_that("Q4: a TRADED hour's high above the day's high still fails", {
+  h <- .day_hours()                                          # every hour traded
+  h$high[5] <- 9
+  d <- .bars(n = 1, grain = "1d", vol = 24); d$high <- 1.23
+  r <- hl_q4_grains(bars_1h = h, bars_1d = d)
+  expect_equal(r$status, "FAIL")
+  expect_equal(r$details$comparison, "daily high = max hourly high")
+})
+
+test_that("Q4: an incomplete day with untraded hours is still excluded (all bars count towards completeness)", {
+  h <- .day_hours(untraded = 5L)[-24, ]                      # 23 of 24 hours
+  d <- .bars(n = 1, grain = "1d", vol = 99); d$high <- 5     # would disagree if compared
+  expect_equal(hl_q4_grains(bars_1h = h, bars_1d = d)$status, "INDETERMINATE")
+})
+
+test_that("Q4: a day with no traded hour leaves the high comparison, undecided and counted", {
+  h <- .day_hours(untraded = 1:24, vol = 0)
+  d <- .bars(n = 1, grain = "1d", vol = 0); d$high <- 1.23
+  r <- hl_q4_grains(bars_1h = h, bars_1d = d)
+  expect_equal(r$status, "INDETERMINATE")
+  hi <- r$per_market[r$per_market$comparison == "daily high = max hourly high", ]
+  expect_equal(hi$status, "INDETERMINATE")
+  expect_match(hi$reason, "no traded")
+  expect_equal(r$untraded[["buckets"]], 1L)
+  expect_equal(r$untraded[["markets"]], 1L)
+  # volumes still compared (0 = 0) and a wrong daily volume still fails
+  d$volume_base <- 3
+  expect_equal(hl_q4_grains(bars_1h = h, bars_1d = d)$status, "FAIL")
+})
+
+test_that("Q4: an NA volume makes the day's high undecided, not passed", {
+  h <- .day_hours(); h$volume_base[3] <- NA
+  d <- .bars(n = 1, grain = "1d", vol = 24); d$high <- 1.23
+  expect_false(hl_q4_grains(bars_1h = h, bars_1d = d)$status == "PASS")
+})
+
 test_that("Q4: an incomplete bucket is not compared (INDETERMINATE); one grain alone is INDETERMINATE", {
   h <- .bars(n = 23, grain = "1h", vol = 1)                  # 23 of 24 hours
   d <- .bars(n = 1, grain = "1d", vol = 99)                  # would disagree if compared
