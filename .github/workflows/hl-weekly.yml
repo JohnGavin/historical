@@ -23,6 +23,13 @@ name: Hyperliquid weekly history
 # refetched), and the bars-gate job turns the run red. The bar tables stay at last week's
 # version until a fix, or a line with a reason in data/hl_quality_exceptions.tsv, is merged.
 # Not configured (HF_TOKEN missing) is exit 3 and the job FAILS: silence is never green.
+# The other exception (#1099): a fetch that fails for an IDLE spot pair (no 24 h volume), at most
+# 5 of them in a run and only when another market succeeded, is a counted skip and does not stop
+# the publish: the fetcher warns, writes spot_idle_failed=<N> to the fetch step's output, and the
+# bars-gate job turns the run red after the publish when N is above 0 (or cannot be read). A skipped
+# pair is refetched next run from its own last stored bar, so it gets no hole. Perp failures and
+# failures of traded spot pairs still stop the job before anything is published: a perp has one
+# run-wide start, so a week published without one of its markets could leave it a hole.
 #
 # Runtime. Measured: a FULL fetch (--start=2023-01-01, every market's whole funding history)
 # had run 9 h 10 min on the laptop and was still going (2026-11-22), which is why the start
@@ -35,9 +42,9 @@ name: Hyperliquid weekly history
 # One-off 4-hour backfill (#1103), run from Actions with backfill_4h=true: only --intervals=4h,
 # no funding, from 2023-01-01: one candle request per market (weight 20 + floor(rows / 60) =
 # 103 for a full 5,000-bar reply, so at most 103 / 15 = 6.9 s paced at 900 weight a minute).
-# About 700 markets: at most 700 x 6.9 s = 80 minutes, less for markets younger than 5,000
-# bars; plus parquet rewrites and setup (about 15 minutes). Under 100 minutes, well inside the
-# 300-minute cap. The weekly run then keeps 4h current.
+# The total duration is not stated: an earlier estimate (under 100 minutes) counted about 700
+# markets, before every listed spot pair was fetched (#1099), and has not been re-measured. The
+# job is capped at 300 minutes. The weekly run then keeps 4h current.
 # One-off spot backfill (#1099), run from Actions with backfill_spot=true: every listed spot pair
 # (361 on 2026-12-17), spot only (--perp=false: no perp candles, no funding, no open-interest
 # rows), intervals 1d,1h,15m,4h, from 2023-01-01. Until the weekly run fetched every listed spot
@@ -135,6 +142,7 @@ jobs:
       HD_HF_REPO_VISIBILITY: public
     outputs:
       bars: ${{ steps.gate.outputs.bars }}
+      spot_idle_failed: ${{ steps.fetch.outputs.spot_idle_failed }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
@@ -185,6 +193,7 @@ jobs:
           cp -R hl_dist hl_old
 
       - name: Fetch what is new
+        id: fetch
         env:
           BACKFILL_4H: ${{ inputs.backfill_4h }}
           BACKFILL_SPOT: ${{ inputs.backfill_spot }}
@@ -302,6 +311,30 @@ jobs:
             exit 1
           fi
           echo "bar tables published"
+
+      # A failed IDLE spot pair is left out of the fetch without stopping the publish (up to 5,
+      # scripts/fetch_hyperliquid.R, #1099). The fetcher writes spot_idle_failed=<N> to the
+      # step output; here the run turns red when N is above 0, so a skipped pair is never green
+      # and never lost in a warning. An empty or non-numeric value is "could not decide", also
+      # red. Both steps of this job report independently (always()), so a withheld-bars week and
+      # a skipped pair are both shown. The tables were already published by then: only the
+      # pair's rows are missing, and the next run refetches it from its last stored bar.
+      - name: Fail if an idle spot pair was left out
+        if: always()
+        env:
+          IDLE: ${{ needs.weekly.outputs.spot_idle_failed }}
+        run: |
+          case "$IDLE" in
+            ''|*[!0-9]*)
+              echo "::error::could not decide: the fetch step reported no usable count of skipped idle spot pairs (got '$IDLE'): see the weekly job."
+              exit 1
+              ;;
+          esac
+          if [ "$IDLE" -gt 0 ]; then
+            echo "::error::$IDLE idle spot pair(s) failed and were left out of this run. Everything else was published; the next run refetches them from their last stored bar. See the weekly job's warning for the names."
+            exit 1
+          fi
+          echo "no idle spot pair was left out"
 
   # The 5-minute candles as one file per UTC day (#1103). Its own job: a failure here never
   # blocks the tables, and the tables' failure never blocks this.
