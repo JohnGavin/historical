@@ -107,6 +107,21 @@ test_that("Q3: an NA price is undecided, but an impossible bar elsewhere still f
   expect_equal(hl_q3_bar_consistency(d, "1h")$status, "FAIL")
 })
 
+test_that("Q3: exempt_untraded skips only the price-order rules on volume-0 bars, and counts them", {
+  d <- .bars(n = 4); d$low[2] <- 1.5; d$high[2] <- 2; d$volume_base[2] <- 0
+  expect_equal(hl_q3_bar_consistency(d, "1h")$status, "FAIL")          # default: unchanged
+  x <- d; x$high[2] <- 1                                               # low > high is never exempt
+  expect_equal(hl_q3_bar_consistency(x, "1h", exempt_untraded = TRUE)$details$rule, "low_above_high")
+  r <- hl_q3_bar_consistency(d, "1h", exempt_untraded = TRUE)
+  expect_equal(r$status, "PASS")
+  expect_equal(r$per_market$n_exempted, 1L)
+  d$low[3] <- 0; d$volume_base[3] <- 0                                 # low <= 0 is never exempt
+  r <- hl_q3_bar_consistency(d, "1h", exempt_untraded = TRUE)
+  expect_equal(r$details$rule, "low_not_positive")
+  n <- .bars(n = 4); n$low[2] <- 1.5; n$volume_base[2] <- NA           # NA volume is not exempt
+  expect_equal(hl_q3_bar_consistency(n, "1h", exempt_untraded = TRUE)$status, "FAIL")
+})
+
 # ── Q4 grains agree ────────────────────────────────────────────────
 
 test_that("Q4: 15m volume sums to the hourly volume; a wrong hourly volume fails", {

@@ -176,17 +176,29 @@ hl_q2_duplicates <- function(bars, grain) {
 }
 
 # -- Q3: bar consistency ------------------------------------------------------------
-# low <= min(open, close); high >= max(open, close); low > 0; volume_base >= 0.
+# low <= min(open, close); high >= max(open, close); low <= high; low > 0;
+# volume_base >= 0.
 # FAIL: an impossible bar (listed by rule). INDETERMINATE: a rule that cannot be
 # evaluated for a bar (a price or volume is NA) and no bar already impossible.
-hl_q3_bar_consistency <- function(bars, grain) {
+# `exempt_untraded`: a bar with volume_base exactly 0 (not NA) is not judged by the two
+# price-ORDER rules against open and close; low <= high, low > 0 and volume >= 0 still apply. per_market$n_exempted counts the
+# bars that broke an order rule and were let through.
+hl_q3_bar_consistency <- function(bars, grain, exempt_untraded = FALSE) {
   d <- hl_q_prepare(bars, grain, c("open", "high", "low", "close", "volume_base"))
   rules <- list(
     low_above_open_or_close = d$low > pmin(d$open, d$close),
     high_below_open_or_close = d$high < pmax(d$open, d$close),
+    low_above_high = d$low > d$high,
     low_not_positive = d$low <= 0,
     volume_negative = d$volume_base < 0
   )
+  exempted <- logical(nrow(d))
+  if (exempt_untraded) {
+    untraded <- d$volume_base %in% 0
+    order_rules <- c("low_above_open_or_close", "high_below_open_or_close")
+    exempted <- untraded & (rules[[order_rules[1]]] %in% TRUE | rules[[order_rules[2]]] %in% TRUE)
+    for (r in order_rules) rules[[r]][untraded] <- FALSE
+  }
   rows <- list(); det <- list()
   for (m in unique(d$market)) {
     k <- d$market == m
@@ -205,7 +217,8 @@ hl_q3_bar_consistency <- function(bars, grain) {
     rows[[m]] <- hl_q_row(m, st, n_viol,
                           if (st == "FAIL") sprintf("%d impossible bar(s)", n_viol)
                           else if (st == "INDETERMINATE") sprintf("%d rule check(s) undecidable: NA values", n_und)
-                          else "")
+                          else "",
+                          n_exempted = sum(exempted[k], na.rm = TRUE))
   }
   hl_q_result("Q3 bar consistency", grain, hl_q_bind(rows), hl_q_bind(det))
 }

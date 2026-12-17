@@ -17,6 +17,11 @@ name: Hyperliquid weekly history
 #   scripts/hf_upload_commit.sh            tables + the tar in ONE commit, read back
 # A step that fails stops the job and NOTHING is published: a partial fetch (a market that
 # failed) is never published, because the next run's start date would then skip its gap.
+# The one exception is the quality gate (scripts/hl_quality_gate.R, #870 #1099): when the bar
+# tables fail it (or cannot be judged), ONLY the eight bar tables are withheld; snapshot,
+# funding and reference tables and the packed raw replies still publish (they cannot all be
+# refetched), and the bars-gate job turns the run red. The bar tables stay at last week's
+# version until a fix, or a line with a reason in data/hl_quality_exceptions.tsv, is merged.
 # Not configured (HF_TOKEN missing) is exit 3 and the job FAILS: silence is never green.
 #
 # Runtime. Measured: a FULL fetch (--start=2023-01-01, every market's whole funding history)
@@ -112,6 +117,8 @@ jobs:
     env:
       HD_HF_REPO: JohnGavin/finance-data
       HD_HF_REPO_VISIBILITY: public
+    outputs:
+      bars: ${{ steps.gate.outputs.bars }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
@@ -143,7 +150,7 @@ jobs:
           # take about an hour; see data-poll.yml).
           repos <- Sys.getenv("RSPM", unset = "")
           if (!nzchar(repos)) repos <- "https://cloud.r-project.org"
-          need <- c("arrow", "dplyr", "cli", "httr2", "jsonlite", "rlang", "here")
+          need <- c("arrow", "dplyr", "cli", "httr2", "jsonlite", "rlang", "here", "pointblank")
           install.packages(need, repos = repos)
           missing <- need[!need %in% rownames(installed.packages())]
           if (length(missing) > 0L) stop("Failed to install: ", paste(missing, collapse = ", "))
@@ -155,9 +162,10 @@ jobs:
 
       # Public read: no token. Exit 3 unless the seed marker and EVERY expected table came
       # down whole (readable, and not fewer rows than the marker recorded at seed).
+      # hl_old_marker.json is the marker as it was before this run (the quality gate needs it).
       - name: Download the tables from Hugging Face
         run: |
-          Rscript scripts/hl_history_guard.R download --dir=hl_dist
+          Rscript scripts/hl_history_guard.R download --dir=hl_dist --marker-out=hl_old_marker.json
           cp -R hl_dist hl_old
 
       - name: Fetch what is new
@@ -204,6 +212,35 @@ jobs:
           Rscript scripts/hl_history_guard.R pack --raw-dir=hl_raw --out-dir=hf_stage/hyperliquid/raw/weekly --name="${GITHUB_RUN_ID}"
           find hf_stage -type f | sort
 
+      # Quality gate on the files that ship (#870, #1099). Exit 0: everything publishes. Any
+      # other exit (1 a bar breaks a rule, 3 could not decide, or a crash): the eight bar
+      # tables are withheld, the rest still publishes, and the bars-gate job fails the run.
+      # `withhold` copies the withheld bar tables to hl_stage_full for the report and the
+      # artifact. If `withhold` fails, or this step TIMES OUT, the job fails and NOTHING is
+      # published, not only the bar tables.
+      - name: Quality gate, bar tables
+        id: gate
+        timeout-minutes: 30
+        run: |
+          rc=0
+          Rscript scripts/hl_quality_gate.R gate --dir=hf_stage/hyperliquid || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            echo "bars=ok" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::error::quality gate exit $rc: the bar tables are withheld from this publish."
+          Rscript scripts/hl_quality_gate.R withhold --dir=hf_stage/hyperliquid --old-marker=hl_old_marker.json --keep=hl_stage_full/hyperliquid
+          echo "bars=withheld" >> "$GITHUB_OUTPUT"
+
+      # Never blocks. In a withheld week it reads the kept copy, so the report still sees the bars.
+      - name: Quality report
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          dir=hf_stage/hyperliquid
+          if [ -d hl_stage_full ]; then dir=hl_stage_full/hyperliquid; fi
+          Rscript scripts/hl_quality_gate.R report --dir="$dir"
+
       # The only step that sees HF_TOKEN.
       - name: Publish to Hugging Face (one commit)
         env:
@@ -211,15 +248,36 @@ jobs:
         run: |
           bash scripts/hf_upload_commit.sh hf_stage "data: hyperliquid weekly history $(date -u +%Y-%m-%d) (Refs #1088)"
 
-      # A recovery copy of what was staged (public data only), kept 14 days, whatever happened.
+      # A recovery copy of what was staged (public data only), kept 60 days, whatever happened.
       - name: Keep the staged files as an artifact
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: hl-weekly-stage-${{ github.run_id }}
-          path: hf_stage
-          retention-days: 14
+          # hl_stage_full exists only when the quality gate withheld the bar tables.
+          path: |
+            hf_stage
+            hl_stage_full
+          retention-days: 60
           if-no-files-found: ignore
+
+  # Turns the run red when the quality gate withheld the bar tables. Its own job: the rest of
+  # the weekly job has already published, and trade-set (which needs only weekly) still runs
+  # from the previous bar tables, so hl-1m.yml keeps a market list.
+  bars-gate:
+    needs: weekly
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail if the bar tables were withheld
+        env:
+          BARS: ${{ needs.weekly.outputs.bars }}
+        run: |
+          if [ "$BARS" != "ok" ]; then
+            echo "::error::the bar tables were not published this week (quality gate): see the weekly job. They stay held until a fix or a line in data/hl_quality_exceptions.tsv is merged; 15-minute history starts to be lost after about six weekly runs."
+            exit 1
+          fi
+          echo "bar tables published"
 
   # The 5-minute candles as one file per UTC day (#1103). Its own job: a failure here never
   # blocks the tables, and the tables' failure never blocks this.
