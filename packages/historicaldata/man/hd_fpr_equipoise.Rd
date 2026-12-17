@@ -33,6 +33,7 @@ hd_fpr_equipoise(c(0.05, 0.01, 0.001))
 Other calibration: 
 \code{\link{hd_block_boot_sharpe_ci}()},
 \code{\link{hd_interval_coverage}()},
-\code{\link{hd_interval_score}()}
+\code{\link{hd_interval_score}()},
+\code{\link{hd_paired_sharpe_diff}()}
 }
 \concept{calibration}

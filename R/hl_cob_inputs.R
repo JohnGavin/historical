@@ -42,6 +42,17 @@
 .HL_COB_SNAPSHOT_MAX_AGE_DAYS  <- 45
 .HL_COB_MAX_DISTRIBUTION_YIELD <- 0.2
 .HL_COB_SNAPSHOT_FILE          <- "etf_yield_snapshot.csv"
+# Order-book depth (#1103): the three trade sizes, in USD notional per side, at which the cost
+# of crossing the book is shown. Chosen to span a small to a large account, NOT from data: they
+# were fixed before any book data was read, and they are never tuned to what the books show.
+.HL_COB_DEPTH_SIZES_USD <- c(1000, 10000, 100000)
+# The summary across snapshots: the median and this percentile (90th, no interpolation).
+.HL_COB_DEPTH_PCTL      <- 0.9
+# Fewer full-precision book snapshots than this for a market: INDETERMINATE. A floor chosen
+# before the data (a few hours at one snapshot a minute), so a market seen for minutes shows no figure.
+.HL_COB_MIN_BOOK_SNAPSHOTS <- 100L
+# Window of book snapshots read (days, ending at the latest daily bar): bounds the read.
+.HL_COB_BOOK_WINDOW_DAYS   <- 30L
 
 # ── Committed hand-entered inputs (data/hl_cob/) ────────────────────────────
 
@@ -717,6 +728,171 @@ hl_cob_write_yield_snapshot <- function(prices, dividends, path, asof = Sys.Date
   )
   writeLines(lines, path)
   list(status = 0L, message = paste0("wrote ", path))
+}
+
+# ── Order-book depth at fixed trade sizes (#1103) ───────────────────────────
+
+# Cost of crossing one side of a book at one size, walking the levels: list(fill_px, reason).
+# `px`, `sz` are one side's levels from the touch outwards (price in USD, size in COIN units);
+# `size_usd` is the notional to fill. The fill price is the volume-weighted average price:
+# the notional divided by the quantity it buys (or sells) across the levels it eats.
+.hl_book_walk <- function(px, sz, size_usd) {
+  cum <- cumsum(px * sz)
+  n <- length(cum)
+  if (cum[n] < size_usd) {
+    return(list(fill_px = NA_real_,
+                reason = sprintf("book too thin: %d levels hold %s USD, size is %s USD", n,
+                                 format(round(cum[n]), big.mark = ","),
+                                 format(size_usd, big.mark = ",", scientific = FALSE))))
+  }
+  k <- which(cum >= size_usd)[1L]
+  qty_before <- if (k > 1L) sum(sz[seq_len(k - 1L)]) else 0
+  usd_before <- if (k > 1L) cum[k - 1L] else 0
+  qty <- qty_before + (size_usd - usd_before) / px[k]
+  list(fill_px = size_usd / qty, reason = NA_character_)
+}
+
+# TRUE when a book is usable: equal-length finite positive levels, bids falling, asks rising,
+# not crossed. The drain's parser enforces the same; a summary over many snapshots drops a bad
+# one and counts it, the single-book function aborts.
+.hl_book_valid <- function(bid_px, bid_sz, ask_px, ask_sz) {
+  ok_side <- function(px, sz) {
+    length(px) > 0L && length(px) == length(sz) && all(is.finite(px)) && all(is.finite(sz)) &&
+      all(px > 0) && all(sz > 0)
+  }
+  ok_side(bid_px, bid_sz) && ok_side(ask_px, ask_sz) &&
+    !is.unsorted(rev(bid_px), strictly = TRUE) && !is.unsorted(ask_px, strictly = TRUE) &&
+    bid_px[1L] < ask_px[1L]
+}
+
+#' Quoted spread of one book in basis points of the mid price
+#' @param bid_px,ask_px Best bid and best ask (USD).
+#' @return Numeric bps: `(ask - bid) / mid * 1e4`.
+#' @noRd
+hl_book_quoted_spread_bps <- function(bid_px, ask_px) {
+  (ask_px - bid_px) / ((ask_px + bid_px) / 2) * 1e4
+}
+
+#' Fill price and cost of buying and selling fixed notionals against one book snapshot
+#'
+#' A BUY walks the asks, a SELL walks the bids, each for `size_usd` of notional (price x
+#' size in coin units summed over the levels eaten). The fill price is the volume-weighted
+#' average; the cost is its distance from the mid price in basis points, positive when it
+#' is worse than mid (a buy above mid, a sell below). A side whose levels hold less than the
+#' size cannot be filled: the fill price and cost are NA and `reason` says how much it holds.
+#'
+#' @param bid_px,bid_sz Bid levels from the best outwards: price (USD), size (coin units).
+#' @param ask_px,ask_sz Ask levels from the best outwards.
+#' @param sizes_usd Notional per side, USD.
+#' @return Tibble, one row per side and size: side ("buy"/"sell"), size_usd, fill_px, cost_bps, reason.
+#' @noRd
+hl_book_fill_cost <- function(bid_px, bid_sz, ask_px, ask_sz, sizes_usd = .HL_COB_DEPTH_SIZES_USD) {
+  if (!is.numeric(sizes_usd) || length(sizes_usd) == 0L || anyNA(sizes_usd) || any(sizes_usd <= 0)) {
+    cli::cli_abort(c("x" = "{.arg sizes_usd} must be positive numbers (USD notional)."))
+  }
+  if (!.hl_book_valid(bid_px, bid_sz, ask_px, ask_sz)) {
+    cli::cli_abort(c("x" = "The book is not usable: levels must be finite and positive, bids falling, asks rising, best bid below best ask."))
+  }
+  mid <- (bid_px[1L] + ask_px[1L]) / 2
+  one <- function(side, size) {
+    w <- if (side == "buy") .hl_book_walk(ask_px, ask_sz, size) else .hl_book_walk(bid_px, bid_sz, size)
+    cost <- if (is.na(w$fill_px)) NA_real_ else if (side == "buy") (w$fill_px / mid - 1) * 1e4 else (1 - w$fill_px / mid) * 1e4
+    tibble::tibble(side = side, size_usd = size, fill_px = w$fill_px, cost_bps = cost, reason = w$reason)
+  }
+  grid <- expand.grid(size = sizes_usd, side = c("buy", "sell"), stringsAsFactors = FALSE)
+  dplyr::bind_rows(Map(one, grid$side, grid$size))
+}
+
+#' Per-market summary of order-book depth across snapshots
+#'
+#' Full-precision snapshots only (`n_sig_figs == 0`: the coarse one merges levels, so its depth
+#' is not the book's). Per snapshot, the cost of a buy and of a sell at each size, as in
+#' [hl_book_fill_cost()]; a snapshot too thin to fill a size counts as an INFINITE cost, so the
+#' median and the percentile are never taken over only the books that happened to be deep
+#' enough. A median or percentile that is infinite is NA (the book was too thin that often).
+#' The percentile is `pctl` with no interpolation (an observed snapshot's cost). A market with
+#' fewer than `min_snapshots` usable snapshots is INDETERMINATE and shows no figure.
+#'
+#' @param books Data frame: dex, coin, n_sig_figs, bid_px, bid_sz, ask_px, ask_sz (the last
+#'   four are list columns, one numeric vector per snapshot).
+#' @param sizes_usd,pctl,min_snapshots See the constants.
+#' @return Tibble, one row per market, side ("buy"/"sell") and size: n_snapshots (usable),
+#'   n_invalid, n_thin, cost_median_bps, cost_p90_bps (the `pctl` percentile), spread_median_bps, status
+#'   ("ok", "NA: ..." or "INDETERMINATE: ...").
+#' @noRd
+hl_book_depth_summary <- function(books, sizes_usd = .HL_COB_DEPTH_SIZES_USD, pctl = .HL_COB_DEPTH_PCTL,
+                                  min_snapshots = .HL_COB_MIN_BOOK_SNAPSHOTS) {
+  need <- c("dex", "coin", "n_sig_figs", "bid_px", "bid_sz", "ask_px", "ask_sz")
+  if (!all(need %in% names(books))) {
+    cli::cli_abort(c("x" = "{.arg books} lacks column{?s} {.field {setdiff(need, names(books))}}."))
+  }
+  if (!is.numeric(pctl) || length(pctl) != 1L || pctl <= 0 || pctl >= 1) {
+    cli::cli_abort(c("x" = "{.arg pctl} must be one number in (0, 1)."))
+  }
+  empty <- tibble::tibble(dex = character(), coin = character(), side = character(),
+                          size_usd = numeric(), n_snapshots = integer(), n_invalid = integer(),
+                          n_thin = integer(), cost_median_bps = numeric(), cost_p90_bps = numeric(),
+                          spread_median_bps = numeric(), status = character())
+  b <- books[books$n_sig_figs %in% 0L, ]
+  if (nrow(b) == 0L) return(empty)
+  ns <- length(sizes_usd)
+  inf_if_na <- function(v) ifelse(is.na(v), Inf, v)
+  per_snapshot <- function(i) {
+    bp <- b$bid_px[[i]]; bs <- b$bid_sz[[i]]; ap <- b$ask_px[[i]]; az <- b$ask_sz[[i]]
+    if (!.hl_book_valid(bp, bs, ap, az)) return(rep(NA_real_, 2L * ns + 1L))
+    f <- hl_book_fill_cost(bp, bs, ap, az, sizes_usd)
+    c(inf_if_na(f$cost_bps[f$side == "buy"]), inf_if_na(f$cost_bps[f$side == "sell"]),
+      hl_book_quoted_spread_bps(bp[1L], ap[1L]))
+  }
+  m <- vapply(seq_len(nrow(b)), per_snapshot, numeric(2L * ns + 1L))
+  m <- matrix(m, nrow = 2L * ns + 1L)
+  rows <- list()
+  key <- paste(b$dex, b$coin, sep = "\r")
+  for (kk in unique(key)) {
+    idx <- which(key == kk)
+    sub <- m[, idx, drop = FALSE]
+    valid <- !is.na(sub[1L, ])
+    n_ok <- sum(valid)
+    spread <- if (n_ok >= min_snapshots) stats::median(sub[2L * ns + 1L, valid]) else NA_real_
+    for (dir in c("buy", "sell")) {
+      for (j in seq_len(ns)) {
+        v <- sub[(if (dir == "buy") 0L else ns) + j, valid]
+        thin <- sum(is.infinite(v))
+        med <- if (n_ok >= min_snapshots) stats::median(v) else NA_real_
+        p90 <- if (n_ok >= min_snapshots) unname(stats::quantile(v, pctl, type = 1)) else NA_real_
+        status <- if (n_ok < min_snapshots) {
+          sprintf("INDETERMINATE: %d order-book snapshots, fewer than %d", n_ok, min_snapshots)
+        } else if (is.infinite(med)) {
+          sprintf("NA: book too thin to fill %s USD in %d of %d snapshots",
+                  format(sizes_usd[j], big.mark = ",", scientific = FALSE), thin, n_ok)
+        } else "ok"
+        rows[[length(rows) + 1L]] <- tibble::tibble(
+          dex = b$dex[idx[1L]], coin = b$coin[idx[1L]], side = dir, size_usd = sizes_usd[j],
+          n_snapshots = n_ok, n_invalid = length(idx) - n_ok, n_thin = thin,
+          cost_median_bps = if (is.infinite(med)) NA_real_ else med,
+          cost_p90_bps = if (is.infinite(p90)) NA_real_ else p90,
+          spread_median_bps = spread, status = status)
+      }
+    }
+  }
+  dplyr::bind_rows(rows)
+}
+
+#' The read-step of the book snapshots: filter and column choice, as a function of the data
+#'
+#' The table is large (20 levels a side as list columns), so it is cut in the read: the coins
+#' of the liquid set, full precision only, snapshots since `since`, and only the columns the
+#' summary uses. Reads `hyperliquid/perp_l2_book/date=*/cf-2.parquet`.
+#' @param coins Coins of the liquid set.
+#' @param since POSIXct (UTC): the earliest `run_time` kept.
+#' @return A function(lazy_table) -> lazy_table, for `.hl_cob_read_optional(url, prep)`.
+#' @noRd
+hl_cob_book_prep <- function(coins, since) {
+  function(x) {
+    x |>
+      dplyr::filter(coin %in% !!coins, n_sig_figs == 0L, run_time >= !!since) |>
+      dplyr::select(dex, coin, run_time, n_sig_figs, bid_px, bid_sz, ask_px, ask_sz)
+  }
 }
 
 # ── The liquid set ──────────────────────────────────────────────────────────

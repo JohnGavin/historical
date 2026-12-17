@@ -1,0 +1,82 @@
+name: Verify (top-level code)
+
+# Runs scripts/verify.sh on PRs that change top-level code, which no other
+# workflow covers (r-tests and pkgctx-check only fire on
+# packages/historicaldata/**). Issue #1112.
+#
+# Scope: verify.sh only (parse both _targets.R, tar_validate, root + package
+# testthat suites). It never builds targets: CI has no store and tar_make is a
+# main-checkout job. verify.sh's encoded baseline failures apply unchanged.
+#
+# Security: pull_request only (never pull_request_target), read-only token,
+# no secrets used, every action pinned by full commit SHA.
+
+on:
+  pull_request:
+    paths:
+      - 'R/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'docs/_targets.R'
+      - '_targets.R'
+      - 'flake.nix'
+      - 'flake.lock'
+      - 'docs/*.qmd'
+      - '.github/workflows/verify.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          # Same trusted-substituter setup as r-tests.yml (issue #288): the
+          # rstats-on-nix cache avoids compiling R from source.
+          extra-conf: |
+            trusted-users = root runner
+            extra-substituters = https://rstats-on-nix.cachix.org
+            extra-trusted-public-keys = rstats-on-nix.cachix.org-1:vdiiVgocg6WeJrODIqdprZRUrhi1JzhBnXv7aWI6+F0=
+
+      # Nix store cache (free, via the Actions cache). Keyed on the flake
+      # inputs; falls back to the newest cache of any earlier flake.
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+          gc-max-store-size-linux: 5G
+
+      # Docs-only change (every changed file is docs/*.qmd): the quick mode is
+      # enough, since no R, script or test changed.
+      - name: Choose verify mode
+        id: mode
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          changed="$(git diff --name-only "origin/${BASE_REF}...HEAD")"
+          echo "Changed files:"
+          echo "$changed"
+          if [ -n "$changed" ] && ! echo "$changed" | grep -qvE '^docs/[^/]*\.qmd$'; then
+            echo "flag=--quick" >> "$GITHUB_OUTPUT"
+          else
+            echo "flag=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run scripts/verify.sh
+        env:
+          VERIFY_FLAG: ${{ steps.mode.outputs.flag }}
+        run: |
+          # shellcheck disable=SC2086
+          scripts/verify.sh $VERIFY_FLAG

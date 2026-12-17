@@ -19,6 +19,9 @@ source(here::here("scripts", "fetch_hyperliquid.R"))
 .mac_core <- .fx("meta_core.json")
 .apm <- .fx("allperpmetas.json")
 .spot_meta <- .fx("spotmeta.json")
+# @3 is fetched like every listed pair now; point it at tokens the trimmed token list resolves
+# (3 = LICK, 0 = USDC), or every hl_run here would warn about its real token index 4.
+.spot_meta$universe[[3]]$tokens <- list(3L, 0L)
 .spot_ctx <- .fx("spotmetaandassetctxs.json")
 .h1 <- .fx("candles_btc_1h_inprogress.json")
 .fetch_ms <- as.numeric(.h1[[length(.h1)]]$t) + 1

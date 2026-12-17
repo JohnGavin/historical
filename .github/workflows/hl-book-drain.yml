@@ -1,8 +1,10 @@
 name: Hyperliquid order-book drain
 
-# Every 3 hours: copy the order-book snapshots that the Cloudflare Worker keeps in D1 into
-# the public Hugging Face dataset, then delete from D1 only what Hugging Face provably holds
-# (#1103, Worker 2).
+# Copy the order-book snapshots that the Cloudflare Worker keeps in D1 into the public Hugging
+# Face dataset, then delete from D1 only what Hugging Face provably holds (#1103, Worker 2).
+# The cron asks for a run every 3 hours, but GitHub starts it about twice a day (measured
+# 1-15 December 2026: median gap 14.7 h, longest 26.2 h; #1186). cloudflare-workers.yml fails
+# when nothing has been published for too long (scripts/check_hl_drain_staleness.sh).
 #   cloudflare/hl-book-collector/    the Worker (cron every 5 minutes, runs on Cloudflare, not here)
 #   scripts/drain_hl_l2book_d1.R     --mode=stage: D1 -> staging folder (per-day existence by
 #                                    folder listing, merge guard; deletes nothing)
@@ -10,6 +12,11 @@ name: Hyperliquid order-book drain
 #   scripts/drain_hl_l2book_d1.R     --mode=ack: re-reads HF, deletes the published runs from D1
 #   scripts/check_hl_book_coverage.R the last 6 drained hours of the public ledger must each hold
 #                                    runs (reads HF only; a FAIL fails the job, never the publish)
+# The same job then drains the stablecoin trade collector (#1167) the same way:
+#   scripts/drain_hl_trades_d1.R     --mode=stage | --mode=ack, in its own staging folder and
+#                                    commit; it deletes only rows older than 48 h that Hugging
+#                                    Face holds. It uses the same account id and token (the
+#                                    database is looked up by name).
 # A late start loses nothing (D1 keeps the rows until they are published; the alert fires at
 # 300 MB). Not configured (a secret missing) is exit 3 and the job FAILS: silence is never green.
 #
@@ -155,13 +162,68 @@ jobs:
           echo "coverage check exit code: $code"
           exit 0
 
+      # ── Stablecoin trades (#1167): the same three steps, their own folder and commit ──
+      - name: Drain the trades of D1 into the staging folder
+        id: tdrain
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_D1_ACCOUNT_ID }}
+          CF_D1_API_TOKEN: ${{ secrets.CF_D1_API_TOKEN }}
+        run: |
+          set +e
+          Rscript scripts/drain_hl_trades_d1.R --mode=stage --out-dir=hf_stage_trades
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "trade drain exit code: $code"
+          exit 0
+
+      - name: Publish the staged trades to Hugging Face (one commit)
+        id: tupload
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set +e
+          if [ -z "$(find hf_stage_trades -type f 2>/dev/null)" ]; then
+            echo "Nothing staged for the trades."
+            echo "code=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          bash scripts/hf_upload_commit.sh hf_stage_trades "data: hyperliquid stablecoin trades, drain $(date -u +%Y-%m-%dT%H:%MZ) (Refs #1167)"
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "trade upload exit code: $code"
+          exit 0
+
+      - name: Delete the published trade rows from D1
+        id: tack
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_D1_ACCOUNT_ID }}
+          CF_D1_API_TOKEN: ${{ secrets.CF_D1_API_TOKEN }}
+          UPLOAD: ${{ steps.tupload.outputs.code }}
+        run: |
+          set +e
+          if [ "$UPLOAD" != "0" ]; then
+            echo "Upload did not pass (code ${UPLOAD:-unknown}): nothing is deleted from D1."
+            echo "code=3" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          Rscript scripts/drain_hl_trades_d1.R --mode=ack
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "trade ack exit code: $code"
+          exit 0
+
       # A recovery copy of what was staged (public data only), kept 14 days, whatever happened.
+      # WARNING: never upload these files by hand over the dataset without comparing first. Each
+      # is a whole day file as of THIS run; a later drain may have added rows and then deleted
+      # them from D1, so an old copy would shrink the published file and those rows would be lost.
       - name: Keep the staged days as an artifact
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: hl-book-stage-${{ github.run_id }}
-          path: hf_stage_books
+          path: |
+            hf_stage_books
+            hf_stage_trades
           retention-days: 14
           if-no-files-found: ignore
 
@@ -172,10 +234,13 @@ jobs:
           UPLOAD: ${{ steps.upload.outputs.code }}
           ACK: ${{ steps.ack.outputs.code }}
           COVERAGE: ${{ steps.coverage.outputs.code }}
+          TDRAIN: ${{ steps.tdrain.outputs.code }}
+          TUPLOAD: ${{ steps.tupload.outputs.code }}
+          TACK: ${{ steps.tack.outputs.code }}
         run: |
-          echo "drain=${DRAIN:-unknown} upload=${UPLOAD:-unknown} ack=${ACK:-unknown} coverage=${COVERAGE:-unknown}"
+          echo "drain=${DRAIN:-unknown} upload=${UPLOAD:-unknown} ack=${ACK:-unknown} coverage=${COVERAGE:-unknown} tdrain=${TDRAIN:-unknown} tupload=${TUPLOAD:-unknown} tack=${TACK:-unknown}"
           worst=0
-          for c in "${DRAIN:-3}" "${UPLOAD:-3}" "${ACK:-3}" "${COVERAGE:-3}"; do
+          for c in "${DRAIN:-3}" "${UPLOAD:-3}" "${ACK:-3}" "${COVERAGE:-3}" "${TDRAIN:-3}" "${TUPLOAD:-3}" "${TACK:-3}"; do
             if [ "$c" = "1" ]; then worst=1; fi
             if [ "$c" != "0" ] && [ "$c" != "1" ] && [ "$worst" -eq 0 ]; then worst=3; fi
           done

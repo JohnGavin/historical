@@ -1,6 +1,6 @@
 name: Hyperliquid 1-minute candles
 
-# Twice a day: fetch the 1-minute candles of every market in trade_set.json (the liquid set, at
+# Three times a day: fetch the 1-minute candles of every market in trade_set.json (the liquid set, at
 # most 15 markets) and publish them to the public Hugging Face dataset as one file per UTC day,
 # hyperliquid/perp_1m/date=<D>/part.parquet (#1103). The laptop is never involved.
 #   scripts/hl_trade_set.R coins          the market list, read from hyperliquid/trade_set.json on
@@ -12,9 +12,10 @@ name: Hyperliquid 1-minute candles
 #   scripts/hf_upload_commit.sh           the day files in ONE commit, read back identical
 #   scripts/hl_bar_gap_check.R            per market and day: PASS / FAIL / INDETERMINATE
 #
-# Why twice a day. The API keeps the last 5,000 one-minute bars (about 83 hours), and a scheduled
-# start on GitHub can be up to about 11 hours late, so one run a day would lose data after two
-# misses; twice a day leaves room for two. Weight: 15 markets x (20 + 5,000 / 60) = about 1,550
+# Why three times a day. The API keeps the last 5,000 one-minute bars (about 83 hours), and a
+# scheduled start on GitHub can be many hours late or not happen: successful runs have been up to
+# 42 hours apart on two runs a day, so a third is scheduled. A failed R setup (seen 9 Dec 2026:
+# apt found no Ubuntu packages) is retried once after a minute. Weight: 15 markets x (20 + 5,000 / 60) = about 1,550
 # per run, paced at 900 of the documented 1,200 a minute: about 2 minutes of fetching.
 # One market must never block the others (#1121 item 3). A market whose fetch still fails after
 # its back-offs (HTTP 429, three tries a minute apart) is SKIPPED for this run: its existing rows
@@ -32,7 +33,7 @@ name: Hyperliquid 1-minute candles
 
 on:
   schedule:
-    - cron: '41 5,17 * * *'
+    - cron: '41 5,17,23 * * *'
   workflow_dispatch:
 
 permissions:
@@ -65,7 +66,21 @@ jobs:
           fi
           echo "HF_TOKEN is configured."
 
+      # One retry of the R setup: its apt and download calls can fail for a moment. A composite
+      # action cannot retry itself, so the step is written twice. `outcome` is the result before
+      # `continue-on-error`; the second attempt has none, so a second failure fails the job.
       - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+        id: setup_r
+        continue-on-error: true
+        with:
+          r-version: '4.4'
+
+      - name: Wait before the R setup retry
+        if: steps.setup_r.outcome == 'failure'
+        run: sleep 60
+
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+        if: steps.setup_r.outcome == 'failure'
         with:
           r-version: '4.4'
 

@@ -142,3 +142,38 @@ test_that("glossary metric_unit canonical_value is a member of its own values", 
   entity <- load_glossary()$metric_unit
   expect_true(entity$canonical_value %in% entity$values)
 })
+
+# ── perp_etf_ticker: derived from data/hl_cob/perp_etf_map.csv (#870) ────────
+
+test_that("every perp_etf_map row resolves to its ETF, derived from the CSV not copied", {
+  resolution <- load_entity_resolution()
+  m <- utils::read.csv(.repo_data_file("hl_cob/perp_etf_map.csv"),
+                       comment.char = "#", stringsAsFactors = FALSE)
+  expect_gt(nrow(m), 0L)
+  expect_identical(resolve_entity(m$coin, "perp_etf_ticker", resolution), m$etf)
+  # one home: the YAML carries no copy of the pairs
+  yaml_keys <- names(yaml::read_yaml(.repo_data_file("entity_resolution.yaml")))
+  expect_false("perp_etf_ticker" %in% yaml_keys)
+  expect_true("perp_etf_ticker" %in% names(load_glossary()))
+})
+
+test_that("a planted unknown coin does not resolve", {
+  resolution <- load_entity_resolution()
+  expect_identical(resolve_entity("xyz:NOSUCHCOIN", "perp_etf_ticker", resolution), "xyz:NOSUCHCOIN")
+})
+
+test_that("a changed CSV row changes the resolution (the table follows its home)", {
+  f <- withr::local_tempfile(fileext = ".csv")
+  writeLines(c("# note", "coin,etf,etf_kind", "xyz:AAA,ZZZ,spot"), f)
+  r <- load_entity_resolution(perp_etf_map_path = f)
+  expect_identical(resolve_entity("xyz:AAA", "perp_etf_ticker", r), "ZZZ")
+  expect_identical(resolve_entity("xyz:GOLD", "perp_etf_ticker", r), "xyz:GOLD")
+})
+
+test_that("a duplicated or empty perp_etf_map aborts", {
+  f <- withr::local_tempfile(fileext = ".csv")
+  writeLines(c("coin,etf,etf_kind", "xyz:AAA,ZZZ,spot", "xyz:AAA,YYY,spot"), f)
+  expect_error(perp_etf_aliases(f), "twice")
+  writeLines("coin,etf,etf_kind", f)
+  expect_error(perp_etf_aliases(f), "non-empty")
+})

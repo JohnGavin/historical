@@ -1,0 +1,74 @@
+name: Hyperliquid stablecoin trades, coverage gate
+
+# Daily and by hand (#1167): judge what the trade collector (cloudflare/hl-trades-collector)
+# stored (D1, plus what the drain published to Hugging Face) against the official candles,
+# with scripts/check_hl_trades_coverage.R. It is the
+# check that sees a websocket which answers pings but pushes nothing. The first run that can
+# pass is 24 hours after the Worker is deployed. Read only: it writes nothing anywhere.
+# Before anything is deployed the scheduled run says NOT CHECKED and passes (--if-deployed).
+# A quiet day (too few trades to judge) or an unreadable input is exit 3, "could not decide".
+#
+# Exit code of the job is the script's: 0 PASS | 1 FAIL | 2 usage | 3 INDETERMINATE.
+# Secrets: the order-book account's CF_D1_ACCOUNT_ID and CF_D1_API_TOKEN (the database is
+# looked up by name). Every action is pinned by full commit SHA; the tag is in the comment.
+
+on:
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: 'Hours of collected data to judge (1 to 336)'
+        default: '24'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      # Presence only. The comparison with '' yields true/false, so no secret value
+      # enters this step's environment.
+      - name: Preflight, secrets configured
+        env:
+          HAS_ACCOUNT: ${{ secrets.CF_D1_ACCOUNT_ID != '' }}
+          HAS_TOKEN: ${{ secrets.CF_D1_API_TOKEN != '' }}
+        run: |
+          missing=""
+          [ "$HAS_ACCOUNT" = "true" ] || missing="$missing CF_D1_ACCOUNT_ID"
+          [ "$HAS_TOKEN" = "true" ] || missing="$missing CF_D1_API_TOKEN"
+          if [ -n "$missing" ]; then
+            echo "::error::not configured (exit 3): repository secret(s) missing:$missing."
+            exit 3
+          fi
+
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+        with:
+          r-version: '4.4'
+
+      - name: Install R dependencies
+        shell: Rscript {0}
+        run: |
+          repos <- Sys.getenv("RSPM", unset = "")
+          if (!nzchar(repos)) repos <- "https://cloud.r-project.org"
+          need <- c("cli", "httr2", "jsonlite", "arrow", "dplyr", "rlang", "here")
+          install.packages(need, repos = repos)
+          missing <- need[!need %in% rownames(installed.packages())]
+          if (length(missing) > 0L) stop("Failed to install: ", paste(missing, collapse = ", "))
+
+      - name: Coverage gate
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_D1_ACCOUNT_ID }}
+          CF_D1_API_TOKEN: ${{ secrets.CF_D1_API_TOKEN }}
+          HOURS: ${{ inputs.hours || '24' }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          args=("--hours=$HOURS")
+          if [ "$EVENT" = "schedule" ]; then args+=("--if-deployed"); fi
+          Rscript scripts/check_hl_trades_coverage.R "${args[@]}"

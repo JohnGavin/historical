@@ -8,7 +8,10 @@
 # CONTENT of an existing Worker ("Replace Worker script content without touching config or
 # metadata": PUT .../workers/scripts/<name>/content).
 #
-# Usage: cf_worker_deploy.sh --worker book|ctx --mode verify|deploy
+# Usage: cf_worker_deploy.sh --worker book|ctx|trades --mode verify|deploy
+# trades (#1167, the stablecoin trade collector, created by cf_worker_create.sh): named by its
+# wrangler.toml like book; its D1 database is looked up by name (no database id secret), and
+# liveness asks for an hl-trades-v1 chunk newer than the deploy that had a websocket connection.
 #
 # Env (never printed): CF_ACCOUNT_ID, CF_API_TOKEN (Workers Scripts edit on that account).
 #   deploy mode also needs CF_D1_DATABASE_ID (book) or CF_KV_NAMESPACE_ID (ctx), for the
@@ -62,7 +65,7 @@
 
 set -uo pipefail
 
-usage() { echo "usage: cf_worker_deploy.sh --worker book|ctx --mode verify|deploy" >&2; }
+usage() { echo "usage: cf_worker_deploy.sh --worker book|ctx|trades --mode verify|deploy" >&2; }
 
 WORKER=""
 MODE=""
@@ -76,6 +79,7 @@ done
 case "$WORKER" in
   book) DIR="hl-book-collector" ;;
   ctx) DIR="hl-ctx-collector" ;;
+  trades) DIR="hl-trades-collector" ;;
   *) usage; exit 2 ;;
 esac
 case "$MODE" in verify | deploy) ;; *) usage; exit 2 ;; esac
@@ -97,11 +101,10 @@ missing=""
 [ -n "${CF_ACCOUNT_ID:-}" ] || missing="$missing CF_ACCOUNT_ID"
 [ -n "${CF_API_TOKEN:-}" ] || missing="$missing CF_API_TOKEN"
 if [ "$MODE" = deploy ]; then
-  if [ "$WORKER" = book ]; then
-    [ -n "${CF_D1_DATABASE_ID:-}" ] || missing="$missing CF_D1_DATABASE_ID"
-  else
-    [ -n "${CF_KV_NAMESPACE_ID:-}" ] || missing="$missing CF_KV_NAMESPACE_ID"
-  fi
+  case "$WORKER" in
+    book) [ -n "${CF_D1_DATABASE_ID:-}" ] || missing="$missing CF_D1_DATABASE_ID" ;;
+    ctx) [ -n "${CF_KV_NAMESPACE_ID:-}" ] || missing="$missing CF_KV_NAMESPACE_ID" ;;
+  esac
 fi
 if [ -n "$missing" ]; then
   echo "INDETERMINATE: not configured; missing:$missing" >&2
@@ -178,8 +181,8 @@ history_state() {
 }
 
 # ── 2 resolve the Worker ────────────────────────────────────────────
-if [ "$WORKER" = book ]; then
-  NAME="$(sed -n 's/^name *= *"\([A-Za-z0-9_-]*\)".*/\1/p' "$REPO/cloudflare/hl-book-collector/wrangler.toml" 2>/dev/null | head -n 1)"
+if [ "$WORKER" != ctx ]; then
+  NAME="$(sed -n 's/^name *= *"\([A-Za-z0-9_-]*\)".*/\1/p' "$REPO/cloudflare/$DIR/wrangler.toml" 2>/dev/null | head -n 1)"
 else
   api GET "/accounts/$CF_ACCOUNT_ID/workers/scripts" "$WORK/list.json"
   if [ "$STATUS" != 200 ]; then
@@ -269,13 +272,27 @@ if [ "$STATE" != match ]; then
   exit 3
 fi
 
-# Book: the collector string the rows carry is read from the file being uploaded (one home).
+# Book and trades: the collector string the rows carry is read from the file being uploaded
+# (one home).
 COLLECTOR=""
-if [ "$WORKER" = book ]; then
+if [ "$WORKER" != ctx ]; then
   COLLECTOR="$(sed -n 's/^[[:space:]]*collector:[[:space:]]*"\(cf-[0-9A-Za-z._-]*\)".*/\1/p' "$FILE" | head -n 1)"
   case "$COLLECTOR" in
     "" | *[!0-9A-Za-z._-]*) echo "INDETERMINATE: no collector string (collector: \"cf-N\") found in $REL; nothing uploaded" >&2; exit 3 ;;
   esac
+fi
+
+# Trades: the database is looked up by name BEFORE the upload, so a failed lookup changes nothing.
+if [ "$WORKER" = trades ]; then
+  LIB="$(dirname "$EXTRACT")/cf_hl_trades_lib.sh"
+  [ -f "$LIB" ] || { echo "INDETERMINATE: cf_hl_trades_lib.sh is missing; nothing uploaded" >&2; exit 3; }
+  # shellcheck source=cf_hl_trades_lib.sh
+  . "$LIB"
+  DB_NAME="$(toml_value "$REPO/cloudflare/$DIR/wrangler.toml" database_name)"
+  case "$DB_NAME" in
+    "" | *[!0-9A-Za-z_-]*) echo "INDETERMINATE: no database_name in wrangler.toml; nothing uploaded" >&2; exit 3 ;;
+  esac
+  d1_lookup "$DB_NAME" || { echo "INDETERMINATE: the D1 database $DB_NAME could not be looked up; nothing uploaded" >&2; exit 3; }
 fi
 
 DEPLOY_EPOCH="$(date -u +%s)"
@@ -336,6 +353,11 @@ echo "read-back equals the repo file"
 # live_check: 0 a slot newer than the deploy exists, 1 none, 3 the query failed.
 live_check() {
   local body n days day names s
+  if [ "$WORKER" = trades ]; then
+    trades_live_count "$DEPLOY_ISO" "$COLLECTOR" || return 3
+    [ "$LIVE_N" -gt 0 ] && return 0
+    return 1
+  fi
   if [ "$WORKER" = book ]; then
     body="$(jq -n --arg t "$DEPLOY_ISO" --arg c "$COLLECTOR" '{sql: "SELECT COUNT(*) AS n FROM runs WHERE run_time > ? AND body LIKE ?", params: [$t, ("{\"format\":\"hl-l2book-v1\",\"collector\":\"" + $c + "\"%")]}')"
     api POST "/accounts/$CF_ACCOUNT_ID/d1/database/$CF_D1_DATABASE_ID/query" "$WORK/live.json" \
