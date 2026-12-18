@@ -360,9 +360,9 @@ plan_falsification_vignette <- function() {
     # ── K_eff_strat, K_eff_frob and Delta-Z (#1187) ───────────────────────
     # The number of tests is the simulated K_eff_strat. K_eff_frob is a
     # concentration measure that falls when a copy is added, so it is shown
-    # on its own row and never feeds the Harvey threshold.
+    # on its own row and never feeds the upper-bound figure.
     targets::tar_target(fals_vig_multiplicity, {
-      harvey_t <- round(sqrt(2 * log(fals_keff$K_eff_strat)), 2)
+      max_t_bound <- round(sqrt(2 * log(fals_keff$K_eff_strat)), 2)
 
       tibble::tibble(
         Metric = c(
@@ -372,7 +372,7 @@ plan_falsification_vignette <- function() {
           "Concentration (K_eff_frob, not a number of tests)",
           "Best IS t-stat", "Best OOS t-stat",
           "Delta-Z (IS-OOS gap)",
-          "Harvey threshold (sqrt(2*log(K_eff_strat)))"
+          "Upper bound on expected largest t under no skill (sqrt(2*log(K_eff_strat)); not a 5% threshold)"
         ),
         Value = as.character(c(
           6,
@@ -382,7 +382,7 @@ plan_falsification_vignette <- function() {
           round(fals_delta_z$z_star_is, 2),
           round(fals_delta_z$z_star_oos, 2),
           round(fals_delta_z$delta_z, 2),
-          harvey_t
+          max_t_bound
         ))
       )
     }),
@@ -391,7 +391,7 @@ plan_falsification_vignette <- function() {
       keff <- round(fals_keff$K_eff_strat, 2)
       frob <- round(fals_keff$K_eff_frob, 2)
       dz   <- round(fals_delta_z$delta_z, 2)
-      harvey_t <- round(sqrt(2 * log(fals_keff$K_eff_strat)), 2)
+      max_t_bound <- round(sqrt(2 * log(fals_keff$K_eff_strat)), 2)
 
       gh <- "https://github.com/JohnGavin/historical/blob/main"
       a_ <- function(text, url) paste0('<a href="', url, '" target="_blank" rel="noopener noreferrer">', text, '</a>')
@@ -407,8 +407,9 @@ plan_falsification_vignette <- function() {
         "so it is not used to count tests. ",
         "Delta-Z = ", dz, " measures the gap between the best in-sample and best ",
         "out-of-sample t-statistics. ",
-        "Harvey et al. (2016) threshold = sqrt(2*log(K_eff_strat)) = ", harvey_t,
-        ". A strategy's HAC t must exceed this to survive multiplicity correction. ",
+        "Upper bound on the expected largest t-statistic under no skill = sqrt(2*log(K_eff_strat)) = ", max_t_bound,
+        ": a reference level, not a 5% critical value (with 6 strategies it is below 1.96), ",
+        "so exceeding it does not establish significance. ",
         "Source: ", a_("hd_strat_keff_vertox()", paste0(gh, "/packages/historicaldata/R/hd_strat_keff_vertox.R#L63")), ", ",
         a_("hd_keff_frob()", paste0(gh, "/packages/historicaldata/R/falsification.R#L463")), ", ",
         a_("hd_delta_z()", paste0(gh, "/packages/historicaldata/R/falsification.R#L508")), "."
