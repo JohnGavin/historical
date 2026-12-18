@@ -26,6 +26,15 @@
 #' integration for the iid side. Stochasticity is controlled via the `seed`
 #' argument for reproducible pipeline targets.
 #'
+#' A rank-deficient (positive semi-definite) matrix, for example one that
+#' contains an exact copy or a blend of other strategies, is simulated through
+#' a semi-definite Cholesky factor. Every strategy stays in the simulation, so
+#' an exact copy (correlation 1 or -1) leaves the count unchanged and adding a
+#' strategy never lowers it for a fixed seed. The count is NOT the matrix rank.
+#' A matrix that is not positive semi-definite is not a correlation matrix and
+#' is rejected with an error. The definition assumes the test statistics are
+#' jointly normal.
+#'
 #' @section Companion quantity:
 #' This is distinct from `K_eff_acf` (autocorrelation-adjusted effective
 #' sample size *per series*, Newey-West) computed by
@@ -44,7 +53,8 @@
 #'   (i.e. `K_eff_strat` accurate to ~0.001 of a strategy).
 #'
 #' @return Scalar `K_eff_strat` in `[1, M]`. Never `NA`; boundary cases
-#'   return exact `1` or `M` (see Details).
+#'   return exact `1` or `M` (see Details). Aborts when `sigma` is not
+#'   positive semi-definite.
 #'
 #' @references VertoxQuant (2026), \emph{The Effective Number of Tested
 #'   Strategies}. \url{https://www.vertoxquant.com/p/the-effective-number-of-tested-strategies}
@@ -73,18 +83,37 @@ hd_strat_keff_vertox <- function(sigma, n_sim = 20000L, seed = NULL, tol = 1e-3)
     cli::cli_warn("{.arg sigma} does not have unit diagonal; treating as correlation matrix anyway.")
   }
 
-  sigma_rank <- qr(sigma, tol = 1e-10)$rank
-  if (sigma_rank < M) {
-    return(as.numeric(sigma_rank))
+  # One validity check for every path: a matrix that is not positive
+  # semi-definite is not a correlation matrix, and no count can be given.
+  min_ev <- min(eigen(sigma, symmetric = TRUE, only.values = TRUE)$values)
+  if (min_ev < -1e-8) {
+    cli::cli_abort(c(
+      "{.arg sigma} is not a valid correlation matrix: it is not positive semi-definite.",
+      "x" = "Smallest eigenvalue is {signif(min_ev, 3)}.",
+      "i" = "Pairwise-complete estimation can produce such a matrix.",
+      "i" = "No effective number of tests is returned for it."
+    ))
   }
 
-  L <- tryCatch(
-    chol(sigma),
-    error = function(e) {
-      cli::cli_warn("Cholesky failed despite rank = M; jittering diagonal by 1e-10.")
-      chol(sigma + diag(1e-10, M))
-    }
-  )
+  sigma_rank <- qr(sigma, tol = 1e-10)$rank
+  if (sigma_rank == 1L) {
+    # Every column is plus or minus the same variable: exactly one test.
+    return(1)
+  }
+
+  if (sigma_rank == M) {
+    L <- tryCatch(
+      chol(sigma),
+      error = function(e) {
+        cli::cli_warn("Cholesky failed despite rank = M; jittering diagonal by 1e-10.")
+        chol(sigma + diag(1e-10, M))
+      }
+    )
+  } else {
+    # Rank-deficient: a semi-definite factor keeps every strategy in the
+    # simulation, so a copy neither adds to nor removes from the count.
+    L <- .psd_chol_upper(sigma)
+  }
 
   if (!is.null(seed)) {
     old_seed <- if (exists(".Random.seed", envir = .GlobalEnv)) {
@@ -122,4 +151,43 @@ hd_strat_keff_vertox <- function(sigma, n_sim = 20000L, seed = NULL, tol = 1e-3)
     tol = tol
   )
   result$root
+}
+
+#' Upper-triangular factor of a positive semi-definite matrix
+#'
+#' Non-pivoted Cholesky computed row by row, giving upper-triangular `R` with
+#' `t(R) %*% R = sigma`. When a diagonal residual is at or below `tol`, that
+#' variable is an exact combination of the earlier ones and its row of `R` is
+#' set to zero.
+#'
+#' @param sigma Symmetric positive semi-definite matrix.
+#' @param tol Residual at or below which a row is treated as dependent.
+#' @return Upper-triangular matrix `R`.
+#' @keywords internal
+#' @noRd
+.psd_chol_upper <- function(sigma, tol = 1e-10) {
+  M <- nrow(sigma)
+  R <- matrix(0, M, M)
+  for (i in seq_len(M)) {
+    prev <- seq_len(i - 1L)
+    resid <- sigma[i, i] - sum(R[prev, i]^2)
+    if (resid <= tol) {
+      next
+    }
+    R[i, i] <- sqrt(resid)
+    if (i < M) {
+      later <- (i + 1L):M
+      R[i, later] <- (sigma[i, later] -
+        as.numeric(crossprod(R[prev, i], R[prev, later, drop = FALSE]))) / R[i, i]
+    }
+  }
+  err <- max(abs(t(R) %*% R - sigma))
+  if (err >= 1e-6) {
+    cli::cli_abort(c(
+      "Could not factor {.arg sigma}: the semi-definite factor does not reproduce it.",
+      "x" = "Largest reconstruction error is {signif(err, 3)}.",
+      "i" = "No effective number of tests is returned."
+    ))
+  }
+  R
 }
