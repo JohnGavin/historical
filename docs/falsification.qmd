@@ -396,7 +396,7 @@ K_eff_strat is the number K of independent tests whose expected largest squared 
 
 **K_eff_frob (concentration, not a number of tests):** K² / ||Σ||²_F, the spectral participation ratio of the correlation matrix. It describes how concentrated the correlation structure is, but it falls when a copy of a strategy is added (two independent strategies give 2, the same two plus a copy of one give 1.8), so it is not used to count tests.
 
-**Harvey threshold:** sqrt(2 * log(K_eff_strat)) — the t-statistic a strategy must exceed to survive multiplicity correction at the 5% level. Based on Harvey, Liu & Zhu (2016), "...and the Cross-Section of Expected Returns."
+**Upper bound on the expected largest t-statistic under no skill:** sqrt(2 * log(K_eff_strat)) is a ceiling on the average largest t-statistic among K_eff_strat unrelated strategies with no true edge (the true average is lower). It is not a 5% critical value: with the 6 strategies tested here it is always below the uncorrected 1.96, and a set of no-skill strategies would beat it far more often than 5% of the time, so exceeding it does not show significance. A multiple-testing threshold at a stated false-positive level is not yet shown on this page ([#1198](https://github.com/JohnGavin/historical/issues/1198){target="_blank" rel="noopener noreferrer"}). Why a higher hurdle is needed at all: Harvey, Liu & Zhu (2016), "...and the Cross-Section of Expected Returns."
 
 **Delta-Z (IS-OOS gap):**
 

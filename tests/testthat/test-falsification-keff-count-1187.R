@@ -27,8 +27,24 @@ test_that("fals_keff computes K_eff_strat from the matrix hd_keff_frob built", {
   expect_match(src, "hd_strat_keff_vertox\\(out\\$sigma", fixed = FALSE)
 })
 
-test_that("the Harvey threshold on the falsification page uses K_eff_strat", {
+test_that("the upper-bound figure on the falsification page uses K_eff_strat", {
   src <- plan_src("plan_falsification_vignette.R")
   expect_match(src, "sqrt\\(2 \\* log\\(fals_keff\\$K_eff_strat\\)\\)")
   expect_no_match(src, "log\\(fals_keff\\$K_eff_frob\\)")
+})
+
+test_that("the sqrt(2 log K) figure is labelled an upper bound, not a 5% threshold (#1198)", {
+  r_src <- plan_src("plan_falsification_vignette.R")
+  qmd <- paste(
+    readLines(here::here("docs", "falsification.qmd"), warn = FALSE),
+    collapse = "\n"
+  )
+  for (txt in list(r_src, qmd)) {
+    expect_no_match(txt, "Harvey threshold")
+    expect_no_match(txt, "survive multiplicity correction")
+    expect_no_match(txt, "multiplicity correction at the 5% level")
+    expect_match(txt, "not a 5%")
+  }
+  expect_match(r_src, "Upper bound on expected largest t")
+  expect_match(qmd, "Upper bound on the expected largest t-statistic")
 })
