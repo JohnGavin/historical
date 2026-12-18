@@ -409,7 +409,7 @@ plan_falsification_vignette <- function() {
         "out-of-sample t-statistics. ",
         "Harvey et al. (2016) threshold = sqrt(2*log(K_eff_strat)) = ", harvey_t,
         ". A strategy's HAC t must exceed this to survive multiplicity correction. ",
-        "Source: ", a_("hd_strat_keff_vertox()", paste0(gh, "/packages/historicaldata/R/hd_strat_keff_vertox.R")), ", ",
+        "Source: ", a_("hd_strat_keff_vertox()", paste0(gh, "/packages/historicaldata/R/hd_strat_keff_vertox.R#L63")), ", ",
         a_("hd_keff_frob()", paste0(gh, "/packages/historicaldata/R/falsification.R#L463")), ", ",
         a_("hd_delta_z()", paste0(gh, "/packages/historicaldata/R/falsification.R#L508")), "."
       )

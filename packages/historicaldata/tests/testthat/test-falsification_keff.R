@@ -30,5 +30,5 @@ test_that("hd_delta_z is deterministic for a fixed seed and flags overfit consis
   expect_identical(r1, r2)
   expect_named(r1, c("delta_z", "z_star_is", "z_star_oos", "threshold_99", "is_overfit"))
   expect_equal(r1$delta_z, 3.1 - 0.5)
-  expect_identical(r1$is_overfit, r1$delta_z > r1$threshold_99)
+  expect_equal(unname(r1$is_overfit), r1$delta_z > r1$threshold_99)
 })
