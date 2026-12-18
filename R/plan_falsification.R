@@ -990,7 +990,11 @@ plan_falsification <- function() {
       )
 
       mat <- as.matrix(all_rets[, c("avoid_worst", "drif", "fac_max", "rsc", "ltr", "tom")])
-      hd_keff_frob(mat)
+      # K_eff_frob is a concentration measure; the number of tests is the
+      # simulated K_eff_strat (#1187).
+      out <- hd_keff_frob(mat)
+      out$K_eff_strat <- hd_strat_keff_vertox(out$sigma, n_sim = 20000L, seed = 160L)
+      out
     }),
 
     targets::tar_target(fals_delta_z, {
@@ -1012,7 +1016,7 @@ plan_falsification <- function() {
         fals_ff_tom$alpha_tstat_hac
       )
 
-      hd_delta_z(z_is, z_oos, k_eff_count = fals_keff$K_eff_frob)
+      hd_delta_z(z_is, z_oos, k_eff_count = fals_keff$K_eff_strat)
     }),
 
 
@@ -1589,8 +1593,8 @@ plan_falsification <- function() {
         tag_2 = c("daily", "monthly", "monthly", "daily", "monthly", "daily")
       )
 
-      # K_eff_frob and delta_z (same for all strategies in a run)
-      rows$k_eff   <- fals_keff$K_eff_frob
+      # K_eff_strat and delta_z (same for all strategies in a run)
+      rows$k_eff   <- fals_keff$K_eff_strat
       rows$delta_z <- fals_delta_z$delta_z
 
       # ── Trade-level metrics (#61) ─────────────────────────────────

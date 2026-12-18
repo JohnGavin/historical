@@ -434,21 +434,28 @@ hd_null_rejection_rate <- function(strategy_fn, null_series, alpha_level = 0.05)
 
 #' Effective number of independent strategies (K_eff_frob)
 #'
-#' Estimates the effective number of independent tests from a correlation
-#' matrix of strategy returns using the eigenvalue-based formula:
-#' \deqn{K_{\text{eff}} = K^2 / \|\Sigma\|_F^2}
+#' A concentration (diversification) measure of a correlation matrix of
+#' strategy returns, the participation ratio:
+#' \deqn{K_{\text{eff,frob}} = K^2 / \|\Sigma\|_F^2}
 #' where \eqn{\|\Sigma\|_F^2} is the squared Frobenius norm of the
 #' correlation matrix.
+#'
+#' This is NOT a number of tests: it falls when a copy of a strategy is added
+#' (two independent strategies give 2, the same two plus a copy of one give
+#' 1.8), so it must not be used to discount a multiple-testing threshold. For
+#' an effective number of tests use [hd_strat_keff_vertox()].
 #'
 #' @param returns_mat Numeric matrix where columns are strategy return series
 #'   (rows are time periods).
 #'
 #' @return Named list:
 #'   \describe{
-#'     \item{K_eff_frob}{Effective number of independent strategies.}
+#'     \item{K_eff_frob}{Concentration measure (not a number of tests).}
 #'     \item{K}{Total number of strategies (columns).}
 #'     \item{frobenius_norm_sq}{Squared Frobenius norm of the correlation
 #'       matrix.}
+#'     \item{sigma}{The correlation matrix the measure was computed from
+#'       (symmetric, unit diagonal; missing correlations set to 0).}
 #'   }
 #'
 #' @family falsification
@@ -463,7 +470,7 @@ hd_keff_frob <- function(returns_mat) {
   frob2 <- sum(sigma^2)
   K_eff_frob <- K^2 / frob2
 
-  list(K_eff_frob = K_eff_frob, K = K, frobenius_norm_sq = frob2)
+  list(K_eff_frob = K_eff_frob, K = K, frobenius_norm_sq = frob2, sigma = sigma)
 }
 
 
@@ -478,10 +485,11 @@ hd_keff_frob <- function(returns_mat) {
 #' @param z_is Numeric vector of in-sample HAC t-statistics across strategies.
 #' @param z_oos Numeric vector of out-of-sample HAC t-statistics (same order
 #'   as \code{z_is}).
-#' @param k_eff_count Numeric. Effective number of independent strategies from
-#'   any K_eff method, e.g. \code{\link{hd_keff_frob}} (Frobenius-norm) or
-#'   \code{\link{hd_strat_keff_vertox}} (Vertox correlation-aware count).
-#'   Bare `K_eff` is reserved — always pass a method-suffixed value.
+#' @param k_eff_count Numeric. Effective number of independent tests, for
+#'   example from \code{\link{hd_strat_keff_vertox}} (correlation-aware
+#'   count). Do not pass \code{\link{hd_keff_frob}}: that is a concentration
+#'   measure, not a number of tests. Bare `K_eff` is reserved — always pass a
+#'   method-suffixed value.
 #' @param n_sim Integer. Number of simulations for the null distribution
 #'   (default 5000).
 #' @param seed Integer. Random seed (default 42).

@@ -23,7 +23,8 @@ global RNG state alone.}
 }
 \value{
 Scalar \code{K_eff_strat} in \verb{[1, M]}. Never \code{NA}; boundary cases
-return exact \code{1} or \code{M} (see Details).
+return exact \code{1} or \code{M} (see Details). Aborts when \code{sigma} is not
+positive semi-definite.
 }
 \description{
 Computes the correlation-aware effective count of tested strategies
@@ -52,6 +53,15 @@ This implementation uses Monte Carlo simulation for the correlated side
 (cheap and trivially correct for any PSD \eqn{\Sigma}) and analytic
 integration for the iid side. Stochasticity is controlled via the \code{seed}
 argument for reproducible pipeline targets.
+
+A rank-deficient (positive semi-definite) matrix, for example one that
+contains an exact copy or a blend of other strategies, is simulated through
+a semi-definite Cholesky factor. Every strategy stays in the simulation, so
+an exact copy (correlation 1 or -1) leaves the count unchanged and adding a
+strategy never lowers it for a fixed seed. The count is NOT the matrix rank.
+A matrix that is not positive semi-definite is not a correlation matrix and
+is rejected with an error. The definition assumes the test statistics are
+jointly normal.
 }
 \section{Companion quantity}{
 
