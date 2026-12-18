@@ -2,12 +2,11 @@
 #
 # Proof-of-concept using available crypto_all.parquet data.
 # Universe: SOL, RAY, BONK, HNT (+ BTC as reference).
-# Three signal variants x two rebalance frequencies = 6 backtest targets.
+# Two signal variants x two rebalance frequencies = 4 backtest targets.
 #
-# Reuses helpers from R/crypto_momentum_helpers.R:
-#   calculate_crypto_returns(), calculate_btc_beta(),
-#   build_crypto_signals(), backtest_crypto_momentum(),
-#   backtest_weekly_momentum()
+# Reuses calculate_crypto_returns(), calculate_btc_beta(), build_crypto_signals()
+# and backtest_crypto_momentum() from R/crypto_momentum.R, and
+# backtest_weekly_momentum() from R/crypto_momentum_helpers.R.
 #
 # Does NOT use Birdeye / Drift API — uses existing parquet only.
 
@@ -63,7 +62,7 @@ plan_solana_momentum <- function() {
       }
     ),
 
-    # 5. Build the three signal variants
+    # 5. Build the two signal variants
     #    Inputs include BTC returns (for btc_mom) so filter to full dataset
     tar_target(
       sol_signals_raw,
@@ -115,12 +114,12 @@ plan_solana_momentum <- function() {
             )
           ) |>
           dplyr::ungroup() |>
-          dplyr::select(date, ticker, mom_total, mom_btc_adj, mom_residual, vol_weight)
+          dplyr::select(date, ticker, mom_total, mom_btc_adj, vol_weight)
       }
     ),
 
     # -------------------------------------------------------------------------
-    # Backtest targets: 3 signals x 2 frequencies = 6 targets
+    # Backtest targets: 2 signals x 2 frequencies = 4 targets
     # NOTE (roborev j4568): vol_weight is computed and stored in sol_signals but
     # not yet threaded into the backtest functions. backtest_crypto_momentum() and
     # backtest_weekly_momentum() currently use rank-based equal weighting. To apply
@@ -154,19 +153,6 @@ plan_solana_momentum <- function() {
       )
     ),
 
-    # 10. Monthly: Residual-only momentum
-    tar_target(
-      sol_bt_monthly_residual,
-      backtest_crypto_momentum(
-        signals = sol_signals |>
-          dplyr::select(date, ticker, signal = mom_residual),
-        returns = sol_returns |> dplyr::filter(ticker %in% SOL_UNIVERSE),
-        cost_bps = SOL_COST_BPS,
-        n_long = SOL_N_LONG,
-        n_short = SOL_N_SHORT
-      )
-    ),
-
     # 11. Weekly: Baseline (total) momentum
     tar_target(
       sol_bt_weekly_baseline,
@@ -186,19 +172,6 @@ plan_solana_momentum <- function() {
       backtest_weekly_momentum(
         signals = sol_signals |>
           dplyr::select(date, ticker, signal = mom_btc_adj),
-        returns = sol_returns |> dplyr::filter(ticker %in% SOL_UNIVERSE),
-        cost_bps = SOL_COST_BPS,
-        n_long = SOL_N_LONG,
-        n_short = SOL_N_SHORT
-      )
-    ),
-
-    # 13. Weekly: Residual-only momentum
-    tar_target(
-      sol_bt_weekly_residual,
-      backtest_weekly_momentum(
-        signals = sol_signals |>
-          dplyr::select(date, ticker, signal = mom_residual),
         returns = sol_returns |> dplyr::filter(ticker %in% SOL_UNIVERSE),
         cost_bps = SOL_COST_BPS,
         n_long = SOL_N_LONG,
@@ -231,10 +204,8 @@ plan_solana_momentum <- function() {
         dplyr::bind_rows(
           extract_summary(sol_bt_monthly_baseline,  "Baseline",   "monthly"),
           extract_summary(sol_bt_monthly_btc_adj,   "BTC-Adj",    "monthly"),
-          extract_summary(sol_bt_monthly_residual,  "Residual",   "monthly"),
           extract_summary(sol_bt_weekly_baseline,   "Baseline",   "weekly"),
-          extract_summary(sol_bt_weekly_btc_adj,    "BTC-Adj",    "weekly"),
-          extract_summary(sol_bt_weekly_residual,   "Residual",   "weekly")
+          extract_summary(sol_bt_weekly_btc_adj,    "BTC-Adj",    "weekly")
         )
       }
     ),
@@ -256,7 +227,7 @@ plan_solana_momentum <- function() {
         dplyr::arrange(dplyr::desc(median_beta))
     ),
 
-    # 16. Cumulative returns plot (all 6 series)
+    # 16. Cumulative returns plot (all 4 series)
     tar_target(
       sol_cumulative_plot,
       {
@@ -273,10 +244,8 @@ plan_solana_momentum <- function() {
         combined <- dplyr::bind_rows(
           extract_cumret(sol_bt_monthly_baseline,  "Baseline",  "monthly"),
           extract_cumret(sol_bt_monthly_btc_adj,   "BTC-Adj",   "monthly"),
-          extract_cumret(sol_bt_monthly_residual,  "Residual",  "monthly"),
           extract_cumret(sol_bt_weekly_baseline,   "Baseline",  "weekly"),
-          extract_cumret(sol_bt_weekly_btc_adj,    "BTC-Adj",   "weekly"),
-          extract_cumret(sol_bt_weekly_residual,   "Residual",  "weekly")
+          extract_cumret(sol_bt_weekly_btc_adj,    "BTC-Adj",   "weekly")
         )
 
         ggplot2::ggplot(
@@ -288,10 +257,8 @@ plan_solana_momentum <- function() {
             values = c(
               "Baseline (monthly)"  = "#2c3e50",
               "BTC-Adj (monthly)"   = "#e67e22",
-              "Residual (monthly)"  = "#c0392b",
               "Baseline (weekly)"   = "#7f8c8d",
-              "BTC-Adj (weekly)"    = "#f39c12",
-              "Residual (weekly)"   = "#e74c3c"
+              "BTC-Adj (weekly)"    = "#f39c12"
             )
           ) +
           ggplot2::scale_linetype_manual(
