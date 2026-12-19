@@ -15,6 +15,9 @@ NOW <- as.numeric(as.POSIXct("2026-12-14 00:00:00", tz = "UTC"))
 NOW_T <- as.POSIXct(NOW, origin = "1970-01-01", tz = "UTC")
 HOURS <- 2L
 SINCE <- NOW - HOURS * 3600
+# Cloudflare fires the cron 48 s past the 5-minute grid: every run_time of the real ledger has
+# epoch %% 300 == 48 (#1167, gate run 50492148892). The fixtures run off the grid the same way.
+OFFSET_S <- 48
 
 iso <- function(s) format(as.POSIXct(s, origin = "1970-01-01", tz = "UTC"), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC")
 
@@ -27,17 +30,21 @@ msg <- function(coin, time_s, tid, sz = "10.50", users = TRUE) {
 }
 
 # One stored row. `messages` is a character vector; all belong to connection 0, seq 0, 1, ...
+# `slot_s` is the run_time (the scheduled time, so off the grid by OFFSET_S). `start` is the
+# seconds after it that the socket opened; `connected_at` is the header's first-connection time
+# (NA writes null: the run never connected; a string is written as given).
 frame <- function(slot_s, messages, chunk = 0L, held = 330, coins = COINS, seqs = seq_along(messages) - 1L,
-                  invocation = "a", connected_s = if (is.na(held)) 59 else held, dropped = 0) {
+                  invocation = "a", connected_s = if (is.na(held)) 59 else held, dropped = 0,
+                  start = 1, connected_at = iso(slot_s + start)) {
   closed <- !is.na(held)
   header <- list(
     format = "hl-trades-v1", collector = "cf-1t", connected = TRUE, invocation = invocation, slot = iso(slot_s),
     coins = as.list(coins),
-    chunk = chunk, final = closed, flushed_at = iso(if (closed) slot_s + 1 + held else slot_s + 60), dropped = dropped,
-    connected_s = connected_s,
+    chunk = chunk, final = closed, flushed_at = iso(if (closed) slot_s + start + held else slot_s + 60), dropped = dropped,
+    connected_s = connected_s, connected_at = connected_at,
     connections = list(list(
-      n = 0, opened_at = iso(slot_s + 1),
-      closed_at = if (closed) iso(slot_s + 1 + held) else NA, close_code = if (closed) 1000 else NA
+      n = 0, opened_at = iso(slot_s + start),
+      closed_at = if (closed) iso(slot_s + start + held) else NA, close_code = if (closed) 1000 else NA
     )),
     messages = lapply(seq_along(messages), function(i) {
       list(conn = 0, seq = seqs[i], at = 0, bytes = nchar(messages[i], type = "bytes"))
@@ -46,13 +53,15 @@ frame <- function(slot_s, messages, chunk = 0L, held = 330, coins = COINS, seqs 
   paste0(jsonlite::toJSON(header, auto_unbox = TRUE, na = "null"), "\n", paste(messages, collapse = ""))
 }
 
-# Two hours of runs: per slot, a snapshot of each traded pair and 6 live @166 pushes. Returns
-# list(rows, truth): truth is what traded, which the candles are built from.
-world <- function() {
-  slots <- seq(SINCE, NOW - 300, by = 300)
+# Two hours of runs, from the slot before the window: per slot, a snapshot of each traded pair
+# and 6 live @166 pushes. Each run_time is its slot plus `offset_s`. Returns list(rows, truth):
+# truth is what traded, which the candles are built from.
+world <- function(offset_s = OFFSET_S) {
+  slots <- seq(SINCE - 300, NOW - 300, by = 300) + offset_s
   truth <- list()
   rows <- lapply(seq_along(slots), function(i) {
     s <- slots[i]
+    if (s + 60 > NOW) return(NULL) # a run that has not flushed yet has no row
     trades <- rbind(
       data.frame(coin = "@166", time = s + 2, tid = i * 100, sz = 10.5),
       data.frame(coin = "@150", time = s + 3, tid = i * 100 + 1, sz = 10.5),
@@ -111,6 +120,9 @@ test_that("a clean day passes: every pair, all slots, the live pushes", {
   expect_equal(res$pairs$status, c("PASS", "PASS", "NO TRADES"))
   expect_gte(res$info$live, 100)
   expect_equal(res$info$slots, res$info$slots_held)
+  # (a2): the run of the slot before the window covers the first 78 s, so no lead gap, no tail gap
+  expect_equal(res$info$uncovered_s, 0)
+  expect_equal(nrow(res$info$gaps), 0L)
 })
 
 test_that("planted fault: a removed trade is a FAIL", {
@@ -140,11 +152,11 @@ test_that("planted fault: a lost slot, or a connection held under 300 s, is a FA
   lost <- w$rows[-10, ]
   res <- check(fake(w, lost))
   expect_equal(res$status, 1L)
-  expect_true(any(grepl("(a) 22 of 23 slots", res$fail, fixed = TRUE)))
+  expect_true(any(grepl("(a) 21 of 22 slots", res$fail, fixed = TRUE)))
   short <- w$rows
   un <- tc$hl_trades_unframe(short$body[10])
   short$body[10] <- frame(tc$hl_trades_time(short$run_time[10]), un$bodies, held = 200)
-  expect_true(any(grepl("(a) 22 of 23 slots", check(fake(w, short))$fail, fixed = TRUE)))
+  expect_true(any(grepl("(a) 21 of 22 slots", check(fake(w, short))$fail, fixed = TRUE)))
 })
 
 test_that("planted fault: a dropped message is a FAIL of (a); connections are totalled", {
@@ -153,7 +165,7 @@ test_that("planted fault: a dropped message is a FAIL of (a); connections are to
   at <- tc$hl_trades_time(w$rows$run_time[10])
   lossy <- w$rows
   lossy$body[10] <- frame(at, un$bodies, dropped = 2)
-  expect_true(any(grepl("(a) 22 of 23 slots", check(fake(w, lossy))$fail, fixed = TRUE)))
+  expect_true(any(grepl("(a) 21 of 22 slots", check(fake(w, lossy))$fail, fixed = TRUE)))
   # two connections of 160 s each: no single one reaches 300 s, the run does
   twice <- w$rows
   twice$body[10] <- frame(at, un$bodies, held = 160, connected_s = 320)
@@ -210,7 +222,7 @@ test_that("too few live pushes, or too little collected, is INDETERMINATE", {
   w <- world()
   quiet <- tc$hl_tcov_check(fake(w, created = SINCE - 1800), now = NOW_T, hours = 24L)
   expect_equal(quiet$status, 3L)
-  expect_true(any(grepl("only 1.9 h collected of the 24 h", quiet$undecided, fixed = TRUE)))
+  expect_true(any(grepl("only 1.8 h collected of the 24 h", quiet$undecided, fixed = TRUE)))
   tc$HL_TCOV_MIN_LIVE <- 10000L
   withr::defer(tc$HL_TCOV_MIN_LIVE <- 100L)
   few <- check(fake(w))
@@ -287,14 +299,17 @@ test_that("the command line: usage 2, not configured or unreadable D1 3, a clean
 
 test_that("planted fault: a missing first hour is a FAIL, clipped only by the recorded creation", {
   w <- world()
-  late <- w$rows[w$rows$run_time >= iso(SINCE + 3600), ]
+  # the first 11 slots are gone; the run of the slot before the next one is kept, as it would
+  # be in D1 (it covers the start of the collected hour)
+  late <- w$rows[tc$hl_trades_time(w$rows$run_time) >= SINCE + 3300, ]
   res <- check(fake(w, late))
   expect_equal(res$status, 1L)
-  expect_true(any(grepl("(a) 11 of 23 slots", res$fail, fixed = TRUE)))
+  expect_true(any(grepl("(a) 11 of 22 slots", res$fail, fixed = TRUE)))
   # collection that began then (database created 30 minutes before) is not judged earlier
   young <- check(fake(w, late, created = SINCE + 1800))
   expect_false(any(grepl("(a)", young$fail, fixed = TRUE)))
-  expect_equal(young$info$slots, 11L)
+  expect_false(any(grepl("(a2)", young$fail, fixed = TRUE)))
+  expect_equal(young$info$slots, 10L)
   unknown <- fake(w)
   unknown$d1_created <- function() NA_real_
   expect_error(check(unknown), class = "hl_tcov_unreadable")
@@ -338,6 +353,95 @@ test_that("the gate and the daily health check use the same slot limits", {
   expect_equal(value("TRADES_RUN_END_S"), tc$HL_TCOV_RUN_END_S)
   expect_equal(value("TRADES_MIN_SLOT_PCT"), 100 * tc$HL_TCOV_MIN_SLOT_SHARE)
   expect_equal(value("TRADES_MIN_HELD_S"), tc$HL_TCOV_MIN_HELD_S)
+  expect_equal(value("TRADES_MAX_START_S"), tc$HL_TCOV_MAX_START_S)
+})
+
+# ── #1167: slots off the grid, late runs, and coverage (a2) ─────────────────────────────────
+# A run of row `i` of `w$rows` re-framed with other settings. Returns the new rows.
+reframe <- function(w, i, ..., rows = w$rows) {
+  un <- tc$hl_trades_unframe(rows$body[i])
+  rows$body[i] <- frame(tc$hl_trades_time(rows$run_time[i]), un$bodies, ...)
+  rows
+}
+I <- 10L # a judged slot: row 1 is the slot before the window
+
+test_that("slots are matched off the grid: offsets 0, 48 and 299 all pass, the slot is not tuned to 48", {
+  for (off in c(0, 48, 299)) {
+    res <- check(fake(world(off)))
+    expect_equal(res$status, 0L, info = paste("offset", off, paste(c(res$fail, res$undecided), collapse = "; ")))
+    expect_equal(res$info$slots, 22L, info = paste("offset", off))
+    expect_equal(res$info$slots_held, 22L, info = paste("offset", off))
+    expect_equal(res$info$uncovered_s, 0, info = paste("offset", off))
+  }
+})
+
+test_that("a slot is due once now >= slot + 300 + 360 s, whatever the offset", {
+  for (off in c(0, 48, 299)) {
+    w <- world(off)
+    before <- tc$hl_tcov_check(fake(w), now = NOW_T + 59, hours = HOURS)
+    after <- tc$hl_tcov_check(fake(w), now = NOW_T + 60, hours = HOURS)
+    expect_equal(c(before$info$slots, after$info$slots), c(22L, 23L), info = paste("offset", off))
+  }
+})
+
+test_that("planted fault: a slot whose run fired 20 minutes late is NOT held, and (a2) lists the hole", {
+  w <- world()
+  res <- check(fake(w, reframe(w, I, start = 1200)))
+  expect_true(any(grepl("(a) 21 of 22 slots", res$fail, fixed = TRUE)))
+  expect_true(any(grepl("(a2)", res$fail, fixed = TRUE)))
+  expect_equal(res$info$gaps$seconds, 270)
+  expect_equal(res$info$gaps$from, tc$hl_trades_time(w$rows$run_time[I]) + 31)
+})
+
+test_that("a late duplicate beside an on-time run: the slot stays held and nothing is uncovered", {
+  w <- world()
+  at <- tc$hl_trades_time(w$rows$run_time[I])
+  dup <- data.frame(run_time = iso(at), chunk = 1000L, body = frame(at, character(), chunk = 1000L, invocation = "b", start = 1200))
+  res <- check(fake(w, rbind(w$rows, dup)))
+  expect_false(any(grepl("(a)", res$fail, fixed = TRUE)))
+  expect_false(any(grepl("(a2)", res$fail, fixed = TRUE)))
+  expect_equal(res$info$slots_held, 22L)
+  expect_equal(nrow(res$info$gaps), 0L)
+})
+
+test_that("planted fault: a short run (217 s) loses its slot and leaves an 83 s gap; (a2) judges the share", {
+  w <- world()
+  short <- reframe(w, I, held = 217)
+  res <- check(fake(w, short))
+  expect_true(any(grepl("(a) 21 of 22 slots", res$fail, fixed = TRUE)))
+  expect_equal(res$info$gaps$seconds, 83)
+  expect_true(any(grepl("(a2) 83 s of the 6600 s judged (1.26%)", res$fail, fixed = TRUE)))
+  # the same gap under a 5% limit is listed but passes (a2): one rule per test
+  lenient <- tc$hl_tcov_check(fake(w, short), now = NOW_T, hours = HOURS, max_gap_share = 0.05)
+  expect_false(any(grepl("(a2)", lenient$fail, fixed = TRUE)))
+  expect_equal(lenient$info$gaps$seconds, 83)
+  # the printed run lists the gap whether or not it fails
+  said <- testthat::capture_messages(utils::capture.output(tc$.tcov_main("--hours=2", client = fake(w, short), now = NOW_T)))
+  expect_true(any(grepl("gap in all connections", said, fixed = TRUE) & grepl("(83 s)", said, fixed = TRUE)))
+})
+
+test_that("coverage: the run before the window covers the start; without it the lead gap is listed", {
+  w <- world()
+  res <- check(fake(w, w$rows[-1, ]))
+  expect_equal(nrow(res$info$gaps), 1L)
+  expect_equal(res$info$gaps$from, SINCE)
+  expect_equal(res$info$gaps$seconds, OFFSET_S + 1)
+  expect_false(any(grepl("(a2)", res$fail, fixed = TRUE)))
+})
+
+test_that("a run that never connected (null connected_at) is not held; an unreadable one is INDETERMINATE", {
+  w <- world()
+  res <- check(fake(w, reframe(w, I, connected_at = NA)))
+  expect_true(any(grepl("(a) 21 of 22 slots", res$fail, fixed = TRUE)))
+  bad <- reframe(w, I, connected_at = "yesterday")
+  expect_error(check(fake(w, bad)), "not a timestamp", class = "hl_tcov_unreadable")
+  code <- NULL
+  suppressMessages(utils::capture.output(code <- tc$.tcov_main("--hours=2", client = fake(w, bad), now = NOW_T)))
+  expect_equal(code, 3L)
+})
+
+test_that("the (a) message names the start limit, and the constants sit where the tests read them", {
+  expect_equal(c(tc$HL_TCOV_MAX_START_S, tc$HL_TCOV_MAX_GAP_SHARE, tc$HL_TCOV_GAP_REPORT_S), c(60, 0.01, 30))
 })
 
 test_that("the parser reads a row written by the real worker.js", {

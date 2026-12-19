@@ -443,22 +443,59 @@ async function health(rows, cfg = {}, state = existing()) {
   });
 }
 
-// A state with one row in every cron slot of the last `seconds`, except where `skip(i)`.
-async function filled({ seconds = 7200, how = true, skip = () => false, edit = (b) => b, connected = 330 } = {}) {
+// A state with one row in every cron slot of the last `seconds`, except where `skip(i)`. Each
+// run_time is its slot plus `offset` seconds (Cloudflare fires 48 s past the grid, #1167), and
+// the header's connected_at is run_time + `start` seconds, as a run that started on time writes.
+async function filled({ seconds = 7200, how = true, skip = () => false, edit = (b) => b, connected = 330, offset = 48, start = 0.5 } = {}) {
   const state = existing();
   const row = await workerRow(at(-60), how);
   const now = Math.floor(Date.now() / 1000);
   let i = 0;
   for (let t = Math.ceil((now - seconds) / 300) * 300; t <= now; t += 300, i += 1) {
-    if (!skip(i)) insert(state.db, { run_time: new Date(t * 1000).toISOString(), body: edit(row.body.replace(/"connected_s":\d+,/, `"connected_s":${connected},`), i) });
+    const connectedAt = new Date((t + offset + start) * 1000).toISOString();
+    const body = row.body
+      .replace(/"connected_s":\d+,/, `"connected_s":${connected},`)
+      .replace(/"connected_at":(null|"[^"]*"),/, `"connected_at":"${connectedAt}",`);
+    if (!skip(i)) insert(state.db, { run_time: new Date((t + offset) * 1000).toISOString(), body: edit(body, i) });
   }
   return state;
+}
+
+// "N of M slots collected" of the printed summary: the allowance hides a one-slot error from
+// the exit status, so the tests read the counts.
+function slotCounts(out) {
+  const m = /(\d+) of (\d+) slots collected/.exec(out);
+  assert.ok(m, `no slot count in: ${out}`);
+  return { good: Number(m[1]), expected: Number(m[2]) };
 }
 
 test("health: every slot collected and a small database pass", async () => {
   const r = await health([], {}, await filled());
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /PASS/);
+  const { good, expected } = slotCounts(r.out);
+  assert.equal(good, expected, r.out);
+});
+
+test("health: runs off the grid by any offset are all counted (no spurious miss)", async () => {
+  for (const offset of [0, 48, 299]) {
+    const r = await health([], {}, await filled({ offset }));
+    assert.equal(r.code, 0, r.out);
+    const { good, expected } = slotCounts(r.out);
+    assert.equal(good, expected, `offset ${offset}: ${r.out}`);
+  }
+});
+
+test("health: a slot whose only run started late, or never connected, is not collected", async () => {
+  // offset 0 as well: at offset 48 the old grid-equality SQL already lost one slot, which would hide this one
+  for (const offset of [0, 48]) {
+    const late = await health([], {}, await filled({ offset, edit: (b, i) => (i === 17 ? b.replace(/"connected_at":"([^"]*)",/, (m, t) => `"connected_at":"${new Date(Date.parse(t) + 1200_000).toISOString()}",`) : b) }));
+    const l = slotCounts(late.out);
+    assert.equal(l.good, l.expected - 1, `late, offset ${offset}: ${late.out}`);
+    const never = await health([], {}, await filled({ offset, edit: (b, i) => (i === 17 ? b.replace(/"connected_at":"[^"]*",/, '"connected_at":null,') : b) }));
+    const n = slotCounts(never.out);
+    assert.equal(n.good, n.expected - 1, `never connected, offset ${offset}: ${never.out}`);
+  }
 });
 
 test("health: one collected run an hour is a FAIL", async () => {

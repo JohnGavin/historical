@@ -6,11 +6,23 @@
 # trade files on Hugging Face (D1 first, so a row deleted meanwhile is not lost from view),
 # and judges three things:
 #   (a) slots: at least 99% of the 5-minute cron slots have a run whose final row says it was
-#       connected 300 s or longer (all its connections together) and dropped no message.
+#       connected 300 s or longer (all its connections together) and dropped no message, and
+#       which first connected within 60 s of its run_time. A run belongs to the slot
+#       floor(run_time / 300) * 300: Cloudflare fires the cron 48 s past the grid, and the
+#       slot never matches the run_time by equality. A late re-delivery of a slot that never
+#       ran on time does not count as held. A run whose header has no connection time never
+#       connected; an unreadable one is INDETERMINATE.
 #       Slots count from the start of the window, clipped only by the recorded
 #       creation of the D1 database (plus 30 minutes for the cron to start), never by the
-#       first row found. A run killed for CPU time shows here as a missing connection (the
-#       kill itself is only visible on the Worker's Metrics page).
+#       first row found. A slot is due once now >= slot + 300 s + 360 s. A run killed for CPU
+#       time shows here as a missing connection (the kill itself is only visible on the
+#       Worker's Metrics page).
+#   (a2) coverage: from the first due slot to the end of the last due one, the time in no
+#       connection (the union of the runs' connections, the run before the window included)
+#       is at most 1% of the span. Every gap over 30 s is listed with its from and to. Rows
+#       of D1 give each connection's opened and closed times; a published row gives only
+#       connected_at and connected_s, taken as one interval (the seconds are a sum, not a
+#       span, so a run with a reconnect storm of brief connections may be overstated).
 #   (b) per pair: trades and summed size collected, against the official 15-minute candles
 #       (`n` and `v` of candleSnapshot, fetched now), lose at most 0.5%. Only closed bars
 #       lying wholly inside the collected span (first connection to newest flush) are judged.
@@ -56,9 +68,13 @@ HL_TCOV_HOURS <- 24L
 HL_TCOV_MAX_HOURS <- 336L
 HL_TCOV_SLOT_S <- 300
 HL_TCOV_BAR_S <- 900
-HL_TCOV_RUN_END_S <- 360          # a slot is judged once its run has had time to end and flush
+HL_TCOV_RUN_END_S <- 360          # a slot is due once now >= slot + HL_TCOV_SLOT_S + this: any run of it
+                                  # starts before slot + 300 and holds 330 s, plus 30 s to flush
 HL_TCOV_START_GRACE_S <- 1800     # after the database is created: cron propagation, first run
 HL_TCOV_MIN_HELD_S <- 300
+HL_TCOV_MAX_START_S <- 60         # a run counts for its slot only if it first connected this soon after run_time
+HL_TCOV_MAX_GAP_SHARE <- 0.01     # (a2): share of the judged span that may lie in no connection
+HL_TCOV_GAP_REPORT_S <- 30        # (a2): gaps longer than this are listed
 HL_TCOV_MIN_SLOT_SHARE <- 0.99
 HL_TCOV_MAX_LOSS <- 0.005
 HL_TCOV_SIZE_TOL <- 1e-9          # relative: below this the summed sizes are "the same"
@@ -177,12 +193,74 @@ hl_tcov_add_published <- function(res, rows, client, since, now_s, work_dir = te
   res$chunks <- rbind(res$chunks, data.frame(
     run_time = .book_ledger_times(good), invocation = good$invocation, chunk = good$chunk,
     flushed_at = as.numeric(good$flushed_at), dropped = good$dropped, final = good$final,
-    connected_s = good$connected_s, stringsAsFactors = FALSE
+    connected_s = good$connected_s, connected_at = as.numeric(good$connected_at), stringsAsFactors = FALSE
   ))
   res$chunks <- res$chunks[order(res$chunks$run_time, res$chunks$invocation, res$chunks$chunk), , drop = FALSE]
-  res$connections <- rbind(res$connections[, "opened", drop = FALSE], data.frame(opened = as.numeric(good$connected_at)))
+  # A published row has one interval: connected_at for connected_s (final rows only; the seconds
+  # of an earlier chunk are partial).
+  if (!is.null(res$connections)) res$connections$src <- "d1"
+  from_at <- as.numeric(good$connected_at)
+  res$connections <- rbind(res$connections, data.frame(
+    slot = .book_ledger_times(good), invocation = good$invocation, n = 0L, chunk = good$chunk,
+    opened = from_at, closed = ifelse(good$final, from_at + good$connected_s, NA_real_),
+    src = "hf", stringsAsFactors = FALSE
+  ))
   res$coins <- unique(c(res$coins, unlist(strsplit(good$coins, ";", fixed = TRUE))))
   res
+}
+
+# The first-connection time of each final chunk of the parsed D1 rows, from its header
+# `connected_at`: epoch seconds, NA when the header says null (the run never connected).
+# A value that is not a timestamp is not "never connected": it aborts (INDETERMINATE).
+# `chunks` is hl_trades_rows()$chunks; the result is aligned to its rows.
+.tcov_connected_at <- function(rows, chunks) {
+  out <- rep(NA_real_, if (is.null(chunks)) 0L else nrow(chunks))
+  if (length(out) == 0L || nrow(rows) == 0L) return(out)
+  key <- paste(chunks$run_time, chunks$invocation, chunks$chunk)
+  for (i in seq_len(nrow(rows))) {
+    body <- rows$body[i]
+    nl <- regexpr("\n", body, fixed = TRUE)
+    if (!.trades_is_string(body) || nl < 2L || !grepl('"final":true,', substr(body, 1L, min(nl, 600L)), fixed = TRUE)) next
+    h <- tryCatch(jsonlite::fromJSON(substr(body, 1L, nl - 1L), simplifyVector = FALSE), error = function(e) NULL)
+    if (!is.list(h) || !.trades_is_string(h$slot) || !.trades_is_string(h$invocation) || !.trades_is_count(h$chunk)) next
+    at <- match(paste(h$slot, h$invocation, as.integer(h$chunk)), key)
+    if (is.na(at)) next
+    v <- h$connected_at
+    if (is.null(v)) next
+    if (!.trades_is_string(v) || !grepl(.HL_TRADES_ISO_RE, v)) {
+      .tcov_unreadable(sprintf("the connection time of the run %s (chunk %d) is not a timestamp", h$slot, as.integer(h$chunk)))
+    }
+    out[at] <- hl_trades_time(v)
+  }
+  out
+}
+
+# The parts of [from, to] in no interval [start[i], end[i]]: data.frame(from, to, seconds), in
+# time order (epoch seconds).
+.tcov_uncovered <- function(from, to, start, end) {
+  s <- pmax(start, from)
+  e <- pmin(end, to)
+  keep <- !is.na(s) & !is.na(e) & e > s
+  s <- s[keep]
+  e <- e[keep]
+  o <- order(s)
+  s <- s[o]
+  e <- e[o]
+  gf <- numeric()
+  gt <- numeric()
+  cur <- from
+  for (i in seq_along(s)) {
+    if (s[i] > cur) {
+      gf <- c(gf, cur)
+      gt <- c(gt, s[i])
+    }
+    cur <- max(cur, e[i])
+  }
+  if (cur < to) {
+    gf <- c(gf, cur)
+    gt <- c(gt, to)
+  }
+  data.frame(from = gf, to = gt, seconds = gt - gf)
 }
 
 # `client` is list(d1_created() -> epoch seconds the database was created,
@@ -190,9 +268,13 @@ hl_tcov_add_published <- function(res, rows, client, since, now_s, work_dir = te
 # data.frame(run_time, chunk, body), candles(coin, start_ms, end_ms) -> parsed JSON,
 # hf_list(path), hf_download(path, dest)).
 # Returns list(status (0, 1, 3), fail, undecided (messages), pairs, info).
-hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS) {
+# `max_gap_share` is the (a2) limit, an argument so that a test isolates one rule.
+hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS, max_gap_share = HL_TCOV_MAX_GAP_SHARE) {
   now_s <- as.numeric(as.POSIXct(now, tz = "UTC"))
   since <- floor((now_s - hours * 3600) / HL_TCOV_SLOT_S) * HL_TCOV_SLOT_S
+  # The run of the slot before the window may still be connected at `since`: it is read, and
+  # feeds (a2) only. (b) and the span of what was collected start at `since`.
+  read_from <- since - HL_TCOV_SLOT_S
   fail <- character()
   undecided <- character()
   done <- function(pairs = NULL, info = list()) {
@@ -202,12 +284,14 @@ hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS) {
 
   created <- client$d1_created()
   if (length(created) != 1L || !is.finite(created)) .tcov_unreadable("the creation time of the database is unreadable")
-  run_times <- client$d1_run_times(.tcov_iso(since))
+  run_times <- client$d1_run_times(.tcov_iso(read_from))
   groups <- split(run_times, ceiling(seq_along(run_times) / HL_TCOV_ROW_SLOTS))
   rows <- do.call(rbind, lapply(groups, client$d1_rows))
   if (is.null(rows)) rows <- data.frame(run_time = character(), chunk = integer(), body = character())
   # D1 first, then Hugging Face: a row the drain deletes in between is already published.
-  res <- hl_tcov_add_published(hl_trades_rows(rows), rows, client, since, now_s)
+  parsed <- hl_trades_rows(rows)
+  if (!is.null(parsed$chunks)) parsed$chunks$connected_at <- .tcov_connected_at(rows, parsed$chunks)
+  res <- hl_tcov_add_published(parsed, rows, client, read_from, now_s)
   if (nrow(rows) == 0L && res$n_published == 0L) {
     fail <- "no chunk in the window: the collector wrote nothing"
     return(done())
@@ -225,7 +309,9 @@ hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS) {
     ))
   }
   conns <- res$connections
-  opened <- if (is.null(conns)) numeric() else conns$opened[!is.na(conns$opened)]
+  if (!is.null(conns)) conns$slot_s <- floor(hl_trades_time(conns$slot) / HL_TCOV_SLOT_S) * HL_TCOV_SLOT_S
+  in_window <- if (is.null(conns)) logical() else conns$slot_s >= since
+  opened <- if (is.null(conns)) numeric() else conns$opened[in_window & !is.na(conns$opened)]
   if (length(opened) == 0L) {
     fail <- c(fail, "no websocket connection in the window")
     return(done())
@@ -235,11 +321,14 @@ hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS) {
 
   # (a) slots
   first_slot <- ceiling(max(since, created + HL_TCOV_START_GRACE_S) / HL_TCOV_SLOT_S) * HL_TCOV_SLOT_S
-  last_slot <- floor((now_s - HL_TCOV_RUN_END_S) / HL_TCOV_SLOT_S) * HL_TCOV_SLOT_S
+  last_slot <- floor((now_s - HL_TCOV_SLOT_S - HL_TCOV_RUN_END_S) / HL_TCOV_SLOT_S) * HL_TCOV_SLOT_S
   slots <- if (last_slot >= first_slot) seq(first_slot, last_slot, by = HL_TCOV_SLOT_S) else numeric()
-  runs <- res$chunks
-  good <- hl_trades_time(runs$run_time[runs$final & runs$connected_s >= HL_TCOV_MIN_HELD_S & runs$dropped == 0])
-  n_good <- sum(slots %in% good)
+  runs <- res$chunks[res$chunks$final, , drop = FALSE]
+  run_s <- hl_trades_time(runs$run_time)
+  run_slot <- floor(run_s / HL_TCOV_SLOT_S) * HL_TCOV_SLOT_S
+  start_delay <- runs$connected_at - run_s
+  held <- runs$connected_s >= HL_TCOV_MIN_HELD_S & runs$dropped == 0 & !is.na(start_delay) & start_delay <= HL_TCOV_MAX_START_S
+  n_good <- sum(slots %in% run_slot[held])
   share <- if (length(slots) > 0L) n_good / length(slots) else NA_real_
   span_h <- length(slots) * HL_TCOV_SLOT_S / 3600
   if (span_h < hours - HL_TCOV_SPAN_SLACK_H) {
@@ -247,9 +336,34 @@ hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS) {
   }
   if (!is.na(share) && share < HL_TCOV_MIN_SLOT_SHARE) {
     fail <- c(fail, sprintf(
-      "(a) %d of %d slots (%.1f%%) were connected %d s or longer and dropped nothing; at least %.0f%% needed",
-      n_good, length(slots), 100 * share, HL_TCOV_MIN_HELD_S, 100 * HL_TCOV_MIN_SLOT_SHARE
+      "(a) %d of %d slots (%.1f%%) had a run that first connected within %d s of its run_time, was connected %d s or longer and dropped nothing; at least %.0f%% needed",
+      n_good, length(slots), 100 * share, HL_TCOV_MAX_START_S, HL_TCOV_MIN_HELD_S, 100 * HL_TCOV_MIN_SLOT_SHARE
     ))
+  }
+
+  # (a2) coverage of the span from the first due slot to the end of the last one
+  gaps <- NULL
+  span_s <- NA_real_
+  uncovered_s <- NA_real_
+  if (length(slots) > 0L && !is.null(conns)) {
+    span_from <- first_slot
+    span_to <- last_slot + HL_TCOV_SLOT_S
+    span_s <- span_to - span_from
+    fin_key <- paste(sprintf("%.0f", run_s), runs$invocation)
+    use <- !is.na(conns$opened) & !is.na(conns$closed) &
+      paste(sprintf("%.0f", hl_trades_time(conns$slot)), conns$invocation) %in% fin_key
+    ivs <- conns[use, , drop = FALSE]
+    gaps <- .tcov_uncovered(span_from, span_to, ivs$opened, ivs$closed)
+    uncovered_s <- sum(gaps$seconds)
+    if (uncovered_s / span_s > max_gap_share) {
+      worst <- gaps[which.max(gaps$seconds), ]
+      fail <- c(fail, sprintf(
+        "(a2) %.0f s of the %.0f s judged (%.2f%%) were in no connection; at most %.2f%% allowed; longest gap %s to %s (%.0f s)",
+        uncovered_s, span_s, 100 * uncovered_s / span_s, 100 * max_gap_share,
+        .tcov_iso(worst$from), .tcov_iso(worst$to), worst$seconds
+      ))
+    }
+    gaps <- gaps[gaps$seconds > HL_TCOV_GAP_REPORT_S, , drop = FALSE]
   }
 
   # (b) pairs against candles
@@ -292,6 +406,8 @@ hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS) {
   }
   done(pairs, list(
     slots = length(slots), slots_held = n_good, live = live, trades = nrow(res$trades),
+    gaps = gaps, span_s = span_s, uncovered_s = uncovered_s,
+    sum_interval = !is.null(conns) && any(conns$src == "hf", na.rm = TRUE),
     dropped = sum(res$chunks$dropped[!duplicated(res$chunks[c("run_time", "invocation")], fromLast = TRUE)]),
     from = .tcov_iso(cov_start), to = .tcov_iso(cov_end)
   ))
@@ -383,6 +499,17 @@ hl_tcov_client <- function(account, token) {
       "Collected %s to %s: %d trades; %d of %d slots held; %d live %s pushes; %.0f messages dropped by the Worker",
       from, to, trades, slots_held, slots, live, HL_TCOV_GATE_COIN, dropped
     )))
+  }
+  if (!is.null(res$info$gaps) && nrow(res$info$gaps) > 0L) {
+    for (i in seq_len(nrow(res$info$gaps))) {
+      message(sprintf(
+        "(a2) gap in all connections: %s to %s (%.0f s)",
+        .tcov_iso(res$info$gaps$from[i]), .tcov_iso(res$info$gaps$to[i]), res$info$gaps$seconds[i]
+      ))
+    }
+  }
+  if (isTRUE(res$info$sum_interval)) {
+    message("(a2) note: a published row gives connected_s as a sum, not a span; brief reconnects may overstate the cover")
   }
   if (!is.null(res$pairs)) print(res$pairs, row.names = FALSE)
   for (m in res$fail) message("FAIL: ", m)
