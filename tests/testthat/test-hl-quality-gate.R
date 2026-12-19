@@ -300,8 +300,109 @@ test_that("report: a fresh table passes Q9, a stale one fails, and the exit is 0
   expect_setequal(q9$table[q9$result == "FAIL"], c("perp_hourly", "spot_daily"))
   expect_equal(sum(q9$result == "PASS"), 6L)
   expect_setequal(unique(r$counts$check),
-                  c("Q1 gaps", "Q4 grains agree", "Q6 zero-volume bars", "Q9 freshness",
+                  c("Q1 gaps", "Q4 grains agree", "Q5 stale prices", "Q6 zero-volume bars",
+                    "Q7 peg outliers", "Q9 freshness", "Q10 pre-listing bars",
                     "exempted untraded bars"))
+})
+
+# A collector worker file that lists the stablecoin pairs PAIR1 and PAIR2 (one home in production).
+.worker <- function(env = parent.frame()) {
+  p <- withr::local_tempfile(fileext = ".js", .local_envir = env)
+  writeLines(c("// test worker", 'const COINS = ["PAIR1", "PAIR2"];'), p)
+  p
+}
+
+.sbars <- function(grain, from, to, coin = "PAIR1") {
+  step <- HLQ_STEP_SECS[[grain]]
+  tt <- seq(as.POSIXct(from, tz = "UTC"), as.POSIXct(to, tz = "UTC"), by = step)
+  d <- data.frame(dex = "", coin = coin, instrument_type = "spot", open = 1, high = 1, low = 1,
+                  close = 1, volume_base = 5, stringsAsFactors = FALSE)[rep(1L, length(tt)), ]
+  if (grain == "1d") d$date <- as.Date(tt) else d$time <- tt
+  d
+}
+
+# A stage whose spot 15m/hourly/daily tables are replaced by `tables` (named list of frames).
+.spot_stage <- function(tables, env = parent.frame()) {
+  dir <- .fresh_stage(env = env)
+  for (nm in names(tables)) .put_stage(tables[[nm]], dir, nm)
+  dir
+}
+
+.q7_row <- function(r) r$counts[r$counts$check == "Q7 peg outliers", ]
+
+test_that("report: Q10 and Q5 run on all eight bar tables; Q7 is one row", {
+  r <- hl_gate_report(.fresh_stage(), now = .now)
+  expect_equal(sum(r$counts$check == "Q10 pre-listing bars"), 8L)
+  expect_equal(sum(r$counts$check == "Q5 stale prices"), 8L)
+  expect_equal(nrow(.q7_row(r)), 1L)
+  expect_equal(.q7_row(r)$table, "spot 15m/1h/1d")
+  expect_equal(r$status, 0L)
+})
+
+test_that("report Q7: a traded 15m outlier of a listed pair, absent at 1h and 1d, is FAIL and the exit is 0", {
+  tabs <- list(spot_15m = .sbars("15m", "2026-01-03 00:00", "2026-01-05 23:45"),
+               spot_hourly = .sbars("1h", "2026-01-03 00:00", "2026-01-05 23:00"),
+               spot_daily = .sbars("1d", "2026-01-01", "2026-01-05"))
+  tabs$spot_15m$high[tabs$spot_15m$time == as.POSIXct("2026-01-04 10:00", tz = "UTC")] <- 1.02
+  r <- hl_gate_report(.spot_stage(tabs), now = .now, worker_js = .worker())
+  q7 <- .q7_row(r)
+  expect_equal(q7$result, "FAIL")
+  expect_match(q7$note, "1 data-error day")
+  expect_equal(r$status, 0L)
+})
+
+test_that("report Q7: an untraded bar's outlier is ignored", {
+  tabs <- list(spot_15m = .sbars("15m", "2026-01-03 00:00", "2026-01-05 23:45"),
+               spot_hourly = .sbars("1h", "2026-01-03 00:00", "2026-01-05 23:00"),
+               spot_daily = .sbars("1d", "2026-01-01", "2026-01-05"))
+  i <- which(tabs$spot_15m$time == as.POSIXct("2026-01-04 10:00", tz = "UTC"))
+  tabs$spot_15m$high[i] <- 1.02; tabs$spot_15m$volume_base[i] <- 0
+  r <- hl_gate_report(.spot_stage(tabs), now = .now, worker_js = .worker())
+  expect_equal(.q7_row(r)$result, "INDETERMINATE")   # PAIR2 is absent: not judged, but PAIR1 has no failure
+  expect_match(.q7_row(r)$note, "0 data-error day")
+})
+
+test_that("report Q7: the first, partial day of the common window is excluded", {
+  tabs <- list(spot_15m = .sbars("15m", "2026-01-03 06:00", "2026-01-05 23:45"),
+               spot_hourly = .sbars("1h", "2026-01-02 00:00", "2026-01-05 23:00"),
+               spot_daily = .sbars("1d", "2026-01-01", "2026-01-05"))
+  tabs$spot_15m$high[tabs$spot_15m$time == as.POSIXct("2026-01-03 07:00", tz = "UTC")] <- 1.02
+  r <- hl_gate_report(.spot_stage(tabs), now = .now, worker_js = .worker())
+  expect_match(.q7_row(r)$note, "0 data-error day")
+})
+
+test_that("report Q7: a missing worker file is NOT RUN and the exit is 3", {
+  r <- hl_gate_report(.fresh_stage(), now = .now, worker_js = file.path(tempdir(), "no-such-worker.js"))
+  expect_equal(.q7_row(r)$result, "NOT RUN")
+  expect_equal(r$status, 3L)
+})
+
+test_that("report: a missing daily table leaves Q10 NOT RUN for that venue and Q1 says it did not exclude", {
+  dir <- .fresh_stage()
+  unlink(file.path(dir, "perp_daily.parquet"))
+  r <- hl_gate_report(dir, now = .now)
+  q10 <- r$counts[r$counts$check == "Q10 pre-listing bars" & grepl("^perp", r$counts$table), ]
+  expect_true(all(q10$result == "NOT RUN"))
+  q1 <- r$counts[r$counts$check == "Q1 gaps" & r$counts$table == "perp_hourly", ]
+  expect_match(q1$note, "pre-listing bars not excluded")
+  expect_equal(r$status, 3L)
+  q10s <- r$counts[r$counts$check == "Q10 pre-listing bars" & grepl("^spot", r$counts$table), ]
+  expect_true(all(q10s$result != "NOT RUN"))
+})
+
+test_that("report: pre-listing bars are excluded from Q1 and counted by Q10", {
+  dir <- .fresh_stage()
+  h <- arrow::read_parquet(file.path(dir, "perp_hourly.parquet"))
+  pre <- h[h$coin == "BTC", ][1:2, ]
+  pre$time <- pre$time - 100 * 86400            # an isolated, idle bar far before the listing
+  pre$volume_base <- 0
+  .put_stage(rbind(pre[1, ], h), dir, "perp_hourly")
+  r <- hl_gate_report(dir, now = .now)
+  q10 <- r$counts[r$counts$check == "Q10 pre-listing bars" & r$counts$table == "perp_hourly", ]
+  expect_match(q10$note, "1 bar\\(s\\) in 1 market")
+  q1 <- r$counts[r$counts$check == "Q1 gaps" & r$counts$table == "perp_hourly", ]
+  expect_equal(q1$result, "PASS")
+  expect_match(q1$note, "pre-listing bars excluded")
 })
 
 test_that("report writes the counts table to the step summary; a missing table is 3", {
