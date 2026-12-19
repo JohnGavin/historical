@@ -15,7 +15,7 @@ source(here::here("scripts", "hl_quality_gate.R"))
   if (is.null(end)) end <- .t0 + 3 * step
   g <- expand.grid(i = 3:0, coin = c("BTC", "ETH"), stringsAsFactors = FALSE)
   d <- data.frame(dex = "", coin = g$coin, instrument_type = "perp", open = 10, high = 12,
-                  low = 9, close = 11, volume_base = 5, stringsAsFactors = FALSE)
+                  low = 9, close = 11, volume_base = 5, n_trades = 0, stringsAsFactors = FALSE)
   tt <- end - g$i * step
   if (grain == "1d") d$date <- as.Date(tt) else d$time <- tt
   d
@@ -42,6 +42,32 @@ source(here::here("scripts", "hl_quality_gate.R"))
 
 .run <- function(dir, exceptions = .tsv(env = parent.frame())) {
   hl_gate_run(dir, exceptions, now = .now)
+}
+
+# The Q8 reader that every report-mode call in this file passes, so no test reaches the network
+# (the default reader is the live one). It serves a good ledger for every slot of each day in
+# `ledger_days` (NULL: every day) and the rows of `trades` that fall on the asked day. `log` is an
+# environment that collects the "kind day" of each request.
+.q8_stub <- function(ledger_days = NULL, trades = NULL, coins = "PAIR1", log = NULL) {
+  function(kind, day) {
+    if (!is.null(log)) log$calls <- c(log$calls, paste(kind, day))
+    if (kind == "ledger") {
+      if (!is.null(ledger_days) && !day %in% ledger_days) return(NULL)
+      rt <- as.POSIXct(day, tz = "UTC") + (seq_len(288L) - 1L) * 300 + 48
+      return(data.frame(run_time = rt, final = TRUE, dropped = 0, connected_s = 329, coins = coins,
+                        reason = "", stringsAsFactors = FALSE))
+    }
+    if (is.null(trades)) return(NULL)
+    on_day <- format(as.POSIXct(trades$time / 1000, origin = "1970-01-01", tz = "UTC"), "%Y-%m-%d") == day
+    if (any(on_day)) trades[on_day, , drop = FALSE] else NULL
+  }
+}
+# The two wrappers are the ONLY report-mode calls in this file (a test below enforces it).
+.report <- function(dir, now, ..., q8_reader = .q8_stub()) {
+  hl_gate_report(dir, now = now, ..., q8_reader = q8_reader)
+}
+.main_report <- function(args, now, q8_reader = .q8_stub()) {
+  .gate_main(args, now = now, q8_reader = q8_reader)
 }
 
 # Row 2 of a table gets a low above its open and close.
@@ -294,14 +320,14 @@ test_that("an unreadable old marker is 3 when a marker is staged, and nothing is
 }
 
 test_that("report: a fresh table passes Q9, a stale one fails, and the exit is 0 either way", {
-  r <- hl_gate_report(.fresh_stage(stale = c("perp_hourly", "spot_daily")), now = .now)
+  r <- .report(.fresh_stage(stale = c("perp_hourly", "spot_daily")), now = .now)
   expect_equal(r$status, 0L)
   q9 <- r$counts[r$counts$check == "Q9 freshness", ]
   expect_setequal(q9$table[q9$result == "FAIL"], c("perp_hourly", "spot_daily"))
   expect_equal(sum(q9$result == "PASS"), 6L)
   expect_setequal(unique(r$counts$check),
                   c("Q1 gaps", "Q4 grains agree", "Q5 stale prices", "Q6 zero-volume bars",
-                    "Q7 peg outliers", "Q9 freshness", "Q10 pre-listing bars",
+                    "Q7 peg outliers", "Q8 trades vs bars", "Q9 freshness", "Q10 pre-listing bars",
                     "exempted untraded bars"))
 })
 
@@ -316,7 +342,7 @@ test_that("report: a fresh table passes Q9, a stale one fails, and the exit is 0
   step <- HLQ_STEP_SECS[[grain]]
   tt <- seq(as.POSIXct(from, tz = "UTC"), as.POSIXct(to, tz = "UTC"), by = step)
   d <- data.frame(dex = "", coin = coin, instrument_type = "spot", open = 1, high = 1, low = 1,
-                  close = 1, volume_base = 5, stringsAsFactors = FALSE)[rep(1L, length(tt)), ]
+                  close = 1, volume_base = 5, n_trades = 0, stringsAsFactors = FALSE)[rep(1L, length(tt)), ]
   if (grain == "1d") d$date <- as.Date(tt) else d$time <- tt
   d
 }
@@ -331,7 +357,7 @@ test_that("report: a fresh table passes Q9, a stale one fails, and the exit is 0
 .q7_row <- function(r) r$counts[r$counts$check == "Q7 peg outliers", ]
 
 test_that("report: Q10 and Q5 run on all eight bar tables; Q7 is one row", {
-  r <- hl_gate_report(.fresh_stage(), now = .now)
+  r <- .report(.fresh_stage(), now = .now)
   expect_equal(sum(r$counts$check == "Q10 pre-listing bars"), 8L)
   expect_equal(sum(r$counts$check == "Q5 stale prices"), 8L)
   expect_equal(nrow(.q7_row(r)), 1L)
@@ -344,7 +370,7 @@ test_that("report Q7: a traded 15m outlier of a listed pair, absent at 1h and 1d
                spot_hourly = .sbars("1h", "2026-01-03 00:00", "2026-01-05 23:00"),
                spot_daily = .sbars("1d", "2026-01-01", "2026-01-05"))
   tabs$spot_15m$high[tabs$spot_15m$time == as.POSIXct("2026-01-04 10:00", tz = "UTC")] <- 1.02
-  r <- hl_gate_report(.spot_stage(tabs), now = .now, worker_js = .worker())
+  r <- .report(.spot_stage(tabs), now = .now, worker_js = .worker())
   q7 <- .q7_row(r)
   expect_equal(q7$result, "FAIL")
   expect_match(q7$note, "1 data-error day")
@@ -357,7 +383,7 @@ test_that("report Q7: an untraded bar's outlier is ignored", {
                spot_daily = .sbars("1d", "2026-01-01", "2026-01-05"))
   i <- which(tabs$spot_15m$time == as.POSIXct("2026-01-04 10:00", tz = "UTC"))
   tabs$spot_15m$high[i] <- 1.02; tabs$spot_15m$volume_base[i] <- 0
-  r <- hl_gate_report(.spot_stage(tabs), now = .now, worker_js = .worker())
+  r <- .report(.spot_stage(tabs), now = .now, worker_js = .worker())
   expect_equal(.q7_row(r)$result, "INDETERMINATE")   # PAIR2 is absent: not judged, but PAIR1 has no failure
   expect_match(.q7_row(r)$note, "0 data-error day")
 })
@@ -367,12 +393,12 @@ test_that("report Q7: the first, partial day of the common window is excluded", 
                spot_hourly = .sbars("1h", "2026-01-02 00:00", "2026-01-05 23:00"),
                spot_daily = .sbars("1d", "2026-01-01", "2026-01-05"))
   tabs$spot_15m$high[tabs$spot_15m$time == as.POSIXct("2026-01-03 07:00", tz = "UTC")] <- 1.02
-  r <- hl_gate_report(.spot_stage(tabs), now = .now, worker_js = .worker())
+  r <- .report(.spot_stage(tabs), now = .now, worker_js = .worker())
   expect_match(.q7_row(r)$note, "0 data-error day")
 })
 
 test_that("report Q7: a missing worker file is NOT RUN and the exit is 3", {
-  r <- hl_gate_report(.fresh_stage(), now = .now, worker_js = file.path(tempdir(), "no-such-worker.js"))
+  r <- .report(.fresh_stage(), now = .now, worker_js = file.path(tempdir(), "no-such-worker.js"))
   expect_equal(.q7_row(r)$result, "NOT RUN")
   expect_equal(r$status, 3L)
 })
@@ -380,7 +406,7 @@ test_that("report Q7: a missing worker file is NOT RUN and the exit is 3", {
 test_that("report: a missing daily table leaves Q10 NOT RUN for that venue and Q1 says it did not exclude", {
   dir <- .fresh_stage()
   unlink(file.path(dir, "perp_daily.parquet"))
-  r <- hl_gate_report(dir, now = .now)
+  r <- .report(dir, now = .now)
   q10 <- r$counts[r$counts$check == "Q10 pre-listing bars" & grepl("^perp", r$counts$table), ]
   expect_true(all(q10$result == "NOT RUN"))
   q1 <- r$counts[r$counts$check == "Q1 gaps" & r$counts$table == "perp_hourly", ]
@@ -397,7 +423,7 @@ test_that("report: Q5 is judged without the pre-listing bars that would eat its 
   dd$close <- 1 + (seq_len(nrow(dd)) %% 2) * 0.01
   dd$volume_base[1:100] <- 0
   .put_stage(dd, dir, "perp_daily")
-  r <- hl_gate_report(dir, now = .now)
+  r <- .report(dir, now = .now)
   q5 <- r$counts[r$counts$check == "Q5 stale prices" & r$counts$table == "perp_daily", ]
   expect_equal(q5$result, "PASS")
   q10 <- r$counts[r$counts$check == "Q10 pre-listing bars" & r$counts$table == "perp_daily", ]
@@ -411,7 +437,7 @@ test_that("report: pre-listing bars are excluded from Q1 and counted by Q10", {
   pre$time <- pre$time - 100 * 86400            # an isolated, idle bar far before the listing
   pre$volume_base <- 0
   .put_stage(rbind(pre[1, ], h), dir, "perp_hourly")
-  r <- hl_gate_report(dir, now = .now)
+  r <- .report(dir, now = .now)
   q10 <- r$counts[r$counts$check == "Q10 pre-listing bars" & r$counts$table == "perp_hourly", ]
   expect_match(q10$note, "1 bar\\(s\\) in 1 market")
   q1 <- r$counts[r$counts$check == "Q1 gaps" & r$counts$table == "perp_hourly", ]
@@ -423,11 +449,11 @@ test_that("report writes the counts table to the step summary; a missing table i
   dir <- .fresh_stage()
   sumf <- withr::local_tempfile()
   withr::local_envvar(GITHUB_STEP_SUMMARY = sumf)
-  invisible(capture.output(rc <- .gate_main(c("report", paste0("--dir=", dir)), now = .now)))
+  invisible(capture.output(rc <- .main_report(c("report", paste0("--dir=", dir)), now = .now)))
   expect_equal(rc, 0L)
   expect_true(any(grepl("| Q9 freshness | perp_daily | PASS |", readLines(sumf), fixed = TRUE)))
   unlink(file.path(dir, "perp_15m.parquet"))
-  invisible(capture.output(rc <- suppressMessages(.gate_main(c("report", paste0("--dir=", dir)), now = .now))))
+  invisible(capture.output(rc <- suppressMessages(.main_report(c("report", paste0("--dir=", dir)), now = .now))))
   expect_equal(rc, 3L)
 })
 
@@ -468,11 +494,11 @@ test_that("run by Rscript, the script finds the files it sources and the committ
 
 test_that("report Q7: one NA bar time does not turn every pair into 'no bars'", {
   tabs <- .q7_tabs()
-  expect_equal(.q7_row(hl_gate_report(.spot_stage(tabs), now = .now, worker_js = .worker()))$result, "FAIL")
+  expect_equal(.q7_row(.report(.spot_stage(tabs), now = .now, worker_js = .worker()))$result, "FAIL")
   tabs$spot_15m$time[5] <- as.POSIXct(NA)
   tabs$spot_hourly$time[3] <- as.POSIXct(NA)
   tabs$spot_daily$date[2] <- as.Date(NA)
-  r <- hl_gate_report(.spot_stage(tabs), now = .now, worker_js = .worker())
+  r <- .report(.spot_stage(tabs), now = .now, worker_js = .worker())
   q7 <- .q7_row(r)
   expect_equal(q7$result, "FAIL")
   expect_match(q7$note, "1 data-error day")
@@ -488,7 +514,7 @@ test_that("Q7 window: a spot table with no usable bar time is NOT RUN with a rea
 
 test_that("report: the reason a check could not run is kept (first traded day, worker file)", {
   .replace_global("hl_q_first_traded_day", function(...) stop("boom-first-day"))
-  r <- hl_gate_report(.fresh_stage(), now = .now, worker_js = .worker())
+  r <- .report(.fresh_stage(), now = .now, worker_js = .worker())
   q10 <- r$counts[r$counts$check == "Q10 pre-listing bars" & r$counts$table == "perp_daily", ]
   expect_equal(q10$result, "NOT RUN")
   expect_match(q10$note, "boom-first-day")
@@ -499,7 +525,7 @@ test_that("a worker file that cannot be found keeps the paths tried, and the Q7 
   w <- .gate_worker_js()
   expect_true(is.na(w))
   expect_match(attr(w, "why"), "tried: /x/y/worker.js", fixed = TRUE)
-  r <- hl_gate_report(.fresh_stage(), now = .now, worker_js = w)
+  r <- .report(.fresh_stage(), now = .now, worker_js = w)
   expect_match(.q7_row(r)$note, "tried: /x/y/worker.js", fixed = TRUE)
 })
 
@@ -513,9 +539,147 @@ test_that("report: Q10 says how many markets were wholly pre-listing (they vanis
   zh$time <- as.POSIXct("2026-01-02 00:00", tz = "UTC") + (seq_len(nrow(zh)) - 1) * 3600
   zh$volume_base <- 0
   .put_stage(rbind(h, zh), dir, "perp_hourly")
-  r <- hl_gate_report(dir, now = .now)
+  r <- .report(dir, now = .now)
   q10 <- r$counts[r$counts$check == "Q10 pre-listing bars" & r$counts$table == "perp_hourly", ]
   expect_match(q10$note, "4 bar(s) in 1 market(s), 1 market(s) wholly pre-listing", fixed = TRUE)
   q10b <- r$counts[r$counts$check == "Q10 pre-listing bars" & r$counts$table == "perp_daily", ]
   expect_no_match(q10b$note, "wholly")
+})
+
+# ── Q8 trades against bars in the report (#1099) ─────────────────────
+.q8_row <- function(r) r$counts[r$counts$check == "Q8 trades vs bars", ]
+
+# Eight 15-minute bars of PAIR1 on 2026-01-08 (a whole UTC day inside the window of `.now`:
+# the days 01-03 .. 01-09), each with 2 trades of size 5 at price 1, and those trades.
+.q8_day <- as.POSIXct("2026-01-08 00:00:00", tz = "UTC")
+.q8_gate_bars <- function() {
+  d <- .sbars("15m", "2026-01-08 00:00", "2026-01-08 01:45")
+  d$n_trades <- 2; d$volume_base <- 10; d$high <- 1.001; d$low <- 0.999
+  d
+}
+.q8_gate_trades <- function() {
+  g <- expand.grid(k = 1:2, b = 1:8)
+  data.frame(coin = "PAIR1", time = (as.numeric(.q8_day) + (g$b - 1L) * 900 + 100 + (g$k - 1L) * 10) * 1000,
+             tid = as.numeric(g$b * 1000L + g$k), px = 1, sz = 5, side = "B", stringsAsFactors = FALSE)
+}
+.q8_gate_stage <- function(bars = .q8_gate_bars(), env = parent.frame()) .spot_stage(list(spot_15m = bars), env = env)
+
+test_that("report Q8: consistent trades pass, and the row says what was compared", {
+  r <- .report(.q8_gate_stage(), now = .now, q8_reader = .q8_stub(trades = .q8_gate_trades()))
+  q8 <- .q8_row(r)
+  expect_equal(nrow(q8), 1L)
+  expect_equal(q8$table, "spot 15m")
+  expect_equal(q8$result, "PASS")
+  expect_match(q8$note, "8 bar(s) compared", fixed = TRUE)
+  expect_equal(r$status, 0L)
+})
+
+test_that("report Q8 falsified: one changed size is FAIL in the row, and the exit stays 0 (report never blocks)", {
+  tr <- .q8_gate_trades(); tr$sz[5] <- 6
+  r <- .report(.q8_gate_stage(), now = .now, q8_reader = .q8_stub(trades = tr))
+  expect_equal(.q8_row(r)$result, "FAIL")
+  expect_match(.q8_row(r)$note, "8 bar(s) compared, 1 differ", fixed = TRUE)
+  expect_equal(r$status, 0L)
+})
+
+test_that("report Q8: the pair list comes from the ledger, so a bar-less listed pair is not a PASS", {
+  r <- .report(.q8_gate_stage(), now = .now,
+               q8_reader = .q8_stub(trades = .q8_gate_trades(), coins = "PAIR1;PAIR9"))
+  expect_equal(.q8_row(r)$result, "INDETERMINATE")
+  expect_equal(.q8_row(r)$n_pass, 1L)
+})
+
+test_that("report Q8: a reader that fails is NOT RUN, the exit is 3, and the other rows are still printed", {
+  boom <- function(kind, day) stop("Hugging Face said 503")
+  r <- .report(.q8_gate_stage(), now = .now, q8_reader = boom)
+  expect_equal(.q8_row(r)$result, "NOT RUN")
+  expect_match(.q8_row(r)$note, "Hugging Face said 503")
+  expect_equal(r$status, 3L)
+  expect_gt(nrow(r$counts[r$counts$check == "Q9 freshness", ]), 0L)
+  expect_gt(nrow(r$counts[r$counts$check == "Q7 peg outliers", ]), 0L)
+})
+
+test_that("report Q8: a trade file that cannot be read on a ledgered day is NOT RUN, not a pass", {
+  stub <- .q8_stub(trades = .q8_gate_trades())
+  flaky <- function(kind, day) if (kind == "trades" && day == "2026-01-05") stop("the file is corrupt") else stub(kind, day)
+  r <- .report(.q8_gate_stage(), now = .now, q8_reader = flaky)
+  expect_equal(.q8_row(r)$result, "NOT RUN")
+  expect_match(.q8_row(r)$note, "the file is corrupt")
+})
+
+test_that("report Q8: a bar table without n_trades is NOT RUN", {
+  r <- .report(.q8_gate_stage(.q8_gate_bars()[setdiff(names(.q8_gate_bars()), "n_trades")]), now = .now,
+               q8_reader = .q8_stub(trades = .q8_gate_trades()))
+  expect_equal(.q8_row(r)$result, "NOT RUN")
+  expect_match(.q8_row(r)$note, "n_trades")
+  expect_equal(r$status, 3L)
+})
+
+test_that("report Q8: no ledger published is NOT RUN, with that reason", {
+  r <- .report(.q8_gate_stage(), now = .now, q8_reader = function(kind, day) NULL)
+  expect_equal(.q8_row(r)$result, "NOT RUN")
+  expect_match(.q8_row(r)$note, "no ledger published")
+  expect_equal(r$status, 3L)
+})
+
+test_that("report Q8: a newest ledger with nothing before it in the window is NOT RUN, not a pass", {
+  r <- .report(.q8_gate_stage(), now = .now, q8_reader = .q8_stub(ledger_days = "2026-01-10"))
+  expect_equal(.q8_row(r)$result, "NOT RUN")
+  expect_match(.q8_row(r)$note, "no ledger published")
+})
+
+test_that("Q8 reader budget: a read that runs over the total time is NOT RUN", {
+  tick <- 0
+  clock <- function() { tick <<- tick + 100; tick }
+  expect_error(hl_gate_q8(.q8_gate_stage(), .q8_stub(trades = .q8_gate_trades()), .now,
+                          total_s = 250, clock = clock), "time budget")
+  expect_snapshot(error = TRUE, {
+    tick <- 0
+    hl_gate_q8(.q8_gate_stage(), .q8_stub(trades = .q8_gate_trades()), .now, total_s = 250, clock = clock)
+  })
+  r <- .report(.q8_gate_stage(), now = .now, q8_reader = .q8_stub(), q8_total_s = -1)
+  expect_equal(.q8_row(r)$result, "NOT RUN")
+  expect_match(.q8_row(r)$note, "time budget")
+})
+
+test_that("report Q8: the window is the 7 whole UTC days before the newest ledgered day, and no more is read", {
+  log <- new.env()
+  .report(.q8_gate_stage(), now = .now, q8_reader = .q8_stub(trades = .q8_gate_trades(), log = log))
+  expect_equal(log$calls[1], "ledger 2026-01-10")          # newest first, found at once
+  led <- sub("^ledger ", "", grep("^ledger ", log$calls, value = TRUE))
+  trd <- sub("^trades ", "", grep("^trades ", log$calls, value = TRUE))
+  expect_lte(length(led), 8L)
+  expect_setequal(trd, format(as.Date("2026-01-03") + 0:6))  # the partial 01-10 is not judged
+  expect_false("2026-01-10" %in% trd)
+  # No ledger for the last two days: the search steps back to the newest one, and the window moves.
+  log2 <- new.env()
+  .report(.q8_gate_stage(), now = .now,
+          q8_reader = .q8_stub(ledger_days = format(as.Date("2025-12-20") + 0:19), log = log2))
+  expect_equal(log2$calls[1:3], c("ledger 2026-01-10", "ledger 2026-01-09", "ledger 2026-01-08"))
+  expect_false("trades 2026-01-08" %in% log2$calls)           # the newest day itself is not judged
+  expect_true("trades 2026-01-07" %in% log2$calls)
+})
+
+test_that("report Q8: trades of a day with no ledger are not read (their bars are not collected)", {
+  log <- new.env()
+  days <- setdiff(format(as.Date("2026-01-03") + 0:7), "2026-01-08")
+  r <- .report(.q8_gate_stage(), now = .now,
+               q8_reader = .q8_stub(ledger_days = days, trades = .q8_gate_trades(), log = log))
+  expect_false("trades 2026-01-08" %in% log$calls)
+  expect_equal(.q8_row(r)$result, "INDETERMINATE")             # PAIR1's bars that day were not collected
+})
+
+test_that("the Q8 file name comes from the collector label in worker.js, and a day's path follows the drain's", {
+  expect_equal(hl_gate_q8_hf_path("trades", "2026-12-18"),
+               "hyperliquid/spot_trades/date=2026-12-18/cf-1t.parquet")
+  expect_equal(hl_gate_q8_hf_path("ledger", "2026-12-18"),
+               "hyperliquid/spot_trades_runs/date=2026-12-18/cf-1t.parquet")
+  expect_error(hl_gate_q8_hf_path("other", "2026-12-18"))
+})
+
+test_that("this file makes no report-mode call except through the two stubbed wrappers", {
+  src <- readLines(testthat::test_path("test-hl-quality-gate.R"))
+  expect_equal(sum(grepl("hl_gate_report[(]", src)), 1L)     # the wrapper
+  expect_equal(sum(grepl("gate_main[(]", src) & grepl("\"report\"", src)), 0L)
+  expect_equal(sum(grepl("[.]gate_main[(]args, now = now, q8_reader", src)), 1L)
 })
