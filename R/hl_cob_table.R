@@ -139,6 +139,31 @@ hl_cob_snapshot_sentence <- function(used) {
           paste0(used$etf, " (", format(used$snapshot_asof), ")", collapse = ", "))
 }
 
+# Add `asset_class` to the set from the published market table, by (dex, coin). Each way the
+# class cannot be read aborts with its own condition class; nothing is mapped to a default.
+.hl_cob_join_class <- function(set, markets) {
+  if (!is.data.frame(markets) || !all(c("dex", "coin", "asset_class") %in% names(markets))) {
+    cli::cli_abort(c("x" = "The market table needs the columns dex, coin and asset_class."),
+                   class = "hl_cob_markets_no_class")
+  }
+  key <- paste(markets$dex, markets$coin, sep = "\r")
+  if (anyDuplicated(key) > 0L) {
+    cli::cli_abort(c("x" = "The market table has more than one row for the same (dex, coin)."),
+                   class = "hl_cob_markets_duplicate_key")
+  }
+  j <- match(paste(set$dex, set$coin, sep = "\r"), key)
+  if (anyNA(j)) {
+    cli::cli_abort(c("x" = "{sum(is.na(j))} market{?s} of the set {?has/have} no row in the market table."),
+                   class = "hl_cob_markets_missing_market")
+  }
+  set$asset_class <- markets$asset_class[j]
+  if (anyNA(set$asset_class)) {
+    cli::cli_abort(c("x" = "{sum(is.na(set$asset_class))} market{?s} of the set {?has/have} no stored asset class."),
+                   class = "hl_cob_markets_na_class")
+  }
+  set
+}
+
 #' The cost-of-beta table
 #'
 #' One row per market x side x funding window. Positive numbers are costs paid by that
@@ -153,6 +178,9 @@ hl_cob_snapshot_sentence <- function(used) {
 #' @param spread [hl_impact_spread_summary()].
 #' @param cfg Named list from [hl_cob_read_config()].
 #' @param etf [hl_cob_etf_inputs()].
+#' @param markets The published market table: dex, coin, asset_class (one row per market). The
+#'   stored class is shown unchanged, including the word the table uses for "no source describes
+#'   this market"; this function never writes that word and never infers a class.
 #' @param borrow Borrow cost of a short ETF, or NA when there is no source.
 #' @param depth [hl_book_depth_summary()], or NULL when no order-book snapshot is published yet.
 #'   A long pays the BUY cost to open and a short the SELL cost, so each side's rows carry the
@@ -161,12 +189,13 @@ hl_cob_snapshot_sentence <- function(used) {
 #' @return Tibble.
 #' @noRd
 hl_cob_build_table <- function(set, funding_all, vol, params, dex_params, spread, cfg, etf,
-                               borrow = NA_real_, depth = NULL) {
+                               markets, borrow = NA_real_, depth = NULL) {
   taker <- cfg$fee_schedule$taker_rate[cfg$fee_schedule$tier == 0]
   if (length(taker) != 1L) {
     cli::cli_abort(c("x" = "The fee schedule needs exactly one tier-0 row."))
   }
   base <- set[c("dex", "coin", "rank", "selection", "traded_value_median_usd")] |>
+    .hl_cob_join_class(markets) |>
     dplyr::left_join(params[c("dex", "coin", "sz_decimals", "growth_mode", "deployer_fee_scale")],
                      by = c("dex", "coin")) |>
     dplyr::left_join(vol, by = c("dex", "coin")) |>
@@ -289,7 +318,7 @@ hl_cob_page_table <- function(tbl, side = c("long", "short"), window = "since_li
            ifelse(is.na(v), paste0("NA: no ", what, " snapshots"), num(v, 1)))
   }
   out <- data.frame(
-    market = x$coin, rank = x$rank, selection = x$selection,
+    market = x$coin, class = x$asset_class, rank = x$rank, selection = x$selection,
     days = x$n_days,
     funding_a_year = ifelse(grepl("^INDETERMINATE", x$funding_status), x$funding_status, pct(x$funding_paid)),
     funding_90pct_interval = ifelse(is.na(x$funding_paid_lo) | is.na(x$funding_paid_hi), funding_why,

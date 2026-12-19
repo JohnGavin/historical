@@ -115,7 +115,7 @@ plan_hl_cost_of_beta <- function() {
     targets::tar_target(hl_cob_markets, {
       hl_cob_hf_rev
       dplyr::collect(duckplyr::read_parquet_duckdb(paste0(.HL_COB_HF_BASE, "/perp_markets.parquet"))) |>
-        dplyr::select(dex, coin, is_delisted)
+        dplyr::select(dex, coin, is_delisted, asset_class)
     }),
     targets::tar_target(hl_cob_set, hl_liquid_set(hl_cob_daily, hl_cob_markets)),
     targets::tar_target(hl_cob_missing_legs, hl_liquid_set_missing_legs(hl_cob_set, hl_cob_daily, hl_cob_markets)),
@@ -170,7 +170,7 @@ plan_hl_cost_of_beta <- function() {
         params = hl_parse_ctx_market_params(hl_cob_ctx_params_raw$lines),
         dex_params = hl_cob_latest_dex_params(hl_cob_dex_params_raw$data),
         spread = hl_cob_spread_tbl, cfg = hl_cob_config, etf = etf,
-        depth = hl_cob_book_depth_tbl
+        markets = hl_cob_markets, depth = hl_cob_book_depth_tbl
       )
     }),
     targets::tar_target(hl_cob_notes, list(
