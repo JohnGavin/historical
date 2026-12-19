@@ -392,6 +392,7 @@ plan_falsification_vignette <- function() {
       frob <- round(fals_keff$K_eff_frob, 2)
       dz   <- round(fals_delta_z$delta_z, 2)
       max_t_bound <- round(sqrt(2 * log(fals_keff$K_eff_strat)), 2)
+      n_strat <- ncol(fals_keff$sigma)
 
       gh <- "https://github.com/JohnGavin/historical/blob/main"
       a_ <- function(text, url) paste0('<a href="', url, '" target="_blank" rel="noopener noreferrer">', text, '</a>')
@@ -400,12 +401,12 @@ plan_falsification_vignette <- function() {
         "Multiple testing adjustment. ",
         "K_eff_strat = ", keff,
         " is the effective number of tests: the number of independent strategies ",
-        "whose expected largest squared z-score equals that of the 6 tested, ",
+        "whose expected largest squared z-score equals that of the ", n_strat, " tested, ",
         "found by simulation from their correlation matrix. ",
-        "The correlation is of ", fals_keff$period, "ly returns over the ", fals_keff$n_obs,
+        "The correlation is of monthly returns over the ", fals_keff$n_obs,
         " months from ", format(fals_keff$date_start, "%Y-%m"), " to ",
         format(fals_keff$date_end, "%Y-%m"),
-        " in which all 6 strategies have a value (daily series are compounded to months first). ",
+        " in which all ", n_strat, " strategies have a value (daily series are compounded to months first). ",
         "The count is approximate: monthly returns stand in for the test statistics, ",
         "which are each computed on their own sample, and it moves by a few tenths with the ",
         "simulation draw and the choice of window. ",
@@ -415,7 +416,7 @@ plan_falsification_vignette <- function() {
         "Delta-Z = ", dz, " measures the gap between the best in-sample and best ",
         "out-of-sample t-statistics. ",
         "Upper bound on the expected largest t-statistic under no skill = sqrt(2*log(K_eff_strat)) = ", max_t_bound,
-        ": a reference level, not a 5% critical value (with 6 strategies it is below 1.96), ",
+        ": a reference level, not a 5% critical value (with ", n_strat, " strategies it is below 1.96), ",
         "so exceeding it does not establish significance. ",
         "Source: ", a_("hd_strat_keff_vertox()", paste0(gh, "/packages/historicaldata/R/hd_strat_keff_vertox.R#L66")), ", ",
         a_("hd_keff_frob()", paste0(gh, "/packages/historicaldata/R/falsification.R#L463")), ", ",

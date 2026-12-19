@@ -119,6 +119,8 @@ test_that("the pipeline sources the helper file after utils_align.R", {
 test_that("the page text states the monthly basis, the month count and that the count is approximate", {
   vig <- paste(readLines(here::here("R", "plan_falsification_vignette.R"), warn = FALSE), collapse = "\n")
   expect_match(vig, "fals_keff\\$n_obs")
-  expect_match(vig, "monthly returns")
+  expect_match(vig, "The correlation is of monthly returns over the \", fals_keff\\$n_obs", fixed = FALSE)
+  expect_match(vig, "ncol\\(fals_keff\\$sigma\\)")
+  expect_no_match(vig, "all 6 strategies")
   expect_match(vig, "approximate")
 })

@@ -205,8 +205,18 @@ test_that("a full-rank matrix a hair below semi-definite never leaks a raw chol(
   expect_error(chol(m + diag(1e-10, 4L)))
   expect_identical(qr(m, tol = 1e-10)$rank, nrow(m))
 
-  res <- suppressWarnings(hd_strat_keff_vertox(m, n_sim = 2000L, seed = 1L))
+  warned <- character()
+  res <- withCallingHandlers(
+    hd_strat_keff_vertox(m, n_sim = 2000L, seed = 1L),
+    warning = function(w) {
+      warned <<- c(warned, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  )
   expect_true(is.numeric(res) && length(res) == 1L && is.finite(res))
   expect_gte(res, 1)
   expect_lte(res, 4)
+  # The caller is told the semi-definite factor was used, not only that the
+  # diagonal was jittered (the jitter did not succeed here).
+  expect_true(any(grepl("semi-definite factor", warned)))
 })

@@ -115,7 +115,10 @@ hd_strat_keff_vertox <- function(sigma, n_sim = 20000L, seed = NULL, tol = 1e-3)
           # -1e-8 and -1e-10) defeats the jitter too. The semi-definite factor
           # takes over; its reconstruction check decides, so no raw chol()
           # error reaches the caller (#1198).
-          error = function(e2) .psd_chol_upper(sigma)
+          error = function(e2) {
+            cli::cli_warn("Jittered Cholesky also failed; using the semi-definite factor instead.")
+            .psd_chol_upper(sigma)
+          }
         )
       }
     )
