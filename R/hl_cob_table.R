@@ -2,6 +2,8 @@
 # R/hl_cob_inputs.R into one row per market x side x funding window. Nothing is fetched here.
 # Every number on the page comes from the table this builds; a cell that cannot be known
 # is NA with its reason in a status column, never a zero.
+# Requires R/hl_cob_inputs.R to be sourced first: these functions use its constants
+# (.HL_COB_DEPTH_SIZES_USD, .HL_COB_BOOT_REPS). docs/hyperliquid.qmd sources both, in that order.
 
 #' Funding windows of the liquid set
 #'
