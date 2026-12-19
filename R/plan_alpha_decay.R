@@ -52,6 +52,23 @@
   )
 }
 
+# Per-month minimum-stocks gate for the delayed-return panel (#657 audit F3).
+# Same threshold as stk_max_portfolio / stk_drif_portfolio / xgb_drif_portfolio:
+# `n_deciles * 5` (min_stocks_per_month is computed from stk_params$n_deciles
+# in those targets; there is no stored constant, so the formula is the one home).
+#
+# @param merged tibble with `ym` and one row per stock-month.
+# @param min_stocks minimum stocks a month needs to keep its decile spread.
+# @return list(data = gated tibble, n_dropped = integer count of months removed).
+.decay_min_stocks_gate <- function(merged, min_stocks) {
+  per_month <- dplyr::count(merged, ym, name = "n_stocks")
+  thin      <- per_month$ym[per_month$n_stocks < min_stocks]
+  list(
+    data      = merged[!merged$ym %in% thin, , drop = FALSE],
+    n_dropped = length(thin)
+  )
+}
+
 plan_alpha_decay <- function() {
   list(
     # ── Parameters ────────────────────────────────────────────────
@@ -173,6 +190,12 @@ plan_alpha_decay <- function() {
 
         if (nrow(merged) < 100) return(NULL)
 
+        # #657 F3: drop months below the min-stocks gate every other stock
+        # portfolio enforces, and report how many (months_thin_dropped column).
+        gated <- .decay_min_stocks_gate(merged, stk_params$n_deciles * 5)
+        merged <- gated$data
+        if (nrow(merged) < 100) return(NULL)
+
         # Rename signal column to fixed name for assign_decile (no rlang::sym — breaks targets static analysis)
         names(merged)[names(merged) == signal_col_name] <- "signal_value"
         deciled   <- assign_decile(merged, signal_value, stk_params$n_deciles)
@@ -190,7 +213,8 @@ plan_alpha_decay <- function() {
 
         if (nrow(port) < decay_params$min_months) return(NULL)
 
-        .decay_metrics_row(port, strategy_name, delay_d)
+        .decay_metrics_row(port, strategy_name, delay_d) |>
+          dplyr::mutate(months_thin_dropped = gated$n_dropped)
       }
 
       # stk_max signal column is "max_ret"
