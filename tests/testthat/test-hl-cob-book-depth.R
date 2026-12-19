@@ -165,8 +165,11 @@ day <- as.Date("2026-11-29")
                        distribution_yield = 0, rf = 0.04, etf_reason = NA_character_)
 .dp <- tibble::tibble(coin = "xyz:GOLD", multiplier = 0.5, interest_per_8h = NA_real_,
                       params_fetched_at = Sys.time())
+.markets <- tibble::tibble(dex = c("", "xyz"), coin = c("BTC", "xyz:GOLD"),
+                           asset_class = c("crypto", "commodity"))
 .build <- function(depth) {
-  hl_cob_build_table(.set, .fa, .vol, .params, .dp, .spread, cfg, .etf, depth = depth)
+  hl_cob_build_table(.set, .fa, .vol, .params, .dp, .spread, cfg, .etf, markets = .markets,
+                     depth = depth)
 }
 
 test_that("a long shows the BUY cost and a short the SELL cost; a market with no book says so", {
