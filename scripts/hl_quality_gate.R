@@ -19,11 +19,16 @@
 #       marker F (added by this run).
 #   report   --dir=D
 #       Never blocks: Q1 gaps, Q4 grains agree, Q5 stale prices, Q6 zero-volume bars, Q7 peg
-#       outliers, Q9 freshness, Q10 pre-listing bars and the count of exempted untraded bars.
+#       outliers, Q8 trades vs bars, Q9 freshness, Q10 pre-listing bars and the count of
+#       exempted untraded bars.
 #       Q10 labels the zero-volume bars before a market's first traded day (from its venue's
 #       daily table); Q1 and Q5 are judged without them. Q5 and Q7 are shown, not blocking: Q7
 #       is one row over the listed stablecoin pairs of the three spot tables (traded bars only,
-#       pairs read from the collector's worker.js). The counts table also goes to
+#       pairs read from the collector's worker.js). Q8 is one row: per stablecoin pair the
+#       collector's ledger lists, the trades it published against spot_15m over the 7 whole UTC
+#       days before the newest ledgered day (count, summed size, price inside low..high). It
+#       reads the public trade and ledger files from Hugging Face (no token); a file it cannot
+#       read, a missing n_trades column or no ledger is NOT RUN. The counts table also goes to
 #       $GITHUB_STEP_SUMMARY.
 #
 # Exit status: 0 PASS (report: the checks ran) | 1 FAIL (gate only) | 2 usage |
@@ -71,6 +76,12 @@ HL_GATE_RULES <- c("low_above_open_or_close", "high_below_open_or_close", "low_a
 HL_GATE_EXCEPTION_COLS <- c("table", "coin", "bar_time", "rule", "reason")
 HL_GATE_EXCEPTIONS <- c("data", "hl_quality_exceptions.tsv")
 HL_GATE_PRINT_MAX <- 200L   # violations listed in the log; the rest are counted
+# Q8 reader limits. The window itself (HLQ_Q8_WINDOW_DAYS) is in R/hl_quality.R.
+HL_GATE_Q8_LOOKBACK_DAYS <- 10L   # days back from now to find the newest ledger file
+HL_GATE_Q8_REQ_TIMEOUT_S <- 60    # one request; the reader retries once
+HL_GATE_Q8_TOTAL_S <- 300         # all Q8 reading; over it the row is NOT RUN
+HL_GATE_Q8_BAR_COLS <- c("coin", "time", "high", "low", "volume_base", "n_trades")
+HL_GATE_Q8_TRADE_COLS <- c("coin", "time", "tid", "px", "sz")
 
 .gate_grain <- function(table) HL_GATE_BARS$grain[match(table, HL_GATE_BARS$table)]
 
@@ -305,9 +316,120 @@ hl_gate_q7 <- function(keep, worker_js) {
   hl_q7_peg_outliers(by_grain, coins, traded_only = TRUE, max_median_dev = pairs$HL_PAIRS_NEAR)
 }
 
+# ── Q8: trades against bars ─────────────────────────────────────────
+# The drain's functions and constants (the collector label from worker.js, the Hugging Face
+# repo and folder names, the file path) are reused, not copied: sourced the way
+# check_hl_trades_coverage.R sources it. Sourcing runs nothing: library loads, constants and
+# function definitions only; every main is behind `sys.nframe() == 0L`.
+hl_gate_q8_drain_env <- function() {
+  env <- new.env(parent = globalenv())
+  source(.gate_find("scripts", "drain_hl_trades_d1.R"), local = env)
+  env
+}
+
+# The path of one day's file on Hugging Face; the file name is the collector label of worker.js.
+hl_gate_q8_hf_path <- function(kind, day, drain = hl_gate_q8_drain_env()) {
+  dir <- switch(kind,
+                ledger = get("HL_TDRAIN_RUNS_DIR", envir = drain),
+                trades = get("HL_TDRAIN_DIR", envir = drain),
+                cli::cli_abort(c("x" = "unknown Q8 file kind {.val {kind}}")))
+  label <- get("hl_trades_collector", envir = drain)(.gate_find("cloudflare", "hl-trades-collector", "worker.js"))
+  get("hl_book_hf_path", envir = drain)(dir, day, label)
+}
+
+# reader(kind = "ledger" | "trades", day = "YYYY-MM-DD") -> data.frame, NULL when the file is
+# absent (HTTP 404), or an abort for any other failure. The public dataset needs no token.
+# Its own small client, not the drain's (900 s per request): `req_timeout_s` per request, one retry.
+hl_gate_q8_hf_reader <- function(req_timeout_s = HL_GATE_Q8_REQ_TIMEOUT_S) {
+  state <- new.env()
+  function(kind, day) {
+    if (is.null(state$drain)) state$drain <- hl_gate_q8_drain_env()
+    rel <- hl_gate_q8_hf_path(kind, day, state$drain)
+    encoded <- vapply(strsplit(rel, "/", fixed = TRUE)[[1]], utils::URLencode, character(1), reserved = TRUE)
+    url <- sprintf("https://huggingface.co/datasets/%s/resolve/main/%s",
+                   get("HL_DRAIN_HF_REPO", envir = state$drain), paste(encoded, collapse = "/"))
+    part <- tempfile(fileext = ".parquet")
+    on.exit(unlink(part), add = TRUE)
+    resp <- tryCatch(
+      httr2::request(url) |>
+        httr2::req_timeout(req_timeout_s) |>
+        httr2::req_error(is_error = function(resp) FALSE) |>
+        httr2::req_retry(max_tries = 2, retry_on_failure = TRUE, backoff = function(i) 2,
+                         is_transient = function(resp) httr2::resp_status(resp) %in% c(429L, 500L, 502L, 503L, 504L)) |>
+        httr2::req_perform(path = part),
+      error = function(e) e)
+    if (inherits(resp, "error")) {
+      cli::cli_abort(c("x" = "{rel}: the request failed ({conditionMessage(resp)})"))
+    }
+    status <- httr2::resp_status(resp)
+    if (status == 404L) return(NULL)
+    if (status != 200L) cli::cli_abort(c("x" = "{rel}: HTTP {status}"))
+    tryCatch(as.data.frame(arrow::read_parquet(part)), error = function(e) {
+      cli::cli_abort(c("x" = "{rel} is published but cannot be read: {conditionMessage(e)}"))
+    })
+  }
+}
+
+# Q8 for the report. The window is the HLQ_Q8_WINDOW_DAYS whole UTC days before the UTC day of the
+# newest ledgered slot (that partial day is not judged); the newest ledger is found by looking
+# back from `now`, newest day first. At most 1 + 7 ledger files and 7 trade files are read; a trade
+# file is read only for a day that has a ledger. Aborts (the report shows NOT RUN) when it cannot
+# run: bars unreadable or without n_trades, a reader failure, no ledger, or over `total_s`.
+hl_gate_q8 <- function(dir, reader, now, total_s = HL_GATE_Q8_TOTAL_S,
+                       clock = function() as.numeric(Sys.time())) {
+  started <- clock()
+  within_budget <- function() {
+    if (clock() - started > total_s) {
+      cli::cli_abort(c("x" = "reading the published trades ran over the time budget of {total_s} s"))
+    }
+  }
+  bars <- hl_gate_read(dir, "spot_15m", HL_GATE_Q8_BAR_COLS)
+  if (!is.null(bars$why)) cli::cli_abort(c("x" = "{bars$why}"))
+
+  today <- as.Date(format(now, "%Y-%m-%d", tz = "UTC"))
+  newest <- NULL
+  for (back in 0:HL_GATE_Q8_LOOKBACK_DAYS) {
+    within_budget()
+    newest <- reader("ledger", format(today - back))
+    if (!is.null(newest) && nrow(newest) > 0L) break
+    newest <- NULL
+  }
+  if (is.null(newest)) {
+    cli::cli_abort(c("x" = "no ledger published in the last {HL_GATE_Q8_LOOKBACK_DAYS + 1L} days"))
+  }
+  hl_q8_check_ledger(newest)
+  last_day <- as.Date(format(max(newest$run_time), "%Y-%m-%d", tz = "UTC"))
+  days <- last_day - rev(seq_len(HLQ_Q8_WINDOW_DAYS))
+
+  ledgers <- list()
+  trades <- list()
+  for (day in format(days)) {
+    within_budget()
+    led <- reader("ledger", day)
+    if (is.null(led)) next
+    ledgers[[length(ledgers) + 1L]] <- as.data.frame(led)
+    within_budget()
+    trd <- reader("trades", day)
+    if (!is.null(trd) && nrow(trd) > 0L) {
+      trades[[length(trades) + 1L]] <- as.data.frame(trd)[intersect(HL_GATE_Q8_TRADE_COLS, names(trd))]
+    }
+  }
+  if (length(ledgers) == 0L) {
+    cli::cli_abort(c("x" = "no ledger published for the {HLQ_Q8_WINDOW_DAYS} whole UTC days before {last_day}"))
+  }
+  trades <- if (length(trades) > 0L) dplyr::bind_rows(trades) else {
+    data.frame(coin = character(), time = numeric(), tid = numeric(), px = numeric(), sz = numeric(),
+               stringsAsFactors = FALSE)
+  }
+  window <- list(start = as.POSIXct(format(days[1]), tz = "UTC"), end = as.POSIXct(format(last_day), tz = "UTC"))
+  hl_q8_trades_vs_bars(bars$data, trades, as.data.frame(dplyr::bind_rows(ledgers)), window)
+}
+
 # Returns list(status, counts). Every check that cannot run is a "NOT RUN" row and status 3.
-# Q10, Q5 and Q7 are shown, never blocking: only an error that stops a check makes it NOT RUN.
-hl_gate_report <- function(dir, now = Sys.time(), worker_js = .gate_worker_js()) {
+# Q10, Q5, Q7 and Q8 are shown, never blocking: only an error that stops a check makes it NOT RUN.
+# `q8_reader` serves Q8's published files (see hl_gate_q8_hf_reader); tests pass a stub.
+hl_gate_report <- function(dir, now = Sys.time(), worker_js = .gate_worker_js(),
+                           q8_reader = hl_gate_q8_hf_reader(), q8_total_s = HL_GATE_Q8_TOTAL_S) {
   rows <- list()
   failed <- FALSE
   add <- function(row) rows[[length(rows) + 1L]] <<- row
@@ -418,6 +540,12 @@ hl_gate_report <- function(dir, now = Sys.time(), worker_js = .gate_worker_js())
             sum(pm$kind == "absent"), sum(pm$kind == "not_1to1"),
             sum(pm$kind == "judged" & pm$status == "INDETERMINATE"))
   })
+  run("Q8 trades vs bars", "spot 15m", hl_gate_q8(dir, q8_reader, now, total_s = q8_total_s), function(r) {
+    pm <- r$per_market
+    sprintf("%d bar(s) compared, %d differ; shortfall %d, excess %d, no trades %d, not collected %d (the %d whole UTC days before the newest ledger)",
+            sum(pm$judged), sum(pm$failed), sum(pm$shortfall), sum(pm$excess), sum(pm$no_trades),
+            sum(pm$not_collected), HLQ_Q8_WINDOW_DAYS)
+  })
   list(status = if (failed) 3L else 0L, counts = dplyr::bind_rows(rows))
 }
 
@@ -436,7 +564,8 @@ hl_gate_markdown <- function(counts) {
 .gate_required <- list(gate = "dir", withhold = c("dir", "old-marker"), report = "dir")
 .gate_optional <- list(gate = "exceptions", withhold = "keep")
 
-.gate_main <- function(args = commandArgs(trailingOnly = TRUE), now = Sys.time()) {
+.gate_main <- function(args = commandArgs(trailingOnly = TRUE), now = Sys.time(),
+                       q8_reader = hl_gate_q8_hf_reader()) {
   cmd <- if (length(args) > 0L) args[1] else ""
   opts <- args[-1]
   need <- .gate_required[[cmd]]
@@ -482,7 +611,7 @@ hl_gate_markdown <- function(counts) {
     return(r$status)
   }
   # report
-  r <- hl_gate_report(val[["dir"]], now)
+  r <- hl_gate_report(val[["dir"]], now, q8_reader = q8_reader)
   md <- hl_gate_markdown(r$counts)
   cat(md, sep = "\n")
   summary_file <- Sys.getenv("GITHUB_STEP_SUMMARY")

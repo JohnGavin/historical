@@ -16,8 +16,8 @@
 # (a missing column, a wrong type) is a usage error and aborts with class
 # `hl_quality_bad_input`; it never shares an outcome with FAIL or INDETERMINATE.
 #
-# Q10 (pre-listing bars, #1103) is here. Only Q8 (trades against bars) is NOT: it needs
-# the trade collector's data (G5), which does not exist yet.
+# Q10 (pre-listing bars, #1103) and Q8 (trades against bars) are here too. Q8 takes the trade
+# collector's published trades and ledger as data frames; reading them is the gate's job.
 #
 # Limits and tolerances: one home each, chosen before looking at results.
 
@@ -32,6 +32,8 @@ HLQ_STALE_QUANTILE <- 0.99     # Q5: the limit is this quantile of burn-in run l
 HLQ_PEG_LIMIT_BPS <- 50        # Q7: basis points from the peg beyond which a bar is an outlier
 HLQ_PEG <- 1                   # Q7: the peg
 HLQ_FRESH_MAX_LAG_STEPS <- 2   # Q9: bars the last bar may trail "data through"
+HLQ_Q8_WINDOW_DAYS <- 7        # Q8: whole UTC days judged, ending before the day of the newest ledgered slot
+HLQ_Q8_SLOT_S <- 300           # Q8: the collector's cron period (wrangler.toml); also HL_TCOV_SLOT_S
 
 # -- Helpers ---------------------------------------------------------------------
 hl_q_abort <- function(msg, ...) {
@@ -620,4 +622,238 @@ hl_q10_prelisting <- function(bars, grain, first_traded) {
 hl_q_drop_prelisting <- function(bars, grain, first_traded) {
   s <- hl_q_prelisting_scan(bars, grain, first_traded)
   bars[!s$drop, , drop = FALSE]
+}
+
+# -- Q8: collected trades against the published 15-minute bars (#1099, plan v7 s4) ----------
+# For each stablecoin pair the trade collector lists, over a bounded recent window, compare the
+# trades it collected with the bars: the same count (bar `n_trades`), the same summed size
+# (`volume_base`), and every price inside the bar's low and high. Report only, never blocking.
+#
+# A bar is [open, open + 900 s); a trade exactly at the close belongs to the next bar. Only bars
+# the collector's ledger covers are judged (see hl_q8_good_slots); the rest, and trades after a
+# pair's last published bar, are counted `not_collected`, never judged. A count that disagrees is
+# INDETERMINATE (a shortfall may be a collector gap; an excess means `n_trades` counts something
+# else), never FAIL: the check cannot say which side is wrong. FAIL is only a size or a price that
+# disagrees where the counts agree.
+# Inputs: `bars_15m` (coin, time, high, low, volume_base, n_trades), `trades` (coin, time in ms,
+# tid, px, sz), `coverage` (the ledger: run_time, final, dropped, coins), `window`
+# (list(start, end), POSIXct, bars opening in [start, end) are judged).
+
+# THE slot rule, one home. A slot is good for a pair when the ledger has a row with `final`,
+# `dropped == 0` and the pair in its split `coins`; a corrupt row has no coins and covers nothing.
+# It deliberately does NOT require `connected_s` >= 300 as scripts/check_hl_trades_coverage.R:241
+# does: run 50492148892 showed 0 of 288 slots held 300 s while every traded pair's count was
+# complete, so that field is unexplained (#1167), and requiring it would leave Q8 nothing to
+# judge. A short connection that loses trades shows as a shortfall instead. Revisit the two
+# rules together; if #1167 shows `connected_s` is measured correctly, add it here and nowhere else.
+# Returns data.frame(pair, slot): slot = floor(run_time / HLQ_Q8_SLOT_S).
+hl_q8_good_slots <- function(ledger) {
+  hl_q8_check_ledger(ledger)
+  ok <- !is.na(ledger$run_time) & !is.na(ledger$final) & ledger$final &
+    !is.na(ledger$dropped) & ledger$dropped == 0 & !is.na(ledger$coins)
+  l <- ledger[ok, , drop = FALSE]
+  pairs <- strsplit(l$coins, ";", fixed = TRUE)
+  out <- data.frame(pair = as.character(unlist(pairs, use.names = FALSE)),
+                    slot = rep(floor(as.numeric(l$run_time) / HLQ_Q8_SLOT_S), lengths(pairs)),
+                    stringsAsFactors = FALSE)
+  unique(out[nzchar(out$pair), , drop = FALSE])
+}
+
+hl_q8_check_ledger <- function(ledger) {
+  if (!is.data.frame(ledger)) hl_q_abort(c("x" = "`coverage` must be a data frame"))
+  miss <- setdiff(c("run_time", "final", "dropped", "coins"), names(ledger))
+  if (length(miss) > 0L) hl_q_abort(c("x" = "`coverage` lacks column(s) {.field {miss}}"))
+  if (!inherits(ledger$run_time, "POSIXct") || !is.logical(ledger$final) ||
+        !is.numeric(ledger$dropped) || !is.character(ledger$coins)) {
+    hl_q_abort(c("x" = "`coverage` needs `run_time` POSIXct, `final` logical, `dropped` numeric and `coins` character"))
+  }
+  invisible(ledger)
+}
+
+hl_q8_check_window <- function(window) {
+  ok <- is.list(window) && all(c("start", "end") %in% names(window)) &&
+    inherits(window$start, "POSIXct") && inherits(window$end, "POSIXct") &&
+    length(window$start) == 1L && length(window$end) == 1L &&
+    !is.na(window$start) && !is.na(window$end) && window$start < window$end
+  if (!ok) hl_q_abort(c("x" = "`window` must be list(start, end): two POSIXct times, start before end"))
+  invisible(window)
+}
+
+hl_q8_prepare_bars <- function(bars) {
+  b <- hl_q_prepare(bars, "15m", need = c("high", "low", "volume_base", "n_trades"))
+  if (!all(vapply(b[c("high", "low", "volume_base", "n_trades")], is.numeric, logical(1)))) {
+    hl_q_abort(c("x" = "`bars_15m`: high, low, volume_base and n_trades must be numeric"))
+  }
+  if (anyNA(b$market) || anyNA(b$tsec)) hl_q_abort(c("x" = "`bars_15m` has a missing coin or time"))
+  n_dup <- sum(duplicated(paste(b$market, sprintf("%.0f", b$tsec), sep = "\r")))
+  if (n_dup > 0L) {
+    hl_q_abort(c("x" = "`bars_15m` has {n_dup} duplicate (coin, time) bar{?s}",
+                 "i" = "Q2 reports duplicates; Q8 needs one bar per slot"))
+  }
+  b
+}
+
+# Returns data.frame(coin, tsec (seconds), px, sz).
+hl_q8_prepare_trades <- function(trades) {
+  if (!is.data.frame(trades)) hl_q_abort(c("x" = "`trades` must be a data frame"))
+  miss <- setdiff(c("coin", "time", "tid", "px", "sz"), names(trades))
+  if (length(miss) > 0L) hl_q_abort(c("x" = "`trades` lacks column(s) {.field {miss}}"))
+  if (!is.character(trades$coin) || !all(vapply(trades[c("time", "tid", "px", "sz")], is.numeric, logical(1)))) {
+    hl_q_abort(c("x" = "`trades`: `coin` must be character; time (ms), tid, px and sz numeric"))
+  }
+  if (anyNA(trades$coin) || anyNA(trades$time) || anyNA(trades$tid)) {
+    hl_q_abort(c("x" = "`trades` has a missing coin, time or tid"))
+  }
+  n_dup <- sum(duplicated(paste(trades$coin, sprintf("%.0f", trades$time), sprintf("%.0f", trades$tid), sep = "\r")))
+  if (n_dup > 0L) {
+    hl_q_abort(c("x" = "`trades` has {n_dup} duplicate (coin, time, tid) key{?s}",
+                 "i" = "the published files hold one row per trade; a duplicate would count twice"))
+  }
+  data.frame(coin = trades$coin, tsec = trades$time / 1000, px = trades$px, sz = trades$sz,
+             stringsAsFactors = FALSE)
+}
+
+# One pair. `pb` its bars (all of them), `pt` its trades, `good_keys` "pair|slot" of the good
+# slots, [w0, w1) the window in seconds. Returns list(row, details).
+hl_q8_pair <- function(pair, pb, pt, good_keys, w0, w1) {
+  step <- HLQ_STEP_SECS[["15m"]]
+  row <- function(status, why, n_problem = 0L, judged = 0L, failed = 0L, shortfall = 0L,
+                  excess = 0L, no_trades = 0L, not_collected = 0L) {
+    hl_q_row(pair, status, n_problem, why, judged = as.integer(judged), failed = as.integer(failed),
+             shortfall = as.integer(shortfall), excess = as.integer(excess),
+             no_trades = as.integer(no_trades), not_collected = as.integer(not_collected))
+  }
+  if (nrow(pb) == 0L) {
+    return(list(row = row("INDETERMINATE", "no bars for this pair"), details = NULL))
+  }
+  # a bar is covered when its three slots and the slot before it are good (a trade reaches the
+  # file from the run that was connected when it happened, which may have started 5 minutes early)
+  covered <- function(starts) {
+    c0 <- floor(starts / HLQ_Q8_SLOT_S)
+    ok <- rep(TRUE, length(starts))
+    for (k in -1:2) ok <- ok & sprintf("%s|%.0f", pair, c0 + k) %in% good_keys
+    ok
+  }
+  end_p <- min(w1, max(pb$tsec) + step)          # the close of this pair's last published bar
+  in_w <- pt$tsec >= w0 & pt$tsec < w1
+  late <- in_w & pt$tsec >= end_p
+  tj <- pt[in_w & !late, , drop = FALSE]
+  tj$bar <- floor(tj$tsec / step) * step
+  wb <- pb[pb$tsec >= w0 & pb$tsec < end_p, , drop = FALSE]
+  wb_cov <- covered(wb$tsec)
+  tj_cov <- covered(tj$bar)
+  cb <- wb[wb_cov, , drop = FALSE]
+  tc <- tj[tj_cov, , drop = FALSE]
+  not_collected <- length(unique(c(wb$tsec[!wb_cov], tj$bar[!tj_cov],
+                                   floor(pt$tsec[late] / step) * step)))
+  nobar_pos <- unique(tc$bar[!tc$bar %in% wb$tsec])
+
+  nb <- nrow(cb)
+  at <- match(tc$bar, cb$tsec)                   # NA: a trade whose bar row is absent
+  has <- !is.na(at)
+  idx <- at[has]
+  px <- tc$px[has]
+  sz <- tc$sz[has]
+  got <- tabulate(idx, nbins = nb)
+  sz_sum <- numeric(nb)
+  if (any(has)) {
+    s <- rowsum(sz, idx)
+    sz_sum[as.integer(rownames(s))] <- s[, 1]
+  }
+  px_na <- tabulate(idx[is.na(px) | is.na(sz)], nbins = nb)
+  lo <- cb$low[idx]; hi <- cb$high[idx]
+  outside <- !is.na(px) & !is.na(lo) & !is.na(hi) &
+    (px < lo * (1 - HLQ_PRICE_REL_TOL) | px > hi * (1 + HLQ_PRICE_REL_TOL))
+  px_out <- tabulate(idx[outside], nbins = nb)
+  npub <- cb$n_trades
+  unusable <- is.na(sz_sum) | px_na > 0L | is.na(cb$volume_base) | is.na(cb$low) | is.na(cb$high)
+  vol_bad <- !unusable & abs(sz_sum - cb$volume_base) > HLQ_VOL_REL_TOL * pmax(abs(sz_sum), abs(cb$volume_base))
+  price_bad <- !unusable & px_out > 0L
+  kind <- rep("ok", nb)
+  kind[unusable] <- "unusable"
+  kind[vol_bad & !price_bad] <- "volume"
+  kind[!vol_bad & price_bad] <- "price"
+  kind[vol_bad & price_bad] <- "volume+price"
+  known <- !is.na(npub)
+  kind[!known] <- "n_trades_missing"
+  kind[known & got < npub] <- "shortfall"
+  kind[known & got > npub] <- "excess"
+  kind[known & got == npub & npub == 0] <- "no_trades"
+
+  fail_kinds <- c("volume", "price", "volume+price")
+  n_fail <- sum(kind %in% fail_kinds)
+  judged <- sum(kind %in% c("ok", fail_kinds))
+  n_short <- sum(kind == "shortfall")
+  n_excess <- sum(kind == "excess")
+  n_unusable <- sum(kind %in% c("unusable", "n_trades_missing"))
+  n_nobar <- length(nobar_pos)
+  n_none <- sum(kind == "no_trades")
+
+  bad <- which(!kind %in% c("ok", "no_trades"))
+  det <- list()
+  if (length(bad) > 0L) {
+    det[[1L]] <- data.frame(market = pair, time = hl_q_time_out(cb$tsec[bad], "15m"), kind = kind[bad],
+                            collected = as.integer(got[bad]), published = npub[bad],
+                            sz_sum = sz_sum[bad], volume_base = cb$volume_base[bad],
+                            stringsAsFactors = FALSE)
+  }
+  if (n_nobar > 0L) {
+    here <- tc[tc$bar %in% nobar_pos, , drop = FALSE]
+    det[[length(det) + 1L]] <- data.frame(
+      market = pair, time = hl_q_time_out(nobar_pos, "15m"), kind = "trades_without_bar",
+      collected = as.integer(vapply(nobar_pos, function(p) sum(here$bar == p), numeric(1))),
+      published = NA_real_,
+      sz_sum = vapply(nobar_pos, function(p) sum(here$sz[here$bar == p]), numeric(1)),
+      volume_base = NA_real_, stringsAsFactors = FALSE)
+  }
+  details <- hl_q_bind(det)
+
+  counts <- list(judged = judged, failed = n_fail, shortfall = n_short, excess = n_excess,
+                 no_trades = n_none, not_collected = not_collected)
+  if (n_fail > 0L) {
+    why <- sprintf("%d bar(s) differ from the trades: %d in volume, %d with a price outside the bar",
+                   n_fail, sum(kind %in% c("volume", "volume+price")), sum(kind %in% c("price", "volume+price")))
+    return(list(row = do.call(row, c(list("FAIL", why, n_fail), counts)), details = details))
+  }
+  why <- character()
+  if (n_short > 0L) {
+    why <- c(why, sprintf("shortfall (may include collector gaps): %d bar(s), %d trade(s) missing",
+                          n_short, sum(npub[kind == "shortfall"] - got[kind == "shortfall"])))
+  }
+  if (n_excess > 0L) {
+    why <- c(why, sprintf("excess: %d bar(s), %d more trade(s) than the bars count: units differ",
+                          n_excess, sum(got[kind == "excess"] - npub[kind == "excess"])))
+  }
+  if (n_unusable > 0L) {
+    why <- c(why, sprintf("%d bar(s) with a missing n_trades or an unusable value", n_unusable))
+  }
+  if (n_nobar > 0L) why <- c(why, sprintf("trades without a bar in %d slot(s)", n_nobar))
+  if (length(why) == 0L && judged == 0L) why <- "no trades in the judged bars"
+  status <- if (length(why) > 0L) "INDETERMINATE" else "PASS"
+  n_problem <- n_short + n_excess + n_unusable + n_nobar
+  list(row = do.call(row, c(list(status, paste(why, collapse = "; "), n_problem), counts)),
+       details = details)
+}
+
+hl_q8_trades_vs_bars <- function(bars_15m, trades, coverage, window) {
+  b <- hl_q8_prepare_bars(bars_15m)
+  tr <- hl_q8_prepare_trades(trades)
+  hl_q8_check_ledger(coverage)
+  hl_q8_check_window(window)
+  good <- hl_q8_good_slots(coverage)
+  good_keys <- sprintf("%s|%.0f", good$pair, good$slot)
+  # the pairs are the ledger's (its row headers; their one home is the collector's worker.js)
+  pairs <- sort(unique(unlist(strsplit(coverage$coins[!is.na(coverage$coins)], ";", fixed = TRUE))))
+  pairs <- pairs[nzchar(pairs)]
+  w0 <- as.numeric(window$start)
+  w1 <- as.numeric(window$end)
+  rows <- list()
+  det <- list()
+  for (i in seq_along(pairs)) {
+    r <- hl_q8_pair(pairs[i], b[b$market == pairs[i], , drop = FALSE],
+                    tr[tr$coin == pairs[i], , drop = FALSE], good_keys, w0, w1)
+    rows[[i]] <- r$row
+    det[[i]] <- r$details
+  }
+  hl_q_result("Q8 trades vs bars", "15m", hl_q_bind(rows), hl_q_bind(det))
 }

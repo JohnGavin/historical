@@ -559,3 +559,214 @@ test_that("Q5: a known run in one market is found with its length and status amo
   expect_equal(r$details$run_start[r$details$market == "M007" & r$details$exceeds],
                as.Date("2020-01-01") + 149L)
 })
+
+# ── Q8 trades against bars (#1099) ───────────────────────────────────
+# A window of eight 15-minute bars, one pair "P1". Every bar holds two trades of size 5 at price 1,
+# so the bar says n_trades 2, volume 10, low 0.999, high 1.001. The ledger has a good run in
+# every 5-minute slot from the one before the window to the one after it (run times are 48 s
+# into the slot, as the collector writes them).
+
+.q8_t0 <- as.POSIXct("2026-01-02 00:00:00", tz = "UTC")
+.q8_nb <- 8L
+.q8_win <- list(start = .q8_t0, end = .q8_t0 + .q8_nb * 900)
+
+.q8_ledger <- function(coins = "P1") {
+  rt <- seq(.q8_t0 - 300, .q8_t0 + .q8_nb * 900, by = 300) + 48
+  data.frame(run_time = rt, final = TRUE, dropped = 0, connected_s = 329, coins = coins,
+             reason = "", stringsAsFactors = FALSE)
+}
+.q8_bars <- function(coin = "P1", n_trades = 2) {
+  data.frame(coin = coin, time = .q8_t0 + (seq_len(.q8_nb) - 1L) * 900, high = 1.001, low = 0.999,
+             volume_base = 5 * n_trades, n_trades = n_trades, stringsAsFactors = FALSE)
+}
+# `per_bar` trades in every bar, `offset` seconds after its open (the k-th adds 10 s).
+.q8_trades <- function(coin = "P1", per_bar = 2L, offset = 100, bars = seq_len(.q8_nb)) {
+  g <- expand.grid(k = seq_len(per_bar), b = bars)
+  data.frame(coin = coin,
+             time = (as.numeric(.q8_t0) + (g$b - 1L) * 900 + offset + (g$k - 1L) * 10) * 1000,
+             tid = as.numeric(g$b * 1000L + g$k), px = 1, sz = 5, stringsAsFactors = FALSE)
+}
+.q8 <- function(bars = .q8_bars(), trades = .q8_trades(), ledger = .q8_ledger(), window = .q8_win) {
+  hl_q8_trades_vs_bars(bars, trades, ledger, window)
+}
+.q8_pm <- function(r) as.list(r$per_market[1, ])
+
+test_that("Q8: a consistent day passes, and the counts say what was compared", {
+  r <- .q8()
+  expect_equal(r$status, "PASS")
+  expect_equal(r$check, "Q8 trades vs bars")
+  pm <- .q8_pm(r)
+  expect_equal(c(pm$judged, pm$failed, pm$shortfall, pm$excess, pm$no_trades, pm$not_collected),
+               c(8L, 0L, 0L, 0L, 0L, 0L))
+  expect_null(r$details)
+})
+
+test_that("Q8 falsified: one changed size fails, naming the bar and the kind", {
+  tr <- .q8_trades()
+  tr$sz[3] <- 5.5                                   # bar 2 now sums to 10.5, not 10
+  r <- .q8(trades = tr)
+  expect_equal(r$status, "FAIL")
+  expect_equal(.q8_pm(r)$failed, 1L)
+  expect_equal(r$details$kind, "volume")
+  expect_equal(r$details$time, .q8_t0 + 900)
+})
+
+test_that("Q8 falsified: one price outside the bar's high and low fails", {
+  tr <- .q8_trades()
+  tr$px[10] <- 1.002                                # above the high of 1.001
+  r <- .q8(trades = tr)
+  expect_equal(r$status, "FAIL")
+  expect_equal(r$details$kind, "price")
+  tr$px[10] <- 0.998                                # and below the low
+  expect_equal(.q8(trades = tr)$status, "FAIL")
+})
+
+test_that("Q8: a price exactly on the high or the low is inside the bar", {
+  tr <- .q8_trades()
+  tr$px[1] <- 1.001; tr$px[2] <- 0.999
+  expect_equal(.q8(trades = tr)$status, "PASS")
+})
+
+test_that("Q8: a shortfall and an excess are each INDETERMINATE, with different reasons", {
+  short <- .q8(trades = .q8_trades()[-1, ])
+  expect_equal(short$status, "INDETERMINATE")
+  expect_match(short$per_market$reason, "shortfall (may include collector gaps)", fixed = TRUE)
+  expect_equal(short$per_market$shortfall, 1L)
+  more <- .q8(trades = rbind(.q8_trades(), transform(.q8_trades()[1, ], tid = 9999, time = time + 1000)))
+  expect_equal(more$status, "INDETERMINATE")
+  expect_match(more$per_market$reason, "excess")
+  expect_match(more$per_market$reason, "units differ")
+  expect_equal(more$per_market$excess, 1L)
+  expect_false(identical(short$per_market$reason, more$per_market$reason))
+})
+
+test_that("Q8: a pair that never traded is not a PASS", {
+  r <- .q8(bars = .q8_bars(n_trades = 0), trades = .q8_trades()[0, ])
+  expect_equal(r$status, "INDETERMINATE")
+  expect_match(r$per_market$reason, "no trades in the judged bars")
+  expect_equal(.q8_pm(r)$no_trades, 8L)
+  expect_equal(.q8_pm(r)$judged, 0L)
+})
+
+test_that("Q8: a ledgered day with no trade file is a shortfall where bars traded", {
+  empty <- .q8_trades()[0, ]
+  r <- .q8(trades = empty)
+  expect_equal(r$status, "INDETERMINATE")
+  expect_equal(.q8_pm(r)$shortfall, 8L)
+})
+
+test_that("Q8: a slot missing mid-ledger leaves the bars that need it not collected", {
+  led <- .q8_ledger()
+  gone <- led$run_time == .q8_t0 + 3600 + 48       # the slot that opens the fifth bar's hour
+  r <- .q8(ledger = led[!gone, ])
+  pm <- .q8_pm(r)
+  expect_equal(r$status, "PASS")                    # what was covered still agrees
+  expect_gt(pm$not_collected, 0L)
+  expect_equal(pm$judged + pm$not_collected, 8L)
+})
+
+test_that("Q8: a trade at the close of a bar belongs to the next bar", {
+  tr <- .q8_trades()
+  at_close <- data.frame(coin = "P1", time = (as.numeric(.q8_t0) + 900) * 1000, tid = 777, px = 1, sz = 5)
+  bars <- .q8_bars()
+  bars$n_trades[2] <- 3; bars$volume_base[2] <- 15   # the second bar opens at that instant
+  r <- .q8(bars = bars, trades = rbind(tr, at_close))
+  expect_equal(r$status, "PASS")
+  expect_equal(.q8_pm(r)$judged, 8L)
+})
+
+test_that("Q8: a duplicate (coin, time, tid) is a usage error, not a result", {
+  tr <- .q8_trades()
+  expect_error(.q8(trades = rbind(tr, tr[1, ])), class = "hl_quality_bad_input")
+  expect_snapshot(error = TRUE, .q8(trades = rbind(tr, tr[1, ])))
+  b <- .q8_bars()
+  expect_error(.q8(bars = rbind(b, b[1, ])), class = "hl_quality_bad_input")
+  expect_snapshot(error = TRUE, .q8(bars = rbind(b, b[1, ])))
+})
+
+test_that("Q8: a bar with NA n_trades is INDETERMINATE for that bar only", {
+  b <- .q8_bars(); b$n_trades[4] <- NA
+  r <- .q8(bars = b)
+  expect_equal(r$status, "INDETERMINATE")
+  expect_equal(.q8_pm(r)$judged, 7L)
+  expect_match(r$per_market$reason, "n_trades")
+})
+
+test_that("Q8: a trade in a covered bar slot that has no bar row is INDETERMINATE", {
+  r <- .q8(bars = .q8_bars()[-5, ])
+  expect_equal(r$status, "INDETERMINATE")
+  expect_match(r$per_market$reason, "without a bar")
+})
+
+test_that("Q8: a listed pair with no bars is INDETERMINATE, and the other pair is still judged", {
+  r <- .q8(ledger = .q8_ledger("P1;P2"))
+  expect_equal(r$per_market$status[r$per_market$market == "P2"], "INDETERMINATE")
+  expect_match(r$per_market$reason[r$per_market$market == "P2"], "no bars")
+  expect_equal(r$per_market$status[r$per_market$market == "P1"], "PASS")
+  expect_equal(r$status, "INDETERMINATE")
+})
+
+test_that("Q8: trades after the pair's last published bar are not collected, never judged", {
+  b <- .q8_bars()[1:6, ]                             # the table stops after the sixth bar
+  r <- .q8(bars = b)                                 # trades of bars 7 and 8 are still in the file
+  expect_equal(r$status, "PASS")
+  pm <- .q8_pm(r)
+  expect_equal(pm$judged, 6L)
+  expect_equal(pm$not_collected, 2L)
+})
+
+test_that("Q8: a slot that is not final, or that dropped messages, covers nothing", {
+  for (edit in list(function(l) { l$final[l$run_time == .q8_t0 + 48] <- FALSE; l },
+                    function(l) { l$dropped[l$run_time == .q8_t0 + 48] <- 3; l })) {
+    r <- .q8(ledger = edit(.q8_ledger()))
+    expect_gt(.q8_pm(r)$not_collected, 0L)
+    expect_lt(.q8_pm(r)$judged, 8L)
+  }
+})
+
+test_that("Q8: a short connection alone does not uncover a slot (#1167: connected_s is unexplained)", {
+  led <- .q8_ledger(); led$connected_s <- 10
+  r <- .q8(ledger = led)
+  expect_equal(r$status, "PASS")
+  expect_equal(.q8_pm(r)$not_collected, 0L)
+})
+
+test_that("Q8: a corrupt ledger row (no coins) covers nothing and lists no pair", {
+  led <- .q8_ledger(""); led$reason <- "corrupt"; led$final <- FALSE
+  expect_equal(nrow(hl_q8_good_slots(led)), 0L)
+  r <- .q8(ledger = led)
+  expect_equal(r$status, "INDETERMINATE")
+  expect_equal(nrow(r$per_market), 0L)
+})
+
+test_that("Q8 slot rule: a pair is good in a slot only when a final, undropped row lists it", {
+  led <- rbind(.q8_ledger("P1;P2")[1:2, ], transform(.q8_ledger("P3")[1, ], run_time = run_time + 3000))
+  led$final[2] <- FALSE
+  g <- hl_q8_good_slots(led)
+  expect_setequal(paste(g$pair, g$slot), c(
+    paste("P1", floor(as.numeric(led$run_time[1]) / 300)),
+    paste("P2", floor(as.numeric(led$run_time[1]) / 300)),
+    paste("P3", floor(as.numeric(led$run_time[3]) / 300))))
+  led$final[1] <- NA
+  expect_equal(nrow(hl_q8_good_slots(led[1, ])), 0L)  # an NA flag is not a yes
+})
+
+test_that("Q8: a malformed input is a usage error", {
+  expect_error(.q8(bars = .q8_bars()[names(.q8_bars()) != "n_trades"]), class = "hl_quality_bad_input")
+  expect_error(.q8(trades = .q8_trades()[c("coin", "time")]), class = "hl_quality_bad_input")
+  expect_error(.q8(ledger = .q8_ledger()["coins"]), class = "hl_quality_bad_input")
+  expect_error(.q8(window = list(start = .q8_win$end, end = .q8_win$start)), class = "hl_quality_bad_input")
+  expect_snapshot(error = TRUE, .q8(bars = .q8_bars()[names(.q8_bars()) != "n_trades"]))
+  expect_snapshot(error = TRUE, .q8(trades = .q8_trades()[c("coin", "time")]))
+  expect_snapshot(error = TRUE, .q8(ledger = .q8_ledger()["coins"]))
+  expect_snapshot(error = TRUE, .q8(window = list(start = .q8_win$end, end = .q8_win$start)))
+  tr <- .q8_trades(); tr$sz <- as.character(tr$sz)
+  expect_snapshot(error = TRUE, .q8(trades = tr))
+})
+
+test_that("Q8: a trade with a missing size makes its bar INDETERMINATE, not a pass", {
+  tr <- .q8_trades(); tr$sz[1] <- NA
+  r <- .q8(trades = tr)
+  expect_equal(r$status, "INDETERMINATE")
+  expect_equal(.q8_pm(r)$judged, 7L)
+})
