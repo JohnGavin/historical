@@ -95,3 +95,9 @@ test_that("vix_daily preparation keeps holiday NA rows (no filter before arrange
   ma <- roll_mean_safe(vix_daily$vix, n = 5L)
   expect_length(ma, 20L)
 })
+
+test_that("roll_mean_safe public signature and argument-validation errors are stable", {
+  # The default min_frac (0.5) is what lets a holiday NA survive inside a window.
+  expect_snapshot(args(roll_mean_safe))
+  expect_snapshot(roll_mean_safe(c(1, 2, 3), n = 0L), error = TRUE)
+})
