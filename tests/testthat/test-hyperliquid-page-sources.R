@@ -83,11 +83,14 @@ test_that("hl_cob_page_table() runs in the page's own environment", {
                            ask_px = list(b$ask_px), ask_sz = list(b$ask_sz))
     books <- dplyr::bind_rows(replicate(3, snap, simplify = FALSE))
     depth <- fe$hl_book_depth_summary(books, min_snapshots = 3L)
-    fe$hl_cob_build_table(set, fa, vol, params, dp, spread, cfg, etf, depth = depth)
+    markets <- tibble::tibble(dex = c("", "xyz"), coin = c("BTC", "xyz:GOLD"),
+                              asset_class = c("crypto", "commodity"))
+    fe$hl_cob_build_table(set, fa, vol, params, dp, spread, cfg, etf, markets = markets, depth = depth)
   })
   pe <- page_env()
   d <- pe$hl_cob_page_table(t, "long", "since_listing")
   expect_s3_class(d, "data.frame")
+  expect_equal(names(d)[1:2], c("market", "class"))
   expect_true(all(c("book_spread_bps", "book_cost_1000_usd_bps", "book_cost_10000_usd_bps",
                     "book_cost_100000_usd_bps") %in% names(d)))
 })

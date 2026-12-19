@@ -73,6 +73,8 @@ cat(sprintf(
 
 ## What each column means
 
+- **Class** is the market's asset class, read from the published market table and shown as stored.
+  The word `unclassified` there means no source describes the market.
 - **Funding** is the rate a long pays a short, summed over a year of hourly payments (`r format(notes$hours_per_year, big.mark = ",")` of them),
   as a mean over the window with a `r round(100 * notes$boot_level)`% interval from resampling whole weeks. A short receives it, so
   its cost is the same figure with the opposite sign.
