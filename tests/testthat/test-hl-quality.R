@@ -331,3 +331,231 @@ test_that("Q9: an NA data_through is INDETERMINATE; a non-date is a usage error"
   expect_equal(hl_q9_freshness(d, "1d", as.Date(NA))$status, "INDETERMINATE")
   expect_error(hl_q9_freshness(d, "1d", "2026-01-03"), class = "hl_quality_bad_input")
 })
+
+# ── Q5 speed and identity (A1) ─────────────────────────────────────
+
+test_that("Q5: many markets are judged quickly; market order and a market with no bar time are kept", {
+  n_m <- 300L; n_b <- 2000L
+  big <- data.frame(coin = rep(sprintf("M%03d", seq_len(n_m)), each = n_b),
+                    date = rep(as.Date("2020-01-01") + seq_len(n_b) - 1L, times = n_m),
+                    close = rep(1 + (seq_len(n_b) %% 2) * 0.01, times = n_m),
+                    volume_base = 10, stringsAsFactors = FALSE)
+  hit <- which(big$coin == "M150")[1000:1011]                # a known 12-bar run, long after burn-in
+  big$close[hit] <- 1.5
+  secs <- system.time(r <- hl_q5_stale_prices(big, "1d"))[["elapsed"]]
+  expect_lt(secs, 30)
+  expect_equal(nrow(r$per_market), n_m)
+  expect_equal(r$status, "FAIL")
+  expect_equal(r$per_market$market[r$per_market$status == "FAIL"], "M150")
+  expect_equal(r$details$n_bars[r$details$exceeds], 12L)
+  expect_equal(r$details$run_start[r$details$exceeds], as.Date("2020-01-01") + 999L)
+  odd <- rbind(.zigzag(100), .bars("A", 100, "1d"))
+  odd$coin[seq_len(100)] <- "B"
+  nobar <- odd[1, ]; nobar$coin <- "N"; nobar$date <- as.Date(NA)
+  odd <- rbind(odd, nobar)
+  r2 <- hl_q5_stale_prices(odd, "1d")
+  expect_equal(r2$per_market$market, c("B", "A", "N"))
+  expect_equal(r2$per_market$status[3], "INDETERMINATE")
+  expect_match(r2$per_market$reason[3], "burn-in incomplete")
+})
+
+# ── First traded day (A2) ──────────────────────────────────────────
+
+.dvol <- function(coin, vols) { d <- .bars(coin, length(vols), "1d", vol = 1); d$volume_base <- vols; d }
+
+test_that("first traded day: the first daily bar with volume; none or an earlier NA gives NA", {
+  d <- rbind(.dvol("A", c(0, 0, 5, 5)), .dvol("B", c(0, 0, 0)), .dvol("C", c(NA, 0, 5)),
+             .dvol("D", c(0, NA, 5)), .dvol("E", c(0, 5, NA)))
+  ft <- hl_q_first_traded_day(d)
+  expect_equal(names(ft), c("market", "first_traded_day"))
+  expect_equal(ft$market, c("A", "B", "C", "D", "E"))
+  expect_equal(ft$first_traded_day,
+               as.Date(c("2026-01-03", NA, NA, NA, "2026-01-02")))
+  expect_error(hl_q_first_traded_day(.bars(n = 3, grain = "1h")), class = "hl_quality_bad_input")
+})
+
+# ── Q10 pre-listing bars (A3) ──────────────────────────────────────
+
+test_that("Q10 daily: leading zero-volume days are pre-listing; idle days after the first trade are not", {
+  d <- .dvol("C", c(0, 0, 0, 5, 0, 5))
+  r <- hl_q10_prelisting(d, "1d", hl_q_first_traded_day(d))
+  expect_equal(r$status, "PASS")
+  expect_equal(r$per_market$n_prelisting, 3L)
+  expect_equal(r$details$n_prelisting, 3L)
+  expect_equal(r$details$first_traded_day, as.Date("2026-01-04"))
+  clean <- .dvol("C", c(5, 0, 5))
+  r0 <- hl_q10_prelisting(clean, "1d", hl_q_first_traded_day(clean))
+  expect_equal(r0$status, "PASS"); expect_equal(r0$per_market$n_prelisting, 0L)
+  expect_null(r0$details)
+})
+
+test_that("Q10: a market with no known first traded day, or an NA volume before it, is INDETERMINATE", {
+  d <- rbind(.dvol("A", c(0, 5)), .dvol("Z", c(0, 5)))
+  ft <- hl_q_first_traded_day(d[d$coin == "A", ])           # Z absent
+  expect_equal(.st(hl_q10_prelisting(d, "1d", ft), "Z"), "INDETERMINATE")
+  nv <- .dvol("N", c(0, 0, 5))
+  ft2 <- data.frame(market = "N", first_traded_day = as.Date(NA))
+  expect_equal(hl_q10_prelisting(nv, "1d", ft2)$status, "INDETERMINATE")
+  hr <- .bars("H", 48, "1h", vol = 5); hr$volume_base[1:24] <- 0; hr$volume_base[3] <- NA
+  ft3 <- data.frame(market = "H", first_traded_day = as.Date("2026-01-02"))
+  r <- hl_q10_prelisting(hr, "1h", ft3)
+  expect_equal(r$status, "INDETERMINATE")
+  expect_equal(nrow(hl_q_drop_prelisting(hr, "1h", ft3)), 48L)
+})
+
+test_that("Q10: bad input is a usage error", {
+  d <- .dvol("C", c(0, 5))
+  expect_error(hl_q10_prelisting(d, "1d", "x"), class = "hl_quality_bad_input")
+  expect_error(hl_q10_prelisting(d, "1d", data.frame(market = "C")), class = "hl_quality_bad_input")
+  expect_error(hl_q10_prelisting(d[c("coin", "date")], "1d", hl_q_first_traded_day(d)),
+               class = "hl_quality_bad_input")
+})
+
+test_that("Q10 intraday: idle bars after the daily first traded day are NOT pre-listing", {
+  ft <- data.frame(market = "H", first_traded_day = as.Date("2026-01-02"))
+  h <- .bars("H", 30, "1h", vol = 5, start = as.POSIXct("2026-01-02 00:00:00", tz = "UTC"))
+  h$volume_base[1:5] <- 0                                    # idle opening hours of the first day
+  r <- hl_q10_prelisting(h, "1h", ft)
+  expect_equal(r$status, "PASS"); expect_equal(r$per_market$n_prelisting, 0L)
+  expect_equal(nrow(hl_q_drop_prelisting(h, "1h", ft)), 30L)
+  early <- .bars("H", 48, "1h", vol = 5)                     # starts 2026-01-01
+  early$volume_base[1:24] <- 0
+  r2 <- hl_q10_prelisting(early, "1h", ft)
+  expect_equal(r2$per_market$n_prelisting, 24L)
+})
+
+test_that("Q10 boundary: a zero bar at 00:00 UTC of the first traded day is not pre-listing; 23:00 the day before is", {
+  ft <- data.frame(market = "H", first_traded_day = as.Date("2026-01-02"))
+  h <- .bars("H", 3, "1h", vol = 0, start = as.POSIXct("2026-01-01 23:00:00", tz = "UTC"))
+  h$volume_base[3] <- 5
+  r <- hl_q10_prelisting(h, "1h", ft)
+  expect_equal(r$per_market$n_prelisting, 1L)
+  kept <- hl_q_drop_prelisting(h, "1h", ft)
+  expect_equal(format(kept$time[1], "%H:%M", tz = "UTC"), "00:00")
+  expect_equal(nrow(kept), 2L)
+})
+
+test_that("Q10: a traded bar before the daily table's first traded day is a contradiction (FAIL)", {
+  ft <- data.frame(market = "H", first_traded_day = as.Date("2026-01-02"))
+  h <- .bars("H", 48, "1h", vol = 0)
+  h$volume_base[10] <- 3
+  r <- hl_q10_prelisting(h, "1h", ft)
+  expect_equal(r$status, "FAIL")
+  expect_equal(r$per_market$n_problem, 1L)
+  expect_match(r$per_market$reason, "traded before the daily table's first traded day")
+  expect_equal(nrow(hl_q_drop_prelisting(h, "1h", ft)), 48L)  # not PASS: returned whole
+})
+
+test_that("drop helper removes exactly the Q10 rows and leaves other markets whole", {
+  d <- rbind(.dvol("A", c(0, 0, 5, 5)), .dvol("B", c(5, 5, 5)))
+  ft <- hl_q_first_traded_day(d)
+  kept <- hl_q_drop_prelisting(d, "1d", ft)
+  expect_equal(nrow(kept), 5L)
+  expect_equal(sum(kept$coin == "A"), 2L)
+  expect_equal(sum(kept$coin == "B"), 3L)
+  expect_equal(names(kept), names(d))
+})
+
+test_that("Q5 effect: pre-listing bars eat the burn-in window; judged once they are dropped", {
+  d <- .zigzag(200)                                          # 100 idle days then 100 traded days
+  d$volume_base[1:100] <- 0
+  expect_equal(hl_q5_stale_prices(d, "1d")$per_market$reason, "no runs in the burn-in window")
+  kept <- hl_q_drop_prelisting(d, "1d", hl_q_first_traded_day(d))
+  expect_equal(nrow(kept), 100L)
+  expect_equal(hl_q5_stale_prices(kept, "1d")$status, "PASS")
+})
+
+# ── Q7 on traded bars, 1:1 pairs only (A4) ─────────────────────────
+
+test_that("Q7 traded_only: an untraded bar's wild high is ignored; without it the day fails", {
+  g <- .peg_set()
+  g[["15m"]]$volume_base[2] <- 0; g[["15m"]]$high[2] <- 1.5
+  expect_equal(hl_q7_peg_outliers(g, "S")$status, "FAIL")
+  expect_equal(hl_q7_peg_outliers(g, "S", traded_only = TRUE)$status, "PASS")
+})
+
+test_that("Q7 traded_only: an NA volume leaves the day undecided, never silently dropped", {
+  g <- .peg_set(); g[["1h"]]$volume_base <- NA_real_
+  expect_equal(hl_q7_peg_outliers(g, "S")$status, "PASS")
+  expect_equal(hl_q7_peg_outliers(g, "S", traded_only = TRUE)$status, "INDETERMINATE")
+})
+
+test_that("Q7 max_median_dev: a pair whose median close is far from the peg is not judged", {
+  g <- .peg_set()
+  for (nm in names(g)) { g[[nm]]$close <- 0.0034; g[[nm]]$high <- 0.0034; g[[nm]]$low <- 0.0034 }
+  expect_equal(hl_q7_peg_outliers(g, "S")$status, "PASS")    # a depeg at every grain
+  r <- hl_q7_peg_outliers(g, "S", max_median_dev = 0.02)
+  expect_equal(r$status, "INDETERMINATE")
+  expect_match(r$per_market$reason, "not a 1:1 pair")
+  expect_equal(r$per_market$kind, "not_1to1")
+  ok <- hl_q7_peg_outliers(.peg_set(), c("S", "NOSUCH"), max_median_dev = 0.02)
+  expect_equal(ok$per_market$kind, c("judged", "absent"))
+})
+
+# ── Review fixes: empty and NA coin names, duplicate rows, Q5 known run ─
+
+test_that("Q5: a market named \"\" is judged like any other (not read as having no bars)", {
+  d <- .zigzag(200); d$coin <- ""
+  d$close[150:156] <- 1.5
+  r <- hl_q5_stale_prices(d, "1d")
+  expect_equal(r$status, "FAIL")
+  expect_equal(r$per_market$market, "")
+  expect_equal(max(r$details$n_bars), 7L)
+})
+
+test_that("Q5: an NA coin does not abort the check; that market is INDETERMINATE and others are judged", {
+  a <- .zigzag(200); a$coin <- "A"
+  n <- .zigzag(200); n$coin <- NA_character_
+  r <- hl_q5_stale_prices(rbind(a, n), "1d")
+  expect_equal(r$per_market$market, c("A", NA))
+  expect_equal(r$per_market$status, c("PASS", "INDETERMINATE"))
+  expect_match(r$per_market$reason[2], "NA")
+})
+
+test_that("Q10: a market named \"\" has its pre-listing bars found; first traded day too", {
+  d <- .dvol("", c(0, 0, 5))
+  ft <- hl_q_first_traded_day(d)
+  expect_equal(ft$first_traded_day, as.Date("2026-01-03"))
+  r <- hl_q10_prelisting(d, "1d", ft)
+  expect_equal(r$status, "PASS")
+  expect_equal(r$per_market$n_prelisting, 2L)
+  expect_equal(nrow(hl_q_drop_prelisting(d, "1d", ft)), 1L)
+})
+
+test_that("Q10: an NA coin does not abort the check; that market is INDETERMINATE and others are judged", {
+  d <- rbind(.dvol("A", c(0, 0, 5)), .dvol(NA_character_, c(0, 5)))
+  ft <- hl_q_first_traded_day(d)
+  expect_equal(ft$first_traded_day[1], as.Date("2026-01-03"))
+  r <- hl_q10_prelisting(d, "1d", ft)
+  expect_equal(r$per_market$market, c("A", NA))
+  expect_equal(r$per_market$status[1], "PASS")
+  expect_equal(r$per_market$n_prelisting[1], 2L)
+  expect_equal(r$per_market$status[2], "INDETERMINATE")
+  expect_equal(nrow(hl_q_drop_prelisting(d, "1d", ft)), 3L)   # A's two pre-listing bars go, none else
+})
+
+test_that("Q10: a repeated row counts once; the drop helper removes every copy", {
+  d <- .dvol("C", c(0, 0, 5))
+  d <- rbind(d[1, ], d)                                      # day 1 appears twice
+  ft <- hl_q_first_traded_day(d)
+  r <- hl_q10_prelisting(d, "1d", ft)
+  expect_equal(r$per_market$n_prelisting, 2L)
+  expect_equal(r$details$n_prelisting, 2L)
+  expect_equal(nrow(hl_q_drop_prelisting(d, "1d", ft)), 1L)
+})
+
+test_that("Q5: a known run in one market is found with its length and status among many markets", {
+  n_m <- 40L; n_b <- 200L
+  big <- data.frame(coin = rep(sprintf("M%03d", seq_len(n_m)), each = n_b),
+                    date = rep(as.Date("2020-01-01") + seq_len(n_b) - 1L, times = n_m),
+                    close = rep(1 + (seq_len(n_b) %% 2) * 0.01, times = n_m),
+                    volume_base = 10, stringsAsFactors = FALSE)
+  hit <- which(big$coin == "M007")[150:159]                  # 10 identical closes after burn-in
+  big$close[hit] <- 1.5
+  r <- hl_q5_stale_prices(big, "1d")
+  expect_equal(r$per_market$status[r$per_market$market == "M007"], "FAIL")
+  expect_equal(sum(r$per_market$status == "FAIL"), 1L)
+  expect_equal(r$details$n_bars[r$details$market == "M007" & r$details$exceeds], 10L)
+  expect_equal(r$details$run_start[r$details$market == "M007" & r$details$exceeds],
+               as.Date("2020-01-01") + 149L)
+})
