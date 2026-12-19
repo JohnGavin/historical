@@ -390,6 +390,20 @@ test_that("report: a missing daily table leaves Q10 NOT RUN for that venue and Q
   expect_true(all(q10s$result != "NOT RUN"))
 })
 
+test_that("report: Q5 is judged without the pre-listing bars that would eat its burn-in window", {
+  dir <- .fresh_stage()
+  dd <- .sbars("1d", "2025-06-23", "2026-01-09", coin = "BTC")   # 200 daily bars
+  dd$instrument_type <- "perp"
+  dd$close <- 1 + (seq_len(nrow(dd)) %% 2) * 0.01
+  dd$volume_base[1:100] <- 0
+  .put_stage(dd, dir, "perp_daily")
+  r <- hl_gate_report(dir, now = .now)
+  q5 <- r$counts[r$counts$check == "Q5 stale prices" & r$counts$table == "perp_daily", ]
+  expect_equal(q5$result, "PASS")
+  q10 <- r$counts[r$counts$check == "Q10 pre-listing bars" & r$counts$table == "perp_daily", ]
+  expect_match(q10$note, "100 bar\\(s\\) in 1 market")
+})
+
 test_that("report: pre-listing bars are excluded from Q1 and counted by Q10", {
   dir <- .fresh_stage()
   h <- arrow::read_parquet(file.path(dir, "perp_hourly.parquet"))
