@@ -107,6 +107,8 @@ source(here::here("R/utils_rolling.R"))
 
 # Source period-alignment helper (must load before plan_falsification uses align_period)
 source(here::here("R/utils_align.R"))
+# Monthly alignment + effective-number-of-tests input for plan_falsification (#1198)
+source(here::here("R/falsification_keff.R"))
 
 # Source disclosure strings — single source of truth for survivorship-bias caveats (#150)
 source(here::here("R/disclosures.R"))

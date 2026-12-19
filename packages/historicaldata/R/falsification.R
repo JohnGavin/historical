@@ -540,6 +540,11 @@ hd_delta_z <- function(z_is, z_oos, k_eff_count, n_sim = 5000L, seed = 42L) {
 #' diversification must show that K_eff_frob does not collapse in the crisis regime
 #' (i.e., strategies remain independent precisely when it matters most).
 #'
+#' The K_eff_frob figures returned here are concentration measures of the
+#' correlation structure, as in [hd_keff_frob()]. They are not numbers of
+#' tests, and they must not be used to discount a multiple-testing threshold.
+#' For an effective number of tests use [hd_strat_keff_vertox()].
+#'
 #' The crisis subset is defined as any row where at least one strategy's return
 #' falls below its empirical \code{q}-quantile.  The calm subset is the
 #' complement.
@@ -551,10 +556,11 @@ hd_delta_z <- function(z_is, z_oos, k_eff_count, n_sim = 5000L, seed = 42L) {
 #'
 #' @return Named list with components:
 #'   \describe{
-#'     \item{K_eff_frob_crisis}{Effective number of independent strategies in the
-#'       crisis regime (lower = more correlated = less diversification).}
-#'     \item{K_eff_frob_calm}{Effective number of independent strategies in the
-#'       calm regime.}
+#'     \item{K_eff_frob_crisis}{Concentration measure of the correlation
+#'       structure in the crisis regime (lower = more correlated = less
+#'       diversification; not a number of tests).}
+#'     \item{K_eff_frob_calm}{Concentration measure in the calm regime (not a
+#'       number of tests).}
 #'     \item{n_crisis_days}{Number of crisis-regime observations.}
 #'     \item{n_calm_days}{Number of calm-regime observations.}
 #'     \item{correlation_crisis}{Correlation matrix estimated from crisis days.}

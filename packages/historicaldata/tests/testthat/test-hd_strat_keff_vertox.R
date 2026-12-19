@@ -154,16 +154,18 @@ test_that("nested leading blocks of a full-rank matrix give a non-decreasing cou
   expect_true(all(diff(ks) >= -1e-3))
 })
 
-test_that("full-rank output is bit-identical to the pre-#1187 implementation", {
+test_that("full-rank output matches the pre-#1187 implementation to 1e-12", {
   s <- matrix(c(1, .5, .2, .1,
                 .5, 1, .3, .4,
                 .2, .3, 1, -.2,
                 .1, .4, -.2, 1), 4, 4)
   # Reference value computed on commit 2131bb6 (before the rank shortcut was
   # removed), same matrix, n_sim = 20000, seed = 7.
-  expect_identical(
+  # Tolerance, not 16-digit identity: the last digits depend on the BLAS build.
+  expect_equal(
     hd_strat_keff_vertox(s, n_sim = 20000L, seed = 7L),
-    3.6234251985516432
+    3.6234251985516432,
+    tolerance = 1e-12
   )
 })
 
@@ -177,4 +179,44 @@ test_that("a matrix that is not positive semi-definite aborts (could not decide)
                    1, 1, -0.5,
                    0.5, -0.5, 1), 3, 3)
   expect_error(hd_strat_keff_vertox(bad2, seed = 1L), "positive semi-definite")
+})
+
+test_that("a full-rank matrix a hair below semi-definite never leaks a raw chol() error (#1198 item b)", {
+  s <- matrix(c(1, .5, .2, .1,
+                .5, 1, .3, .4,
+                .2, .3, 1, -.2,
+                .1, .4, -.2, 1), 4, 4)
+  e <- eigen(s, symmetric = TRUE)
+  vals <- e$values
+  vals[4] <- -1e-9
+  m <- e$vectors %*% diag(vals) %*% t(e$vectors)
+  m <- (m + t(m)) / 2
+  dd <- 1 / sqrt(diag(m))
+  m <- m * outer(dd, dd)           # unit diagonal again
+  m <- (m + t(m)) / 2
+
+  # The construction must reach the full-rank branch and defeat chol(), or the
+  # test would pass for the wrong reason (a rank-deficient matrix already
+  # returns a number).
+  min_ev <- min(eigen(m, symmetric = TRUE, only.values = TRUE)$values)
+  expect_lt(min_ev, -1e-10)
+  expect_gt(min_ev, -1e-8)
+  expect_error(chol(m))
+  expect_error(chol(m + diag(1e-10, 4L)))
+  expect_identical(qr(m, tol = 1e-10)$rank, nrow(m))
+
+  warned <- character()
+  res <- withCallingHandlers(
+    hd_strat_keff_vertox(m, n_sim = 2000L, seed = 1L),
+    warning = function(w) {
+      warned <<- c(warned, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_true(is.numeric(res) && length(res) == 1L && is.finite(res))
+  expect_gte(res, 1)
+  expect_lte(res, 4)
+  # The caller is told the semi-definite factor was used, not only that the
+  # diagonal was jittered (the jitter did not succeed here).
+  expect_true(any(grepl("semi-definite factor", warned)))
 })
