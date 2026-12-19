@@ -28,3 +28,96 @@ test_that("the daily verify runs the check and its code reaches the verdict", {
   tests <- paste(unlist(lapply(wf$jobs$test$steps, `[[`, "run")), collapse = "\n")
   expect_match(tests, "tests/hl_drain_staleness/staleness.test.mjs", fixed = TRUE)
 })
+
+# --- One home for the drain cadence (#1186) -------------------------------------------------
+# The cadence of .github/workflows/hl-book-drain.yml is written once, in that file's header.
+# Every other file points there and states no rate. The helpers read a file, drop leading `#`
+# comment markers and collapse all whitespace (so a phrase wrapped over two comment lines is
+# still found), and fail loudly on an empty list or a missing or zero-length file: a check that
+# finds nothing because it read nothing must not pass.
+cadence_text <- function(path) {
+  if (!file.exists(path) || isTRUE(file.size(path) == 0)) {
+    stop("cadence check: file missing or zero-length: ", basename(path), call. = FALSE)
+  }
+  lines <- readLines(path, warn = FALSE)
+  lines <- sub("^[[:space:]]*#+[[:space:]]?", "", lines)
+  gsub("[[:space:]]+", " ", paste(lines, collapse = " "))
+}
+
+cadence_rate_pattern <- "(?i)twice a day|every 3 hours|every three hours|about daily|a day apart|few hours"
+
+# The matched text of every restated rate, named by file base name.
+cadence_restatements <- function(paths) {
+  if (length(paths) == 0L) stop("cadence check: empty file list", call. = FALSE)
+  hits <- lapply(paths, function(p) {
+    m <- regmatches(cadence_text(p), gregexpr(cadence_rate_pattern, cadence_text(p), perl = TRUE))[[1]]
+    if (length(m)) paste0(basename(p), ": ", tolower(m)) else character()
+  })
+  unlist(hits)
+}
+
+cadence_home_missing <- function(path) {
+  txt <- cadence_text(path)
+  need <- c(
+    "every 3 hours",
+    "from a few hours to about a day apart",
+    "catches up on everything in D1"
+  )
+  missing <- need[!vapply(need, grepl, logical(1), x = txt, fixed = TRUE)]
+  once <- lengths(regmatches(txt, gregexpr("A late start loses nothing", txt, fixed = TRUE))) == 1L
+  c(missing, if (!once) "A late start loses nothing (exactly once)")
+}
+
+cadence_home <- function() here::here(".github", "workflows", "hl-book-drain.yml")
+cadence_others <- function() {
+  c(
+    here::here("cloudflare", "hl-book-collector", "README.md"),
+    here::here("cloudflare", "hl-trades-collector", "README.md"),
+    here::here("docs", "DATA_SOURCES.md"),
+    here::here("scripts", "check_hl_book_coverage.R")
+  )
+}
+
+test_that("the drain cadence has one home, in the workflow header", {
+  expect_identical(cadence_home_missing(cadence_home()), character())
+})
+
+test_that("no other file restates the drain cadence and each points at its home", {
+  expect_identical(unname(cadence_restatements(cadence_others())), character())
+  for (p in cadence_others()) {
+    expect_match(cadence_text(p), "hl-book-drain.yml", fixed = TRUE, info = basename(p))
+  }
+})
+
+test_that("the cadence helpers refuse to read nothing", {
+  d <- withr::local_tempdir()
+  empty <- file.path(d, "empty.md")
+  file.create(empty)
+  expect_error(cadence_restatements(character()), "empty file list")
+  expect_error(cadence_restatements(file.path(d, "absent.md")), "missing or zero-length")
+  expect_error(cadence_restatements(empty), "missing or zero-length")
+})
+
+test_that("planted faults turn the cadence checks red", {
+  d <- withr::local_tempdir()
+  # F1: a rate restated in a copy of DATA_SOURCES.md, once plain, once wrapped over comment lines.
+  ds <- file.path(d, "DATA_SOURCES.md")
+  file.copy(here::here("docs", "DATA_SOURCES.md"), ds)
+  cat("\nGitHub starts it about twice a day.\n", file = ds, append = TRUE)
+  hits <- cadence_restatements(ds)
+  expect_true(length(hits) >= 1L)
+  wrapped <- file.path(d, "wrapped.R")
+  writeLines(c("# GitHub starts that workflow only about twice", "# a day, so run by hand"), wrapped)
+  expect_length(cadence_restatements(wrapped), 1L)
+  expect_snapshot(c(hits, cadence_restatements(wrapped)))
+  # F2: a copy of the workflow with the home sentence removed.
+  wf <- file.path(d, "hl-book-drain.yml")
+  src <- readLines(cadence_home())
+  expect_true(any(grepl("a day apart", src, fixed = TRUE)))
+  writeLines(sub("a day apart", "an unknown spacing", src, fixed = TRUE), wf)
+  expect_true("from a few hours to about a day apart" %in% cadence_home_missing(wf))
+  # F3: the late-start sentence typed twice.
+  twice <- file.path(d, "twice.yml")
+  writeLines(c(src, "# A late start loses nothing."), twice)
+  expect_true("A late start loses nothing (exactly once)" %in% cadence_home_missing(twice))
+})

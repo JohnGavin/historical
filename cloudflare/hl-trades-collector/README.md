@@ -11,7 +11,8 @@ owner's request: no evidence was found that CASH is a stablecoin, and on 2026-12
 candles and an empty order book. Until it trades, the gate reports it as `NO TRADES`.
 
 **Drain and publish** (`scripts/drain_hl_trades_d1.R`, three steps of
-`.github/workflows/hl-book-drain.yml`, started by GitHub about twice a day): parses the rows and publishes to the
+`.github/workflows/hl-book-drain.yml`, started late by GitHub's scheduler (cadence: header of
+that file); a late run catches up on everything in D1): parses the rows and publishes to the
 public dataset `JohnGavin/finance-data`, in one commit read back afterwards:
 
 - `hyperliquid/spot_trades/date=<day of the trade>/cf-1t.parquet`: one row per trade, key
