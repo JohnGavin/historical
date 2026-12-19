@@ -46,7 +46,8 @@ Boundary behaviour (axioms from the article):
 \itemize{
 \item \eqn{\Sigma = I_M} → \code{K_eff_strat = M} (no correlation, no shrinkage)
 \item \eqn{\Sigma = \mathbf{1}\mathbf{1}^\top} → \code{K_eff_strat = 1} (perfect correlation collapses to 1)
-\item Adding a new strategy weakly increases \code{K_eff_strat} (monotonicity)
+\item Adding a new strategy does not lower \code{K_eff_strat}, up to solver
+tolerance and simulation error (monotonicity)
 }
 
 This implementation uses Monte Carlo simulation for the correlated side
@@ -58,7 +59,9 @@ A rank-deficient (positive semi-definite) matrix, for example one that
 contains an exact copy or a blend of other strategies, is simulated through
 a semi-definite Cholesky factor. Every strategy stays in the simulation, so
 an exact copy (correlation 1 or -1) leaves the count unchanged and adding a
-strategy never lowers it for a fixed seed. The count is NOT the matrix rank.
+strategy does not lower it for a fixed seed, up to solver tolerance and
+simulation error. A copy is not neutral when the count is capped at the
+number of strategies M. The count is NOT the matrix rank.
 A matrix that is not positive semi-definite is not a correlation matrix and
 is rejected with an error. The definition assumes the test statistics are
 jointly normal.

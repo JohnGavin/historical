@@ -18,7 +18,8 @@
 #' \itemize{
 #'   \item \eqn{\Sigma = I_M} → `K_eff_strat = M` (no correlation, no shrinkage)
 #'   \item \eqn{\Sigma = \mathbf{1}\mathbf{1}^\top} → `K_eff_strat = 1` (perfect correlation collapses to 1)
-#'   \item Adding a new strategy weakly increases `K_eff_strat` (monotonicity)
+#'   \item Adding a new strategy does not lower `K_eff_strat`, up to solver
+#'     tolerance and simulation error (monotonicity)
 #' }
 #'
 #' This implementation uses Monte Carlo simulation for the correlated side
@@ -30,7 +31,9 @@
 #' contains an exact copy or a blend of other strategies, is simulated through
 #' a semi-definite Cholesky factor. Every strategy stays in the simulation, so
 #' an exact copy (correlation 1 or -1) leaves the count unchanged and adding a
-#' strategy never lowers it for a fixed seed. The count is NOT the matrix rank.
+#' strategy does not lower it for a fixed seed, up to solver tolerance and
+#' simulation error. A copy is not neutral when the count is capped at the
+#' number of strategies M. The count is NOT the matrix rank.
 #' A matrix that is not positive semi-definite is not a correlation matrix and
 #' is rejected with an error. The definition assumes the test statistics are
 #' jointly normal.
@@ -106,7 +109,14 @@ hd_strat_keff_vertox <- function(sigma, n_sim = 20000L, seed = NULL, tol = 1e-3)
       chol(sigma),
       error = function(e) {
         cli::cli_warn("Cholesky failed despite rank = M; jittering diagonal by 1e-10.")
-        chol(sigma + diag(1e-10, M))
+        tryCatch(
+          chol(sigma + diag(1e-10, M)),
+          # A matrix a hair below semi-definite (smallest eigenvalue between
+          # -1e-8 and -1e-10) defeats the jitter too. The semi-definite factor
+          # takes over; its reconstruction check decides, so no raw chol()
+          # error reaches the caller (#1198).
+          error = function(e2) .psd_chol_upper(sigma)
+        )
       }
     )
   } else {
