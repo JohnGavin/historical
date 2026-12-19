@@ -71,17 +71,23 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // `run` counts the run's subrequests; `limit` is the longest this request may wait.
 async function info(body, run, limit) {
   run.used += 1;
+  // A normal (ref'd) timer, not AbortSignal.timeout: that one is unref'd in Node, so a request
+  // that never answers lets the event loop empty and the process (or test runner) gives up.
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(new Error("request timed out")), Math.max(1, limit));
   try {
     const res = await fetch(INFO_URL, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(Math.max(1, limit)),
+      signal: ctl.signal,
     });
     const bytes = new Uint8Array(await res.arrayBuffer());
     return { status: res.status, ok: res.status === 200, bytes, at: Date.now() };
   } catch (err) {
     return { status: 0, ok: false, bytes: new Uint8Array(0), at: Date.now() };
+  } finally {
+    clearTimeout(timer);
   }
 }
 

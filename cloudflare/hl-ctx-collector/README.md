@@ -81,7 +81,7 @@ to 1,200 requests per 5 minutes; the drain paces itself under that.
 
 ## Committed file hash
 
-sha256 of `worker.js`: `504c91fb630c8335c93bce85f631e787ba043888bdd192216ad89e28b64ce854`
+sha256 of `worker.js`: `23735a807b65d7c25e90cc5c7452318867477757e1ebf8b68086c796fcd80ce1`
 
 Recompute after any edit (macOS; on Linux use `sha256sum`) and update the line above:
 
