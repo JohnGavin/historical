@@ -189,3 +189,30 @@ test_that("the command line: 0 PASS, 1 FAIL, 2 usage, 3 INDETERMINATE", {
   expect_equal(suppressMessages(.cov_main("--nope")), 2L)
   expect_equal(suppressMessages(.cov_main(c("--days=7", "--days=8"))), 2L)
 })
+
+# The drain workflow reports a coverage FAIL without turning the job red (#1113), but must still
+# go red when a day could not be decided. Exit 1 outranks 3, so the exit code alone cannot say
+# which; the check prints one fixed-format line the workflow reads.
+test_that("COVERAGE_UNDECIDED_DAYS counts the undecided days, always printed", {
+  ok <- .week_remote()
+  out <- capture.output(st <- suppressMessages(.cov_main(character(), client = .hl_fake_client(list(), ok), now = .now)))
+  expect_equal(st, 0L)
+  expect_true("COVERAGE_UNDECIDED_DAYS=0" %in% out)
+  # a plain FAIL day: exit 1, nothing undecided
+  bad <- .week_remote(list("2026-11-25" = "header"))
+  out <- capture.output(st <- suppressMessages(.cov_main(character(), client = .hl_fake_client(list(), bad), now = .now)))
+  expect_equal(st, 1L)
+  expect_true("COVERAGE_UNDECIDED_DAYS=0" %in% out)
+  # planted fault: one FAIL day AND one unreadable day: exit 1 (FAIL outranks), one undecided day
+  mixed <- .week_remote(list("2026-11-25" = "header"))
+  client <- .hl_fake_client(list(), mixed)
+  attr(client, "state")$hf_fail <- "2026-11-26"
+  out <- capture.output(st <- suppressMessages(.cov_main(character(), client = client, now = .now)))
+  expect_equal(st, 1L)
+  expect_true("COVERAGE_UNDECIDED_DAYS=1" %in% out)
+  # a day cut short is undecided too
+  cut <- .week_remote(list("2026-11-27" = c("cut", rep("ok", 287L))))
+  out <- capture.output(st <- suppressMessages(.cov_main(character(), client = .hl_fake_client(list(), cut), now = .now)))
+  expect_equal(st, 3L)
+  expect_true("COVERAGE_UNDECIDED_DAYS=1" %in% out)
+})

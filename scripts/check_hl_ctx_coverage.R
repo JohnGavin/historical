@@ -31,6 +31,8 @@
 #   day with no raw file is 288 missing slots) | 2 usage | 3 INDETERMINATE (Hugging Face or a
 #   raw file could not be read, or a slot or line could not be decided).
 # 1 outranks 3 (a day known to fail is reported even if another could not be decided).
+# Stdout also carries the line `COVERAGE_UNDECIDED_DAYS=<n>` (n days could not be decided, 0 if
+# none), printed whenever the table is; the drain workflow reads it to tell 1 alone from 1 and 3.
 
 suppressPackageStartupMessages(library(cli))
 
@@ -149,6 +151,9 @@ hl_cov_check <- function(client, now = Sys.time(), days = 7L, min_fraction = HL_
   if (is.null(res)) return(3L)
   tab <- res$table
   print(tab, row.names = FALSE)
+  # One fixed-format line for the drain workflow (#1113): it reports a FAIL without a red job, but
+  # a day that could not be decided must stay red, and exit 1 outranks 3, so the code alone cannot say.
+  cat(sprintf("COVERAGE_UNDECIDED_DAYS=%d\n", sum(tab$status == "UNDECIDED")))
   bar <- sprintf("%.0f%%", 100 * HL_COV_MIN_FRACTION)
   cut_off <- tab$day[!is.na(tab$truncated) & tab$truncated > 0L]
   short <- tab$day[tab$status == "FAIL" & tab$full / HL_DRAIN_SLOTS_PER_DAY < HL_COV_MIN_FRACTION]
