@@ -1,4 +1,4 @@
-# Hyperliquid data-quality checks Q1-Q7 and Q9 (JohnGavin/historical#1099, plan v7 s4).
+# Hyperliquid data-quality checks Q1-Q7, Q9 and Q10 (JohnGavin/historical#1099, plan v7 s4).
 #
 # Pure functions. Each takes bar data frames shaped like the output of
 # scripts/fetch_hyperliquid.R (`perp_*.parquet` / `spot_*.parquet`): a `coin`
@@ -16,9 +16,8 @@
 # (a missing column, a wrong type) is a usage error and aborts with class
 # `hl_quality_bad_input`; it never shares an outcome with FAIL or INDETERMINATE.
 #
-# Q8 (trades against bars) and Q10 (pre-listing bars) are NOT here: Q8 needs the
-# trade collector's data (G5), which does not exist yet, and Q10 was added later
-# by #1103 and is not in the set this step covers.
+# Q10 (pre-listing bars, #1103) is here. Only Q8 (trades against bars) is NOT: it needs
+# the trade collector's data (G5), which does not exist yet.
 #
 # Limits and tolerances: one home each, chosen before looking at results.
 
@@ -333,9 +332,14 @@ hl_q5_stale_prices <- function(bars, grain, burnin_days = HLQ_BURNIN_DAYS,
   d <- hl_q_prepare(bars, grain, c("close", "volume_base"))
   step <- HLQ_STEP_SECS[[grain]]
   rows <- list(); det <- list()
-  for (m in unique(d$market)) {
-    x <- d[d$market == m & !is.na(d$tsec) & !duplicated(d[c("market", "tsec")]), , drop = FALSE]
-    x <- x[order(x$tsec), , drop = FALSE]
+  # The market list is taken before any filtering; the de-duplicated, time-ordered frame is
+  # built once and split by market (a per-market duplicated() over the whole table is slow).
+  markets <- unique(d$market)
+  x_all <- d[!is.na(d$tsec) & !duplicated(d[c("market", "tsec")]), , drop = FALSE]
+  x_all <- x_all[order(x_all$tsec), , drop = FALSE]
+  x_by <- split(x_all, x_all$market)
+  for (m in markets) {
+    x <- x_by[[m]] %||% x_all[0L, , drop = FALSE]
     n <- nrow(x)
     span_days <- if (n > 0L) (max(x$tsec) - min(x$tsec)) / 86400 else 0
     if (span_days < burnin_days) {
@@ -401,8 +405,13 @@ hl_q6_zero_volume <- function(bars, grain) {
 # the grains that have bars that day: an outlier at every grain is a real depeg
 # (shown, PASS); at some grains only is a data error (FAIL); at the only grain
 # available it cannot be checked against another (INDETERMINATE).
+# `traded_only` (default FALSE): judge only bars with volume_base > 0 (an untraded bar carries
+# a price no trade made); a bar with NA volume leaves its market-day undecided, never dropped.
+# `max_median_dev` (default NULL): a market whose median close over the bars used (pooled over
+# all grains) is further from the peg than this is not a 1:1 pair: INDETERMINATE, not judged.
+# per_market$kind: "judged" | "absent" (no bars) | "not_1to1".
 hl_q7_peg_outliers <- function(bars_by_grain, markets, limit_bps = HLQ_PEG_LIMIT_BPS,
-                               peg = HLQ_PEG) {
+                               peg = HLQ_PEG, traded_only = FALSE, max_median_dev = NULL) {
   if (!is.list(bars_by_grain) || is.null(names(bars_by_grain)) ||
         is.data.frame(bars_by_grain)) {
     hl_q_abort(c("x" = "`bars_by_grain` must be a named list of bar data frames"))
@@ -410,12 +419,23 @@ hl_q7_peg_outliers <- function(bars_by_grain, markets, limit_bps = HLQ_PEG_LIMIT
   if (!is.character(markets) || length(markets) == 0L) {
     hl_q_abort(c("x" = "`markets` must be a non-empty character vector"))
   }
+  if (!is.null(max_median_dev) &&
+        (!is.numeric(max_median_dev) || length(max_median_dev) != 1L || is.na(max_median_dev))) {
+    hl_q_abort(c("x" = "`max_median_dev` must be NULL or one number"))
+  }
+  need <- c("high", "low", if (traded_only) "volume_base", if (!is.null(max_median_dev)) "close")
+  closes <- list()
   per <- lapply(names(bars_by_grain), function(gr) {
-    d <- hl_q_prepare(bars_by_grain[[gr]], gr, c("high", "low"))
+    d <- hl_q_prepare(bars_by_grain[[gr]], gr, need)
     d <- d[d$market %in% markets & !is.na(d$tsec), , drop = FALSE]
     d$dev_bps <- pmax(abs(d$high - peg), abs(d$low - peg)) * 1e4
+    if (traded_only) {
+      d$dev_bps[is.na(d$volume_base)] <- NA_real_      # undecided, kept
+      d <- d[is.na(d$volume_base) | d$volume_base > 0, , drop = FALSE]
+    }
     d$day <- floor(d$tsec / 86400)
     if (nrow(d) == 0L) return(NULL)
+    if (!is.null(max_median_dev)) closes[[gr]] <<- d[c("market", "close")]
     out <- dplyr::summarise(dplyr::group_by(d, market, day),
                             out = any(dev_bps > limit_bps, na.rm = TRUE),
                             undecided = any(is.na(dev_bps)),
@@ -425,11 +445,22 @@ hl_q7_peg_outliers <- function(bars_by_grain, markets, limit_bps = HLQ_PEG_LIMIT
     out
   })
   all_g <- dplyr::bind_rows(per)
+  med <- if (length(closes) > 0L) {
+    cl <- dplyr::bind_rows(closes)
+    tapply(cl$close, cl$market, stats::median, na.rm = TRUE)
+  } else numeric()
   rows <- list(); det <- list()
   for (m in markets) {
-    a <- if (is.null(all_g)) NULL else all_g[all_g$market == m, , drop = FALSE]
+    a <- if (is.null(all_g) || nrow(all_g) == 0L) NULL else all_g[all_g$market == m, , drop = FALSE]
     if (is.null(a) || nrow(a) == 0L) {
-      rows[[m]] <- hl_q_row(m, "INDETERMINATE", 0L, "no bars for this market")
+      rows[[m]] <- hl_q_row(m, "INDETERMINATE", 0L, "no bars for this market", kind = "absent")
+      next
+    }
+    mm <- if (m %in% names(med)) med[[m]] else NA_real_
+    if (!is.null(max_median_dev) && !is.na(mm) && abs(mm - peg) > max_median_dev) {
+      rows[[m]] <- hl_q_row(m, "INDETERMINATE", 0L,
+                            sprintf("not a 1:1 pair (median close %s)", format(mm, digits = 4)),
+                            kind = "not_1to1")
       next
     }
     days <- sort(unique(a$day))
@@ -457,7 +488,7 @@ hl_q7_peg_outliers <- function(bars_by_grain, markets, limit_bps = HLQ_PEG_LIMIT
       if (st == "FAIL") sprintf("%d day(s) with an outlier at some grains only", sum(cls == "data_error"))
       else if (st == "INDETERMINATE") sprintf("%d day(s) not cross-checkable", sum(cls %in% c("single_grain", "undecided")))
       else "",
-      n_real_depeg_days = sum(cls == "real_depeg"))
+      n_real_depeg_days = sum(cls == "real_depeg"), kind = "judged")
   }
   hl_q_result("Q7 peg outliers", paste(names(bars_by_grain), collapse = "/"),
               hl_q_bind(rows), hl_q_bind(det))
@@ -501,4 +532,81 @@ hl_q9_freshness <- function(bars, grain, data_through,
   hl_q_result("Q9 freshness", grain, pm, status = st,
               reason = if (st == "PASS") "" else
                 sprintf("the table's newest bar is %.0f bar(s) from data_through", lag_t))
+}
+
+# -- Q10: pre-listing bars ----------------------------------------------------------
+# A run of zero-volume bars before a market's first trade is pre-listing (#1103). The
+# listing boundary is ONE per venue and comes from the DAILY table: the UTC day of the
+# market's first daily bar with volume_base > 0 (hl_q_first_traded_day). A bar of any grain
+# is pre-listing when it opens before 00:00 UTC of that day AND has volume_base == 0; idle
+# bars on or after that day are not pre-listing (an hourly table may open with idle hours
+# on the first traded day).
+# `first_traded`: data.frame(market, first_traded_day) from hl_q_first_traded_day().
+# Per market: FAIL when a bar before that day has volume (the grains contradict each other);
+# INDETERMINATE when the market is absent from `first_traded`, its day is NA, or a bar
+# before that day has an NA volume; else PASS (n_prelisting may be 0).
+# details: one row per market with n_prelisting > 0 (market, first_bar, first_traded_day,
+# n_prelisting). hl_q_drop_prelisting() removes exactly the rows labelled pre-listing, only
+# for PASS markets (one implementation: hl_q_prelisting_scan).
+hl_q_first_traded_day <- function(daily_bars) {
+  d <- hl_q_prepare(daily_bars, "1d", "volume_base")
+  markets <- unique(d$market)
+  ok <- !is.na(d$tsec)
+  d <- d[ok, , drop = FALSE]
+  d <- d[order(d$tsec), , drop = FALSE]
+  by <- split(d, factor(d$market, levels = markets))
+  day <- vapply(markets, function(m) {
+    x <- by[[m]]
+    if (is.null(x)) return(NA_real_)
+    first <- which(x$volume_base > 0)[1]
+    if (is.na(first) || anyNA(x$volume_base[seq_len(first - 1L)])) return(NA_real_)
+    x$tsec[first] / 86400
+  }, numeric(1))
+  data.frame(market = markets, first_traded_day = as.Date(unname(day)),
+             stringsAsFactors = FALSE)
+}
+
+hl_q_prelisting_scan <- function(bars, grain, first_traded) {
+  if (!is.data.frame(first_traded) ||
+        !all(c("market", "first_traded_day") %in% names(first_traded)) ||
+        !inherits(first_traded$first_traded_day, "Date")) {
+    hl_q_abort(c("x" = "`first_traded` must be a data frame with `market` and a Date `first_traded_day`"))
+  }
+  d <- hl_q_prepare(bars, grain, "volume_base")
+  ft <- first_traded$first_traded_day[match(d$market, first_traded$market)]
+  before <- !is.na(d$tsec) & !is.na(ft) & d$tsec < as.numeric(ft) * 86400
+  pre <- before & d$volume_base %in% 0
+  traded_before <- before & !is.na(d$volume_base) & d$volume_base > 0
+  na_before <- before & is.na(d$volume_base)
+  idx <- split(seq_len(nrow(d)), factor(d$market, levels = unique(d$market)))
+  rows <- list(); det <- list(); status <- character()
+  for (m in names(idx)) {
+    i <- idx[[m]]
+    day <- first_traded$first_traded_day[match(m, first_traded$market)]
+    n_pre <- sum(pre[i]); n_trd <- sum(traded_before[i])
+    st <- if (n_trd > 0L) "FAIL" else if (is.na(day) || any(na_before[i])) "INDETERMINATE" else "PASS"
+    why <- if (n_trd > 0L) sprintf("%d bar(s) traded before the daily table's first traded day", n_trd)
+    else if (is.na(day)) "no first traded day for this market"
+    else if (any(na_before[i])) sprintf("%d bar(s) before the first traded day with NA volume", sum(na_before[i]))
+    else ""
+    status[m] <- st
+    rows[[m]] <- hl_q_row(m, st, n_trd, why, n_prelisting = n_pre)
+    if (n_pre > 0L) {
+      det[[m]] <- data.frame(market = m, first_bar = hl_q_time_out(min(d$tsec[i], na.rm = TRUE), grain),
+                             first_traded_day = day, n_prelisting = n_pre,
+                             stringsAsFactors = FALSE)
+    }
+  }
+  drop <- pre & (status[d$market] %in% "PASS")
+  list(per_market = hl_q_bind(rows), details = hl_q_bind(det), drop = drop)
+}
+
+hl_q10_prelisting <- function(bars, grain, first_traded) {
+  s <- hl_q_prelisting_scan(bars, grain, first_traded)
+  hl_q_result("Q10 pre-listing bars", grain, s$per_market, s$details)
+}
+
+hl_q_drop_prelisting <- function(bars, grain, first_traded) {
+  s <- hl_q_prelisting_scan(bars, grain, first_traded)
+  bars[!s$drop, , drop = FALSE]
 }

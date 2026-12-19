@@ -391,7 +391,7 @@ test_that("Q10: a market with no known first traded day, or an NA volume before 
   nv <- .dvol("N", c(0, 0, 5))
   ft2 <- data.frame(market = "N", first_traded_day = as.Date(NA))
   expect_equal(hl_q10_prelisting(nv, "1d", ft2)$status, "INDETERMINATE")
-  hr <- .bars("H", 48, "1h", vol = 5); hr$volume_base[3] <- NA
+  hr <- .bars("H", 48, "1h", vol = 5); hr$volume_base[1:24] <- 0; hr$volume_base[3] <- NA
   ft3 <- data.frame(market = "H", first_traded_day = as.Date("2026-01-02"))
   r <- hl_q10_prelisting(hr, "1h", ft3)
   expect_equal(r$status, "INDETERMINATE")
