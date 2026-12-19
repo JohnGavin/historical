@@ -350,7 +350,7 @@ plan_falsification_vignette <- function() {
         "Mkt-RF through Mom = factor betas. ",
         highest_r2_name, " has the highest factor exposure (R² = ", highest_r2_pct, "%). ",
         best_alpha_name, " has the strongest alpha (t = ", best_alpha_t, "). ",
-        "Source: ", a_("hd_factor_null_test()", paste0(gh, "/packages/historicaldata/R/falsification.R#L746")), ", ",
+        "Source: ", a_("hd_factor_null_test()", paste0(gh, "/packages/historicaldata/R/falsification.R#L752")), ", ",
         "daily factor data from ",
         a_("Ken French Data Library", "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html"), "."
       )
@@ -417,7 +417,7 @@ plan_falsification_vignette <- function() {
         "Upper bound on the expected largest t-statistic under no skill = sqrt(2*log(K_eff_strat)) = ", max_t_bound,
         ": a reference level, not a 5% critical value (with 6 strategies it is below 1.96), ",
         "so exceeding it does not establish significance. ",
-        "Source: ", a_("hd_strat_keff_vertox()", paste0(gh, "/packages/historicaldata/R/hd_strat_keff_vertox.R#L63")), ", ",
+        "Source: ", a_("hd_strat_keff_vertox()", paste0(gh, "/packages/historicaldata/R/hd_strat_keff_vertox.R#L66")), ", ",
         a_("hd_keff_frob()", paste0(gh, "/packages/historicaldata/R/falsification.R#L463")), ", ",
         a_("hd_delta_z()", paste0(gh, "/packages/historicaldata/R/falsification.R#L508")), "."
       )
@@ -502,9 +502,9 @@ plan_falsification_vignette <- function() {
         "Mean lower tail dependence (lambda_L) across the 15 strategy pairs is ",
         round(mean(fals_tail_independence$tail_dependence$lambda_L, na.rm = TRUE), 3),
         " -- under independence this converges to the 0.05 quantile used to define the tail. ",
-        "Source: ", a_("hd_tail_keff_frob()", paste0(gh, "/packages/historicaldata/R/falsification.R#L566")), ", ",
-        a_("hd_tail_dependence()", paste0(gh, "/packages/historicaldata/R/falsification.R#L646")), ", ",
-        a_("hd_drawdown_overlap()", paste0(gh, "/packages/historicaldata/R/falsification.R#L695")), "."
+        "Source: ", a_("hd_tail_keff_frob()", paste0(gh, "/packages/historicaldata/R/falsification.R#L572")), ", ",
+        a_("hd_tail_dependence()", paste0(gh, "/packages/historicaldata/R/falsification.R#L652")), ", ",
+        a_("hd_drawdown_overlap()", paste0(gh, "/packages/historicaldata/R/falsification.R#L701")), "."
       )
     }),
 
