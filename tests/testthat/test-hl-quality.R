@@ -340,10 +340,15 @@ test_that("Q5: many markets are judged quickly; market order and a market with n
                     date = rep(as.Date("2020-01-01") + seq_len(n_b) - 1L, times = n_m),
                     close = rep(1 + (seq_len(n_b) %% 2) * 0.01, times = n_m),
                     volume_base = 10, stringsAsFactors = FALSE)
+  hit <- which(big$coin == "M150")[1000:1011]                # a known 12-bar run, long after burn-in
+  big$close[hit] <- 1.5
   secs <- system.time(r <- hl_q5_stale_prices(big, "1d"))[["elapsed"]]
   expect_lt(secs, 30)
   expect_equal(nrow(r$per_market), n_m)
-  expect_equal(r$status, "PASS")
+  expect_equal(r$status, "FAIL")
+  expect_equal(r$per_market$market[r$per_market$status == "FAIL"], "M150")
+  expect_equal(r$details$n_bars[r$details$exceeds], 12L)
+  expect_equal(r$details$run_start[r$details$exceeds], as.Date("2020-01-01") + 999L)
   odd <- rbind(.zigzag(100), .bars("A", 100, "1d"))
   odd$coin[seq_len(100)] <- "B"
   nobar <- odd[1, ]; nobar$coin <- "N"; nobar$date <- as.Date(NA)
@@ -485,4 +490,72 @@ test_that("Q7 max_median_dev: a pair whose median close is far from the peg is n
   expect_equal(r$per_market$kind, "not_1to1")
   ok <- hl_q7_peg_outliers(.peg_set(), c("S", "NOSUCH"), max_median_dev = 0.02)
   expect_equal(ok$per_market$kind, c("judged", "absent"))
+})
+
+# ── Review fixes: empty and NA coin names, duplicate rows, Q5 known run ─
+
+test_that("Q5: a market named \"\" is judged like any other (not read as having no bars)", {
+  d <- .zigzag(200); d$coin <- ""
+  d$close[150:156] <- 1.5
+  r <- hl_q5_stale_prices(d, "1d")
+  expect_equal(r$status, "FAIL")
+  expect_equal(r$per_market$market, "")
+  expect_equal(max(r$details$n_bars), 7L)
+})
+
+test_that("Q5: an NA coin does not abort the check; that market is INDETERMINATE and others are judged", {
+  a <- .zigzag(200); a$coin <- "A"
+  n <- .zigzag(200); n$coin <- NA_character_
+  r <- hl_q5_stale_prices(rbind(a, n), "1d")
+  expect_equal(r$per_market$market, c("A", NA))
+  expect_equal(r$per_market$status, c("PASS", "INDETERMINATE"))
+  expect_match(r$per_market$reason[2], "NA")
+})
+
+test_that("Q10: a market named \"\" has its pre-listing bars found; first traded day too", {
+  d <- .dvol("", c(0, 0, 5))
+  ft <- hl_q_first_traded_day(d)
+  expect_equal(ft$first_traded_day, as.Date("2026-01-03"))
+  r <- hl_q10_prelisting(d, "1d", ft)
+  expect_equal(r$status, "PASS")
+  expect_equal(r$per_market$n_prelisting, 2L)
+  expect_equal(nrow(hl_q_drop_prelisting(d, "1d", ft)), 1L)
+})
+
+test_that("Q10: an NA coin does not abort the check; that market is INDETERMINATE and others are judged", {
+  d <- rbind(.dvol("A", c(0, 0, 5)), .dvol(NA_character_, c(0, 5)))
+  ft <- hl_q_first_traded_day(d)
+  expect_equal(ft$first_traded_day[1], as.Date("2026-01-03"))
+  r <- hl_q10_prelisting(d, "1d", ft)
+  expect_equal(r$per_market$market, c("A", NA))
+  expect_equal(r$per_market$status[1], "PASS")
+  expect_equal(r$per_market$n_prelisting[1], 2L)
+  expect_equal(r$per_market$status[2], "INDETERMINATE")
+  expect_equal(nrow(hl_q_drop_prelisting(d, "1d", ft)), 3L)   # A's two pre-listing bars go, none else
+})
+
+test_that("Q10: a repeated row counts once; the drop helper removes every copy", {
+  d <- .dvol("C", c(0, 0, 5))
+  d <- rbind(d[1, ], d)                                      # day 1 appears twice
+  ft <- hl_q_first_traded_day(d)
+  r <- hl_q10_prelisting(d, "1d", ft)
+  expect_equal(r$per_market$n_prelisting, 2L)
+  expect_equal(r$details$n_prelisting, 2L)
+  expect_equal(nrow(hl_q_drop_prelisting(d, "1d", ft)), 1L)
+})
+
+test_that("Q5: a known run in one market is found with its length and status among many markets", {
+  n_m <- 40L; n_b <- 200L
+  big <- data.frame(coin = rep(sprintf("M%03d", seq_len(n_m)), each = n_b),
+                    date = rep(as.Date("2020-01-01") + seq_len(n_b) - 1L, times = n_m),
+                    close = rep(1 + (seq_len(n_b) %% 2) * 0.01, times = n_m),
+                    volume_base = 10, stringsAsFactors = FALSE)
+  hit <- which(big$coin == "M007")[150:159]                  # 10 identical closes after burn-in
+  big$close[hit] <- 1.5
+  r <- hl_q5_stale_prices(big, "1d")
+  expect_equal(r$per_market$status[r$per_market$market == "M007"], "FAIL")
+  expect_equal(sum(r$per_market$status == "FAIL"), 1L)
+  expect_equal(r$details$n_bars[r$details$market == "M007" & r$details$exceeds], 10L)
+  expect_equal(r$details$run_start[r$details$market == "M007" & r$details$exceeds],
+               as.Date("2020-01-01") + 149L)
 })

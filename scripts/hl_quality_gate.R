@@ -263,10 +263,10 @@ hl_gate_withhold <- function(dir, old_marker, keep = NA_character_) {
 }
 
 # The collector's worker file lists the stablecoin pairs (`COINS`, their one home). NA when it
-# cannot be found, which makes the Q7 row NOT RUN.
+# cannot be found, which makes the Q7 row NOT RUN; the NA carries why (the paths tried) in attr "why".
 .gate_worker_js <- function() {
   tryCatch(.gate_find("cloudflare", "hl-trades-collector", "worker.js"),
-           error = function(e) NA_character_)
+           error = function(e) structure(NA_character_, why = conditionMessage(e)))
 }
 
 # Q7 for the report: the listed 1:1 stablecoin pairs, on traded bars, over the window the three
@@ -281,19 +281,27 @@ hl_gate_q7 <- function(keep, worker_js) {
   }
   if (!is.character(worker_js) || length(worker_js) != 1L || is.na(worker_js) ||
         !file.exists(worker_js)) {
-    cli::cli_abort(c("x" = "the collector's worker file (the pair list) is unavailable"))
+    why <- if (is.character(worker_js)) attr(worker_js, "why") else NULL
+    cli::cli_abort(c("x" = "the collector's worker file (the pair list) is unavailable",
+                     if (!is.null(why)) c("i" = "{why}")))
   }
   # Sourcing defines functions and constants only (its main runs when run as a script).
   pairs <- new.env(parent = globalenv())
   source(.gate_find("scripts", "check_hl_trades_pairs.R"), local = pairs)
   coins <- pairs$hl_pairs_listed(worker_js)
-  first <- c(min(as.numeric(keep$spot_15m$time)), min(as.numeric(keep$spot_hourly$time)),
-             min(as.numeric(keep$spot_daily$date)) * 86400)
+  # Bar times in seconds; an NA time is not a bar of the window (never the window start).
+  secs <- list(`15m` = as.numeric(keep$spot_15m$time), `1h` = as.numeric(keep$spot_hourly$time),
+               `1d` = as.numeric(keep$spot_daily$date) * 86400)
+  no_time <- names(secs)[vapply(secs, function(x) all(is.na(x)), logical(1))]
+  if (length(no_time) > 0L) {
+    cli::cli_abort(c("x" = "no usable bar time in the spot table(s) of grain: {paste(no_time, collapse = ', ')}"))
+  }
+  first <- vapply(secs, min, numeric(1), na.rm = TRUE)
   start <- ceiling(max(first) / 86400) * 86400
   by_grain <- list(
-    `15m` = keep$spot_15m[as.numeric(keep$spot_15m$time) >= start, , drop = FALSE],
-    `1h` = keep$spot_hourly[as.numeric(keep$spot_hourly$time) >= start, , drop = FALSE],
-    `1d` = keep$spot_daily[as.numeric(keep$spot_daily$date) * 86400 >= start, , drop = FALSE])
+    `15m` = keep$spot_15m[which(secs[["15m"]] >= start), , drop = FALSE],
+    `1h` = keep$spot_hourly[which(secs[["1h"]] >= start), , drop = FALSE],
+    `1d` = keep$spot_daily[which(secs[["1d"]] >= start), , drop = FALSE])
   hl_q7_peg_outliers(by_grain, coins, traded_only = TRUE, max_median_dev = pairs$HL_PAIRS_NEAR)
 }
 
@@ -318,13 +326,15 @@ hl_gate_report <- function(dir, now = Sys.time(), worker_js = .gate_worker_js())
   }
   now_s <- as.numeric(now)
   # One listing boundary per venue, from its daily table (Q10, and the exclusion before Q1, Q5).
-  daily <- list(); first_traded <- list()
+  daily <- list(); first_traded <- list(); ft_why <- list()
   for (venue in c("perp", "spot")) {
     t <- paste0(venue, "_daily")
     daily[[t]] <- hl_gate_read(dir, t, .gate_cols(t))
     if (is.null(daily[[t]]$why)) {
       ft <- tryCatch(hl_q_first_traded_day(daily[[t]]$data), error = function(e) e)
-      if (!inherits(ft, "error")) first_traded[[venue]] <- ft
+      if (inherits(ft, "error")) ft_why[[venue]] <- conditionMessage(ft) else first_traded[[venue]] <- ft
+    } else {
+      ft_why[[venue]] <- daily[[t]]$why
     }
   }
   keep <- list()                         # the grains Q4 and Q7 use
@@ -342,13 +352,23 @@ hl_gate_report <- function(dir, now = Sys.time(), worker_js = .gate_worker_js())
     ft <- first_traded[[sub("_.*$", "", t)]]
     dd <- d; excl <- "pre-listing bars not excluded"
     if (is.null(ft)) {
-      not_run("Q10 pre-listing bars", t, "the daily table of this venue is unavailable")
+      not_run("Q10 pre-listing bars", t,
+              paste0("the daily table of this venue is unavailable: ",
+                     ft_why[[sub("_.*$", "", t)]] %||% "no reason recorded"))
     } else {
-      run("Q10 pre-listing bars", t, hl_q10_prelisting(d, grain, ft),
-          function(r) sprintf("%d bar(s) in %d market(s)", sum(r$per_market$n_prelisting),
-                              sum(r$per_market$n_prelisting > 0L)))
       dropped <- tryCatch(hl_q_drop_prelisting(d, grain, ft), error = function(e) e)
-      if (!inherits(dropped, "error")) { dd <- dropped; excl <- "pre-listing bars excluded" }
+      # Markets with no bar left after the drop vanish from Q1 and Q5; Q10 says how many.
+      wholly <- 0L
+      if (!inherits(dropped, "error")) {
+        dd <- dropped; excl <- "pre-listing bars excluded"
+        wholly <- length(setdiff(unique(d$coin), unique(dd$coin)))
+      } else {
+        excl <- paste0("pre-listing bars not excluded: ", conditionMessage(dropped))
+      }
+      run("Q10 pre-listing bars", t, hl_q10_prelisting(d, grain, ft),
+          function(r) paste0(sprintf("%d bar(s) in %d market(s)", sum(r$per_market$n_prelisting),
+                                     sum(r$per_market$n_prelisting > 0L)),
+                             if (wholly > 0L) sprintf(", %d market(s) wholly pre-listing", wholly) else ""))
     }
     run("Q1 gaps", t, hl_q1_gaps(dd, grain),
         function(r) sprintf("%d missing bar(s); %s", sum(r$details$n_missing), excl))

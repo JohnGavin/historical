@@ -337,13 +337,19 @@ hl_q5_stale_prices <- function(bars, grain, burnin_days = HLQ_BURNIN_DAYS,
   markets <- unique(d$market)
   x_all <- d[!is.na(d$tsec) & !duplicated(d[c("market", "tsec")]), , drop = FALSE]
   x_all <- x_all[order(x_all$tsec), , drop = FALSE]
-  x_by <- split(x_all, x_all$market)
-  for (m in markets) {
-    x <- x_by[[m]] %||% x_all[0L, , drop = FALSE]
+  # Markets are looked up by position, never by name: a list cannot be indexed by "" or NA.
+  x_by <- split(x_all, factor(match(x_all$market, markets), levels = seq_along(markets)))
+  for (k in seq_along(markets)) {
+    m <- markets[k]
+    if (is.na(m)) {
+      rows[[k]] <- hl_q_row(m, "INDETERMINATE", 0L, "market name is NA: cannot be judged")
+      next
+    }
+    x <- x_by[[k]]
     n <- nrow(x)
     span_days <- if (n > 0L) (max(x$tsec) - min(x$tsec)) / 86400 else 0
     if (span_days < burnin_days) {
-      rows[[m]] <- hl_q_row(m, "INDETERMINATE", 0L,
+      rows[[k]] <- hl_q_row(m, "INDETERMINATE", 0L,
                             sprintf("burn-in incomplete: %.0f of %d days of history", span_days, burnin_days))
       next
     }
@@ -353,7 +359,7 @@ hl_q5_stale_prices <- function(bars, grain, burnin_days = HLQ_BURNIN_DAYS,
     rid <- cumsum(!same)
     r_id <- rid[el]
     if (length(r_id) == 0L) {
-      rows[[m]] <- hl_q_row(m, "INDETERMINATE", 0L, "no bars with non-zero volume")
+      rows[[k]] <- hl_q_row(m, "INDETERMINATE", 0L, "no bars with non-zero volume")
       next
     }
     len <- as.integer(tapply(rep(1L, length(r_id)), r_id, sum))
@@ -361,18 +367,18 @@ hl_q5_stale_prices <- function(bars, grain, burnin_days = HLQ_BURNIN_DAYS,
     burn_end <- min(x$tsec) + burnin_days * 86400
     in_burn <- start < burn_end
     if (!any(in_burn)) {
-      rows[[m]] <- hl_q_row(m, "INDETERMINATE", 0L, "no runs in the burn-in window")
+      rows[[k]] <- hl_q_row(m, "INDETERMINATE", 0L, "no runs in the burn-in window")
       next
     }
     thr <- as.numeric(stats::quantile(len[in_burn], quantile, type = 1, names = FALSE))
     exceeds <- !in_burn & len > thr
     shown <- len >= 2L
     if (any(shown)) {
-      det[[m]] <- data.frame(market = m, run_start = hl_q_time_out(start[shown], grain),
+      det[[k]] <- data.frame(market = m, run_start = hl_q_time_out(start[shown], grain),
                              n_bars = len[shown], limit = thr, in_burnin = in_burn[shown],
                              exceeds = exceeds[shown], stringsAsFactors = FALSE)
     }
-    rows[[m]] <- hl_q_row(m, if (any(exceeds)) "FAIL" else "PASS", sum(exceeds),
+    rows[[k]] <- hl_q_row(m, if (any(exceeds)) "FAIL" else "PASS", sum(exceeds),
                           if (any(exceeds)) sprintf("%d run(s) longer than the market's own limit of %g bars", sum(exceeds), thr) else "",
                           limit_bars = thr)
   }
@@ -554,10 +560,10 @@ hl_q_first_traded_day <- function(daily_bars) {
   ok <- !is.na(d$tsec)
   d <- d[ok, , drop = FALSE]
   d <- d[order(d$tsec), , drop = FALSE]
-  by <- split(d, factor(d$market, levels = markets))
-  day <- vapply(markets, function(m) {
-    x <- by[[m]]
-    if (is.null(x)) return(NA_real_)
+  by <- split(d, factor(match(d$market, markets), levels = seq_along(markets)))
+  day <- vapply(seq_along(markets), function(k) {
+    x <- by[[k]]
+    if (nrow(x) == 0L) return(NA_real_)
     first <- which(x$volume_base > 0)[1]
     if (is.na(first) || anyNA(x$volume_base[seq_len(first - 1L)])) return(NA_real_)
     x$tsec[first] / 86400
@@ -578,26 +584,31 @@ hl_q_prelisting_scan <- function(bars, grain, first_traded) {
   pre <- before & d$volume_base %in% 0
   traded_before <- before & !is.na(d$volume_base) & d$volume_base > 0
   na_before <- before & is.na(d$volume_base)
-  idx <- split(seq_len(nrow(d)), factor(d$market, levels = unique(d$market)))
-  rows <- list(); det <- list(); status <- character()
-  for (m in names(idx)) {
-    i <- idx[[m]]
+  # By position, never by name (a market may be named "" or be NA); a repeated bar counts once.
+  ms <- unique(d$market)
+  idx <- split(seq_len(nrow(d)), factor(match(d$market, ms), levels = seq_along(ms)))
+  rows <- list(); det <- list(); status <- character(length(ms))
+  for (k in seq_along(ms)) {
+    m <- ms[k]
+    i <- idx[[k]]
     day <- first_traded$first_traded_day[match(m, first_traded$market)]
-    n_pre <- sum(pre[i]); n_trd <- sum(traded_before[i])
-    st <- if (n_trd > 0L) "FAIL" else if (is.na(day) || any(na_before[i])) "INDETERMINATE" else "PASS"
-    why <- if (n_trd > 0L) sprintf("%d bar(s) traded before the daily table's first traded day", n_trd)
+    n_pre <- length(unique(d$tsec[i][pre[i]])); n_trd <- sum(traded_before[i])
+    st <- if (is.na(m)) "INDETERMINATE" else if (n_trd > 0L) "FAIL" else
+      if (is.na(day) || any(na_before[i])) "INDETERMINATE" else "PASS"
+    why <- if (is.na(m)) "market name is NA: cannot be judged"
+    else if (n_trd > 0L) sprintf("%d bar(s) traded before the daily table's first traded day", n_trd)
     else if (is.na(day)) "no first traded day for this market"
     else if (any(na_before[i])) sprintf("%d bar(s) before the first traded day with NA volume", sum(na_before[i]))
     else ""
-    status[m] <- st
-    rows[[m]] <- hl_q_row(m, st, n_trd, why, n_prelisting = n_pre)
+    status[k] <- st
+    rows[[k]] <- hl_q_row(m, st, n_trd, why, n_prelisting = n_pre)
     if (n_pre > 0L) {
-      det[[m]] <- data.frame(market = m, first_bar = hl_q_time_out(min(d$tsec[i], na.rm = TRUE), grain),
+      det[[k]] <- data.frame(market = m, first_bar = hl_q_time_out(min(d$tsec[i], na.rm = TRUE), grain),
                              first_traded_day = day, n_prelisting = n_pre,
                              stringsAsFactors = FALSE)
     }
   }
-  drop <- pre & (status[d$market] %in% "PASS")
+  drop <- pre & (status[match(d$market, ms)] %in% "PASS")
   list(per_market = hl_q_bind(rows), details = hl_q_bind(det), drop = drop)
 }
 

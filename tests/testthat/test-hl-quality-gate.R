@@ -448,3 +448,74 @@ test_that("run by Rscript, the script finds the files it sources and the committ
                                             stdout = TRUE, stderr = TRUE))
   expect_null(attr(out, "status"), info = paste(out, collapse = "\n"))
 })
+
+# ── Review fixes: NA bar time in Q7, kept error reasons, wholly pre-listing note ─
+
+# Replace a function sourced into the global environment for the rest of the test.
+.replace_global <- function(name, fn, env = parent.frame()) {
+  old <- get(name, envir = globalenv())
+  assign(name, fn, envir = globalenv())
+  withr::defer(assign(name, old, envir = globalenv()), envir = env)
+}
+
+.q7_tabs <- function() {
+  tabs <- list(spot_15m = .sbars("15m", "2026-01-03 00:00", "2026-01-05 23:45"),
+               spot_hourly = .sbars("1h", "2026-01-03 00:00", "2026-01-05 23:00"),
+               spot_daily = .sbars("1d", "2026-01-01", "2026-01-05"))
+  tabs$spot_15m$high[tabs$spot_15m$time == as.POSIXct("2026-01-04 10:00", tz = "UTC")] <- 1.02
+  tabs
+}
+
+test_that("report Q7: one NA bar time does not turn every pair into 'no bars'", {
+  tabs <- .q7_tabs()
+  expect_equal(.q7_row(hl_gate_report(.spot_stage(tabs), now = .now, worker_js = .worker()))$result, "FAIL")
+  tabs$spot_15m$time[5] <- as.POSIXct(NA)
+  tabs$spot_hourly$time[3] <- as.POSIXct(NA)
+  tabs$spot_daily$date[2] <- as.Date(NA)
+  r <- hl_gate_report(.spot_stage(tabs), now = .now, worker_js = .worker())
+  q7 <- .q7_row(r)
+  expect_equal(q7$result, "FAIL")
+  expect_match(q7$note, "1 data-error day")
+  expect_match(q7$note, "1 absent")                          # PAIR2 only
+})
+
+test_that("Q7 window: a spot table with no usable bar time is NOT RUN with a reason, not 'absent'", {
+  tabs <- .q7_tabs()
+  keep <- lapply(tabs, function(d) d[intersect(c("coin", "time", "date", "high", "volume_base", "low", "close"), names(d))])
+  keep$spot_hourly$time <- as.POSIXct(rep(NA_real_, nrow(keep$spot_hourly)), tz = "UTC")
+  expect_error(hl_gate_q7(keep, .worker()), "no usable bar time")
+})
+
+test_that("report: the reason a check could not run is kept (first traded day, worker file)", {
+  .replace_global("hl_q_first_traded_day", function(...) stop("boom-first-day"))
+  r <- hl_gate_report(.fresh_stage(), now = .now, worker_js = .worker())
+  q10 <- r$counts[r$counts$check == "Q10 pre-listing bars" & r$counts$table == "perp_daily", ]
+  expect_equal(q10$result, "NOT RUN")
+  expect_match(q10$note, "boom-first-day")
+})
+
+test_that("a worker file that cannot be found keeps the paths tried, and the Q7 row shows them", {
+  .replace_global(".gate_find", function(...) stop("Cannot locate worker.js; tried: /x/y/worker.js"))
+  w <- .gate_worker_js()
+  expect_true(is.na(w))
+  expect_match(attr(w, "why"), "tried: /x/y/worker.js", fixed = TRUE)
+  r <- hl_gate_report(.fresh_stage(), now = .now, worker_js = w)
+  expect_match(.q7_row(r)$note, "tried: /x/y/worker.js", fixed = TRUE)
+})
+
+test_that("report: Q10 says how many markets were wholly pre-listing (they vanish from Q1 and Q5)", {
+  dir <- .fresh_stage()
+  dd <- arrow::read_parquet(file.path(dir, "perp_daily.parquet"))
+  z <- dd[dd$coin == "BTC", ][1, ]; z$coin <- "ZZZ"; z$date <- as.Date("2026-01-08"); z$volume_base <- 5
+  .put_stage(rbind(dd, z), dir, "perp_daily")
+  h <- arrow::read_parquet(file.path(dir, "perp_hourly.parquet"))
+  zh <- h[h$coin == "BTC", ]; zh$coin <- "ZZZ"
+  zh$time <- as.POSIXct("2026-01-02 00:00", tz = "UTC") + (seq_len(nrow(zh)) - 1) * 3600
+  zh$volume_base <- 0
+  .put_stage(rbind(h, zh), dir, "perp_hourly")
+  r <- hl_gate_report(dir, now = .now)
+  q10 <- r$counts[r$counts$check == "Q10 pre-listing bars" & r$counts$table == "perp_hourly", ]
+  expect_match(q10$note, "4 bar(s) in 1 market(s), 1 market(s) wholly pre-listing", fixed = TRUE)
+  q10b <- r$counts[r$counts$check == "Q10 pre-listing bars" & r$counts$table == "perp_daily", ]
+  expect_no_match(q10b$note, "wholly")
+})
