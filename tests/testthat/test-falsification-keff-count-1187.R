@@ -23,8 +23,11 @@ test_that("the results table k_eff comes from K_eff_strat", {
 })
 
 test_that("fals_keff computes K_eff_strat from the matrix hd_keff_frob built", {
-  src <- plan_src("plan_falsification.R")
-  expect_match(src, "hd_strat_keff_vertox\\(out\\$sigma", fixed = FALSE)
+  # The body of fals_keff moved into fals_keff_compute() (#1198); the target
+  # must call it, and the function must take the count from the matrix
+  # hd_keff_frob built.
+  expect_match(plan_src("plan_falsification.R"), "fals_keff_compute\\(")
+  expect_match(plan_src("falsification_keff.R"), "hd_strat_keff_vertox\\(out\\$sigma", fixed = FALSE)
 })
 
 test_that("the upper-bound figure on the falsification page uses K_eff_strat", {

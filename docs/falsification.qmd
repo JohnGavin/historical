@@ -388,11 +388,11 @@ Testing 6 strategies inflates Type I error. The chance that *at least one* strat
 
 **<abbr title="Effective number of tests: the number of independent strategies whose expected largest squared z-score equals that of the strategies tested (found by simulation from their correlation matrix)">K_eff_strat</abbr> (effective number of tests):**
 
-K_eff_strat is the number K of independent tests whose expected largest squared z-score equals that of the 6 strategies tested, given their pairwise correlation matrix (found by simulation, assuming jointly normal test statistics). It measures how many *truly independent* tests the strategies are worth:
+K_eff_strat is the number K of independent tests whose expected largest squared z-score equals that of the 6 strategies tested, given their pairwise correlation matrix (found by simulation, assuming jointly normal test statistics). The correlation is of monthly returns over the months in which every strategy has a value (the daily series are compounded to months first), as a stand-in for the correlation of test statistics that are each computed on their own sample, so the count is approximate; the caption of the table above gives the number of months. It measures how many *truly independent* tests the strategies are worth:
 
 - K_eff_strat = K: All strategies are uncorrelated (worst case for multiple testing)
 - K_eff_strat = 1: All strategies are perfectly correlated (just one independent bet)
-- K_eff_strat between 1 and K: Some independent structure. Adding a copy of a strategy never changes it, and adding a new strategy never lowers it.
+- K_eff_strat between 1 and K: Some independent structure. Adding a copy of a strategy leaves it unchanged, and adding a new strategy does not lower it, up to solver tolerance and simulation error (a copy is not neutral when the count is capped at the number of strategies).
 
 **K_eff_frob (concentration, not a number of tests):** K² / ||Σ||²_F, the spectral participation ratio of the correlation matrix. It describes how concentrated the correlation structure is, but it falls when a copy of a strategy is added (two independent strategies give 2, the same two plus a copy of one give 1.8), so it is not used to count tests.
 
