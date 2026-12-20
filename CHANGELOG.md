@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-20 (Kalshi release distributions, Step 1: parser, weekly derived table, reports, #1215)
+
+### Completed
+- `packages/historicaldata/R/kalshi.R` (version 0.4.0, new exports `hd_kalshi_*`): paced httr2 fetch helpers
+  for both Kalshi endpoint sets, parsers that abort on an unknown ticker prefix or field, the distribution
+  builder (CDF monotone outward from the mode; mean, `s`, modal probability, `s` from 5-95 cent strikes),
+  the per-event row with quality columns and a usable flag, and the gate, calibration and power reports.
+- `scripts/kalshi_events.R` and `.github/workflows/kalshi-events.yml`: weekly, append-only, guarded
+  publication of derived per-event rows to Hugging Face (`kalshi_events.parquet`); raw prices are never
+  stored. Replaces `scripts/fetch_kalshi.R` and the `kalshi` source of `data-poll.yml`.
+- `R/plan_kalshi.R`: the live-API targets are gone; targets read the stored table and build the gate,
+  calibration and power reports and the Step 2 decision.
+
+### Owner action
+- After merge: dispatch `kalshi-events` once with `first_run` on, then run `scripts/build.sh` in the main
+  checkout (the plan targets changed and a `packages/*/R` change needs Step 2c).
+
 ## 2026-12-19 (Hyperliquid 5-minute collector: stagger, longer retries, coverage reported, #1113)
 
 ### Completed
