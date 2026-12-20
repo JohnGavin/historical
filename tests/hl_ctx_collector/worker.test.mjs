@@ -27,23 +27,46 @@ const MAIN = Buffer.concat([XYZ, Buffer.from("\n  é中 \n")]);
 const SCHEDULED = Date.parse("2026-11-22T12:05:00Z");
 const event = { scheduledTime: SCHEDULED, cron: "*/5 * * * *" };
 
-// A fetch stub. `routes(body)` returns {status, body} or throws. Records every call
-// and the peak number of simultaneous requests.
+// The Worker's retry deadline is measured from the slot (scheduledTime + 200 s), so every test
+// pins the clock near SCHEDULED: `Date.now()` is SCHEDULED + `clock.offset` + the real time that
+// has passed since the pin. A test moves time on by raising `clock.offset`. Without the pin the
+// real clock (weeks later than SCHEDULED) would put every run past its deadline.
+const realNow = Date.now;
+const clock = { offset: 0, t0: realNow() };
+function pinClock(offset = 0) {
+  clock.offset = offset;
+  clock.t0 = realNow();
+  Date.now = () => SCHEDULED + clock.offset + (realNow() - clock.t0);
+}
+
+// A fetch stub. `routes(body)` returns {status, body}, {hang: true} (a request that never
+// answers until its abort signal fires) or throws. Records every call, the start time of each,
+// every abort signal and the peak number of simultaneous requests.
 function stubFetch(routes) {
+  pinClock(0);
   const calls = [];
   let live = 0;
-  const state = { calls, peak: 0 };
+  const state = { calls, peak: 0, starts: [], signals: [] };
   globalThis.fetch = async (url, init) => {
     assert.equal(url, "https://api.hyperliquid.xyz/info");
     assert.equal(init.method, "POST");
     const body = JSON.parse(init.body);
     calls.push(body);
+    state.starts.push(realNow());
+    state.signals.push(init.signal);
     live += 1;
     state.peak = Math.max(state.peak, live);
-    await new Promise((r) => setTimeout(r, 2));
-    live -= 1;
-    const r = routes(body);
-    return { status: r.status, arrayBuffer: async () => new Uint8Array(r.body).buffer.slice(0) };
+    try {
+      await new Promise((r) => setTimeout(r, 2));
+      const r = routes(body);
+      if (r.hang) {
+        if (!init.signal) throw new Error("a hung request needs an abort signal");
+        await new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason)));
+      }
+      return { status: r.status, arrayBuffer: async () => new Uint8Array(r.body).buffer.slice(0) };
+    } finally {
+      live -= 1;
+    }
   };
   return state;
 }
@@ -51,7 +74,8 @@ function stubFetch(routes) {
 // A KV stub. `puts` holds only the slot documents (keys under ctx/); `ops` counts every KV
 // call (each is a subrequest); `store` holds the other keys (the stored exchange list).
 // `seed` pre-loads the stored list; the waits are 0 so tests do not sleep (HL_RETRY_WAIT_MS
-// before the perpDexs retry, HL_BACKOFF_MS before the exchange retry pass).
+// before the perpDexs retry, HL_STAGGER_MS between exchange requests, HL_RETRY_SCHEDULE_MS the
+// waits before retry passes 2, 3 and 4).
 function stubKv(seed) {
   const puts = [];
   const store = new Map();
@@ -59,7 +83,8 @@ function stubKv(seed) {
   if (seed !== undefined) store.set("meta/perpdexs", seed);
   state.env = {
     HL_RETRY_WAIT_MS: 0,
-    HL_BACKOFF_MS: 0,
+    HL_STAGGER_MS: 0,
+    HL_RETRY_SCHEDULE_MS: "0,0,0",
     HL_CTX: {
       put: async (key, value, opts) => {
         state.ops += 1;
@@ -113,15 +138,14 @@ test("the exchange list comes from perpDexs: core exchange without dex, the othe
   assert.equal(header.truncated, false);
 });
 
-test("the key and slot come from the scheduled time, not the clock; 10-day expiry", async () => {
+test("the key and slot ignore the clock; 10-day expiry (the retry deadline does not: see the deadline tests)", async () => {
   stubFetch(standard);
   const kv = stubKv();
-  const realNow = Date.now;
   Date.now = () => Date.parse("2031-01-01T00:00:00Z"); // the run-time clock must not matter
   try {
     await worker.scheduled(event, kv.env, {});
   } finally {
-    Date.now = realNow;
+    pinClock(0);
   }
   assert.equal(kv.puts.length, 1);
   assert.equal(kv.puts[0].key, "ctx/2026-11-22/1205");
@@ -207,7 +231,7 @@ test("a perpDexs failure with no stored list writes a header-only marker after o
   }
 });
 
-test("more than 22 exchanges: the first 22 are polled, truncated is recorded, at most 6 at once, 50 subrequests held", async () => {
+test("more than 22 exchanges: the first 22 are polled one at a time in list order, truncated is recorded, 50 subrequests held", async () => {
   const names = Array.from({ length: 60 }, (_, i) => (i === 0 ? null : { name: "d" + i }));
   const f = stubFetch((b) =>
     b.type === "perpDexs" ? { status: 200, body: Buffer.from(JSON.stringify(names)) } : { status: 200, body: XYZ },
@@ -216,7 +240,12 @@ test("more than 22 exchanges: the first 22 are polled, truncated is recorded, at
   await worker.scheduled(event, kv.env, {});
   assert.equal(f.calls.length, 1 + 22);
   assert.ok(f.calls.length + kv.ops <= 50, `subrequests ${f.calls.length + kv.ops} (fetches + KV calls)`);
-  assert.ok(f.peak <= 6, "peak concurrency " + f.peak);
+  assert.equal(f.peak, 1, "no two requests in flight at once");
+  assert.deepEqual(
+    f.calls.slice(1).map((c) => c.dex ?? ""),
+    ["", ...Array.from({ length: 21 }, (_, i) => "d" + (i + 1))],
+    "fetch order is list order",
+  );
   const { header } = unframe(kv.puts[0].value);
   assert.equal(header.replies.length, 22);
   assert.equal(header.truncated, true);
@@ -224,20 +253,149 @@ test("more than 22 exchanges: the first 22 are polled, truncated is recorded, at
   assert.equal(header.replies[21].dex, "d21");
 });
 
-// The worst case a run can reach, counted from the Worker's own behaviour: perpDexs fails
-// and is retried (2), the stored list is read (1), every exchange fails once and is retried
-// (2n), the slot is written (1). The 60-exchange list makes n the cap, so this reads the cap
-// off the real code path; a larger MAX_EXCHANGES makes the number below exceed 49.
-test("worst case (perpDexs twice, every exchange twice) stays at or under 49 subrequests", async () => {
-  const names = Array.from({ length: 60 }, (_, i) => (i === 0 ? "" : "d" + i));
-  const f = stubFetch(() => ({ status: 429, body: Buffer.from("slow down") }));
+// Split the exchange requests of a run into passes: a pass starts when a dex is asked that
+// the previous request was not before it (the list order restarts), so the passes of an
+// always-failing run are runs of the same first-pass order. The Worker retries the failed
+// requests in list order, so a new pass begins whenever the index does not increase.
+function passSizes(calls, order) {
+  const sizes = [];
+  let last = -1;
+  for (const c of calls.filter((x) => x.type === "metaAndAssetCtxs")) {
+    const at = order.indexOf(c.dex ?? "");
+    if (at <= last || sizes.length === 0) sizes.push(0);
+    sizes[sizes.length - 1] += 1;
+    last = at;
+  }
+  return sizes;
+}
+
+// Worst case, counted from the Worker's own behaviour: perpDexs fails and is retried (2), the
+// stored list is read (1), the slot is written (1), and every pass over the exchanges spends one
+// subrequest per request. 11 exchanges all failing run four full passes: 2 + 1 + 44 + 1 = 48.
+test("11 exchanges, every request failing: four passes of 11, 48 subrequests", async () => {
+  const names = Array.from({ length: 11 }, (_, i) => (i === 0 ? "" : "d" + i));
+  const f = stubFetch((b) => (b.type === "perpDexs" ? { status: 500, body: Buffer.from("x") } : { status: 429, body: Buffer.from("slow down") }));
   const kv = stubKv(JSON.stringify(names));
   await worker.scheduled(event, kv.env, {});
-  const total = f.calls.length + kv.ops;
-  const n = f.calls.filter((c) => c.type === "metaAndAssetCtxs").length / 2;
-  assert.equal(f.calls.filter((c) => c.type === "perpDexs").length, 2);
-  assert.equal(total, 2 + 1 + 2 * n + 1, "the count matches the formula");
-  assert.ok(total <= 49, `worst case ${total} subrequests`);
+  assert.deepEqual(passSizes(f.calls, names), [11, 11, 11, 11]);
+  assert.equal(f.calls.length + kv.ops, 2 + 1 + 44 + 1);
+  assert.ok(f.calls.length + kv.ops <= 49);
+});
+
+// 22 exchanges (the cap) all failing: the budget (49 including the slot write) shrinks the
+// later passes instead of breaking the limit: 2 + 1 + 22 + 22 + 1 + 1 = 49.
+test("22 exchanges, every request failing: passes of 22, 22 and 1, exactly 49 subrequests", async () => {
+  const names = Array.from({ length: 60 }, (_, i) => (i === 0 ? "" : "d" + i));
+  const f = stubFetch((b) => (b.type === "perpDexs" ? { status: 500, body: Buffer.from("x") } : { status: 429, body: Buffer.from("slow down") }));
+  const kv = stubKv(JSON.stringify(names));
+  await worker.scheduled(event, kv.env, {});
+  assert.deepEqual(passSizes(f.calls, names.slice(0, 22)), [22, 22, 1]);
+  assert.equal(f.calls.length + kv.ops, 49);
+  const { header } = unframe(kv.puts[0].value);
+  assert.equal(header.replies.length, 22);
+  assert.ok(header.replies.every((r) => typeof r.status === "number" && r.ok === false));
+});
+
+test("with a real stagger, consecutive exchange requests start at least STAGGER_MS apart", async () => {
+  const names = ["", "xyz", "flx"];
+  const f = stubFetch(standard);
+  const kv = stubKv(JSON.stringify(names));
+  kv.env.HL_STAGGER_MS = 40;
+  await worker.scheduled(event, kv.env, {});
+  const starts = f.starts.slice(f.calls.findIndex((c) => c.type === "metaAndAssetCtxs"));
+  assert.equal(starts.length, 3);
+  for (let i = 1; i < starts.length; i += 1) {
+    assert.ok(starts[i] - starts[i - 1] >= 40, `gap ${starts[i] - starts[i - 1]} ms between request ${i - 1} and ${i}`);
+  }
+});
+
+test("exchange requests never overlap: peak concurrency is 1 over a whole run with retries", async () => {
+  const f = stubFetch((b) => (b.dex === "xyz" ? { status: 429, body: Buffer.from("slow down") } : standard(b)));
+  const kv = stubKv();
+  await worker.scheduled(event, kv.env, {});
+  assert.equal(f.peak, 1);
+});
+
+test("a request that fails twice and succeeds on the third pass: the slot is full, only failed requests repeat", async () => {
+  let n = 0;
+  const names = ["", "xyz", "flx"];
+  const f = stubFetch((b) => {
+    if (b.dex === "xyz" && (n += 1) <= 2) return { status: 429, body: Buffer.from("slow down") };
+    return standard(b);
+  });
+  const kv = stubKv(JSON.stringify(names));
+  await worker.scheduled(event, kv.env, {});
+  assert.deepEqual(passSizes(f.calls, names), [3, 1, 1]);
+  assert.equal(f.calls.filter((c) => c.dex === "xyz").length, 3);
+  assert.equal(f.calls.filter((c) => c.dex === "flx").length, 1);
+  const { header, bodies } = unframe(kv.puts[0].value);
+  assert.deepEqual(header.replies.map((r) => [r.dex, r.status, r.ok]), [["", 200, true], ["xyz", 200, true], ["flx", 200, true]]);
+  assert.ok(bodies[1].equals(XYZ));
+});
+
+test("the deadline: a clock already past slot + 200 s runs the first pass only, and the slot is still written", async () => {
+  const f = stubFetch(() => ({ status: 429, body: Buffer.from("slow down") }));
+  const kv = stubKv(JSON.stringify(["", "xyz", "flx"]));
+  pinClock(199000);
+  await worker.scheduled(event, kv.env, {});
+  assert.equal(f.calls.filter((c) => c.type === "metaAndAssetCtxs").length, 3, "the first pass only");
+  assert.equal(kv.puts.length, 1);
+  const { header } = unframe(kv.puts[0].value);
+  assert.deepEqual(header.replies.map((r) => [r.dex, r.status, r.ok]), [["", 429, false], ["xyz", 429, false], ["flx", 429, false]]);
+});
+
+test("the deadline stops the passes part-way: slow requests leave room for three passes, not four", async () => {
+  // Each exchange request moves the fake clock on by 25 s: pass 1 ends at 75 s, pass 2 at 150 s,
+  // pass 3 may start (150 s + the 2 s pass estimate is inside 200 s) and ends at 225 s, pass 4 may not.
+  const f = stubFetch((b) => {
+    if (b.type === "metaAndAssetCtxs") clock.offset += 25000;
+    return { status: 429, body: Buffer.from("slow down") };
+  });
+  const names = ["", "xyz", "flx"];
+  const kv = stubKv(JSON.stringify(names));
+  await worker.scheduled(event, kv.env, {});
+  assert.deepEqual(passSizes(f.calls, names), [3, 3, 3]);
+  assert.equal(kv.puts.length, 1);
+});
+
+test("a clock past the deadline gets no retry pass (the key and slot still come from the event)", async () => {
+  const f = stubFetch((b) => (b.dex === "xyz" ? { status: 429, body: Buffer.from("slow down") } : standard(b)));
+  const kv = stubKv();
+  Date.now = () => Date.parse("2031-01-01T00:00:00Z");
+  try {
+    await worker.scheduled(event, kv.env, {});
+  } finally {
+    pinClock(0);
+  }
+  assert.equal(f.calls.filter((c) => c.dex === "xyz").length, 1);
+  assert.equal(kv.puts[0].key, "ctx/2026-11-22/1205");
+});
+
+test("a request that never answers is abandoned at its timeout: status 0 (a number), ok:false, the frame is still written", async () => {
+  const f = stubFetch((b) => (b.dex === "xyz" ? { hang: true } : standard(b)));
+  const kv = stubKv();
+  kv.env.HL_FETCH_TIMEOUT_MS = 30;
+  await worker.scheduled(event, kv.env, {});
+  assert.ok(f.signals.every((s) => s instanceof AbortSignal), "every request carries an abort signal");
+  assert.equal(kv.puts.length, 1);
+  const { header, bodies } = unframe(kv.puts[0].value);
+  assert.ok(header.replies.every((r) => typeof r.status === "number"), "every status is a number");
+  assert.deepEqual(header.replies.map((r) => [r.dex, r.status, r.ok]), [["", 200, true], ["xyz", 0, false], ["flx", 200, true]]);
+  assert.equal(bodies[1].length, 0);
+  assert.equal(f.calls.filter((c) => c.dex === "xyz").length, 4, "asked on every pass, abandoned each time");
+});
+
+test("a perpDexs request that never answers is abandoned too, and the stored list is used", async () => {
+  const f = stubFetch((b) => (b.type === "perpDexs" ? { hang: true } : standard(b)));
+  const kv = stubKv(JSON.stringify(["", "xyz", "flx"]));
+  kv.env.HL_FETCH_TIMEOUT_MS = 30;
+  await worker.scheduled(event, kv.env, {});
+  assert.ok(f.signals.every((s) => s instanceof AbortSignal), "every request carries an abort signal");
+  const { header } = unframe(kv.puts[0].value);
+  assert.equal(header.perp_dexs.source, "cached");
+  assert.equal(header.perp_dexs.status, 0);
+  assert.equal(typeof header.perp_dexs.status, "number");
+  assert.equal(header.replies.length, 3);
 });
 
 test("one exchange 429 then 200: the retry pass fills it in, only that request is repeated", async () => {
@@ -272,7 +430,7 @@ test("everything 429, then 200 after the backoff: the slot is written with ok re
     return standard(b);
   });
   const kv = stubKv(JSON.stringify(["", "xyz", "flx"]));
-  kv.env.HL_BACKOFF_MS = 60;
+  kv.env.HL_RETRY_SCHEDULE_MS = "60,0,0";
   await worker.scheduled(event, kv.env, {});
   assert.equal(phase, 1);
   assert.equal(kv.puts.length, 1);
@@ -282,12 +440,12 @@ test("everything 429, then 200 after the backoff: the slot is written with ok re
   assert.ok(stamps[3] - stamps[2] >= 50, `retry pass started ${stamps[3] - stamps[2]} ms after the first pass ended`);
 });
 
-test("everything 429 twice: the slot is written as failed, nothing throws, each exchange asked exactly twice", async () => {
+test("everything 429 on every pass: the slot is written as failed, nothing throws, each exchange asked exactly four times", async () => {
   const f = stubFetch((b) => ({ status: 429, body: Buffer.from("slow down") }));
   const kv = stubKv(JSON.stringify(["", "xyz", "flx"]));
   await worker.scheduled(event, kv.env, {});
   assert.equal(kv.puts.length, 1);
-  assert.equal(f.calls.filter((c) => c.type === "metaAndAssetCtxs").length, 6);
+  assert.equal(f.calls.filter((c) => c.type === "metaAndAssetCtxs").length, 12);
   const { header } = unframe(kv.puts[0].value);
   assert.deepEqual(header.replies.map((r) => [r.dex, r.status, r.ok, r.bytes]), [["", 429, false, 0], ["xyz", 429, false, 0], ["flx", 429, false, 0]]);
 });

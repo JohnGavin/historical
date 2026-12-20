@@ -2,9 +2,12 @@ name: Hyperliquid order-book drain
 
 # Copy the order-book snapshots that the Cloudflare Worker keeps in D1 into the public Hugging
 # Face dataset, then delete from D1 only what Hugging Face provably holds (#1103, Worker 2).
-# The cron asks for a run every 3 hours, but GitHub starts it about twice a day (measured
-# 1-15 December 2026: median gap 14.7 h, longest 26.2 h; #1186). cloudflare-workers.yml fails
-# when nothing has been published for too long (scripts/check_hl_drain_staleness.sh).
+# The cron asks for every 3 hours; GitHub's scheduler starts it late, from a few hours to about
+# a day apart (measured: 1-15 December 2026 median gap 14.7 h, longest 26.2 h; 16-19 December
+# 2026: 13 scheduled runs, gaps 4.4-11.4 h; #1186). A late start loses nothing: the drain
+# catches up on everything in D1 (D1 keeps the rows until they are published; the alert fires
+# at 300 MB). cloudflare-workers.yml fails when nothing has been published for too long
+# (scripts/check_hl_drain_staleness.sh).
 #   cloudflare/hl-book-collector/    the Worker (cron every 5 minutes, runs on Cloudflare, not here)
 #   scripts/drain_hl_l2book_d1.R     --mode=stage: D1 -> staging folder (per-day existence by
 #                                    folder listing, merge guard; deletes nothing)
@@ -17,8 +20,7 @@ name: Hyperliquid order-book drain
 #                                    commit; it deletes only rows older than 48 h that Hugging
 #                                    Face holds. It uses the same account id and token (the
 #                                    database is looked up by name).
-# A late start loses nothing (D1 keeps the rows until they are published; the alert fires at
-# 300 MB). Not configured (a secret missing) is exit 3 and the job FAILS: silence is never green.
+# Not configured (a secret missing) is exit 3 and the job FAILS: silence is never green.
 #
 # Secrets: HF_TOKEN (write access to the dataset; only the upload step sees it),
 # CF_D1_ACCOUNT_ID (the book collector's own Cloudflare account; the steps pass it to the R script as CF_ACCOUNT_ID), CF_D1_DATABASE_ID, CF_D1_API_TOKEN (Account, D1, Edit; stage and ack steps).

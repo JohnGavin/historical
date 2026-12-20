@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-19 (Hyperliquid 5-minute collector: stagger, longer retries, coverage reported, #1113)
+
+### Completed
+- `cloudflare/hl-ctx-collector/worker.js`: exchange requests go out one at a time, 1 s apart (a slot's
+  replies now span about 11 s, not under 1 s); failed requests are retried after 15, 40 and 75 s inside
+  slot + 200 s and a 49-subrequest budget; a request with no answer in 10 s is recorded as status 0.
+- `.github/workflows/hl-ctx-drain.yml`: a coverage FAIL is reported (warning and step summary), not red;
+  an undecided coverage check (exit 3, or any undecided day, read from the new `COVERAGE_UNDECIDED_DAYS=<n>`
+  line of `scripts/check_hl_ctx_coverage.R`) stays red.
+
+### Owner action
+- Merge deploys the Worker. Measure 7 post-deploy days against the thresholds in the PR before any
+  further change; the 99% bar is unchanged.
+
 ## 2026-12-12 (paired Sharpe-difference test, #991)
 
 ### Completed

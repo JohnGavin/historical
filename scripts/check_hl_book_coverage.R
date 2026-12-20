@@ -13,7 +13,8 @@
 # GATE (exit 1): only the last HL_BKCOV_HOURS (6) complete UTC hours that should already be on
 # Hugging Face: an hour counts once HL_BKCOV_DRAIN_LAG_HOURS (4) hours have passed since it
 # ended. That holds because hl-book-drain.yml runs this right after its own drain, which takes
-# every run in D1. GitHub starts that workflow only about twice a day, so run by hand between
+# every run in D1. GitHub's scheduler starts that workflow late (cadence: header of
+# .github/workflows/hl-book-drain.yml), so run by hand between
 # drains it can FAIL hours that are simply not drained yet. An hour passes with at least half of its expected runs
 # that held at least one parsed reply (`n_ok` > 0: a run whose replies all failed is a missed
 # run). An hour with no ledger row at all is the empty-hour fault this check exists for. An hour
