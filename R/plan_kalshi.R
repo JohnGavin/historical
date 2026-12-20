@@ -10,8 +10,11 @@
 #
 # Step 1 ends with three reports that decide whether Step 2 (the pooled test of "s predicts the
 # size of the release-day move") may run. They feed no trading gate:
-#   kalshi_gate         per release type: at least 20 distinct s values (rounded to 0.01) and no
-#                       value shared by more than 25% of events; a failing type drops out
+#   kalshi_gate         per release type, both results shown. Original: at least 20 distinct s
+#                       values (rounded to 0.01) and no value shared by more than 25% of events.
+#                       Revised (Revision 1, the one that decides): no value shared by more than
+#                       25% of events, and at most 25% of events with 8 priors tie the prior
+#                       median of s. A type failing the revised gate drops out
 #   kalshi_calibration  Brier score and recalibration slope per type, event-clustered intervals
 #   kalshi_power        usable event days after the gate and the 8-prior rule, the smallest
 #                       detectable correlation, and the minimum-N rule (80 event days)
@@ -32,7 +35,7 @@ plan_kalshi <- function() {
     # ── Parameters: the pre-registered thresholds of #1215 ────────────────
     targets::tar_target(kalshi_params, {
       list(
-        min_distinct  = 20L,   # distinct values of s, rounded to `digits`
+        min_distinct  = 20L,   # original gate only (dropped by Revision 1): distinct values of s
         max_share     = 0.25,  # largest share of events at one value of s
         digits        = 2L,    # 0.01 of the series' unit
         min_event_days = 80L,  # below this Step 2 does not run
@@ -52,7 +55,8 @@ plan_kalshi <- function() {
       hd_kalshi_gate(kalshi_events,
                      min_distinct = kalshi_params$min_distinct,
                      max_share = kalshi_params$max_share,
-                     digits = kalshi_params$digits)
+                     digits = kalshi_params$digits,
+                     prior_min = kalshi_params$prior_min)
     }),
 
     # ── Calibration at the snapshot, per type ─────────────────────────────

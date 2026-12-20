@@ -255,6 +255,14 @@
       Error in `.kalshi_paged()`:
       x Test pages: more than 3 pages; stopping rather than looping.
 
+# the prior median is the lower middle value, rounded, from strictly earlier dates
+
+    Code
+      hd_kalshi_prior_median(c(1, NA))
+    Condition
+      Error in `hd_kalshi_prior_median()`:
+      x `s` must be numeric without `NA`, and `date` the same length without `NA`.
+
 # calibration says why it has no interval
 
     Code

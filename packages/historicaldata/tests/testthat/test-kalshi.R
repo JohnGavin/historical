@@ -478,18 +478,85 @@ mk_events <- function(type, s, usable = TRUE, start = as.Date("2023-01-01"), by 
   tibble::tibble(type = type, s = s, usable = usable, release_date = start + by * (seq_len(n) - 1L))
 }
 
-test_that("the gate needs 20 distinct values and no value above 25 percent", {
+test_that("the prior median is the lower middle value, rounded, from strictly earlier dates", {
+  # s in order 5,1,3,2,4,9 with prior_min 2. Priors: none, {5}, {1,5} -> 1, {1,3,5} -> 3,
+  # {1,2,3,5} -> the LOWER middle value 2 (not 2.5), {1,2,3,4,5} -> 3.
+  expect_equal(hd_kalshi_prior_median(c(5, 1, 3, 2, 4, 9), prior_min = 2L), c(NA, NA, 1, 3, 2, 3))
+  # a median is always an observed value, so an event can tie it
+  expect_true(hd_kalshi_prior_median(c(1, 2, 3, 4, 2), prior_min = 4L)[5] %in% c(1, 2, 3, 4))
+  # input order does not matter, only the dates do
+  d <- as.Date("2024-01-01") + c(4, 0, 2, 1, 3)
+  expect_equal(hd_kalshi_prior_median(c(9, 1, 3, 2, 4), d, prior_min = 2L), c(2, NA, 1, NA, 2))
+  # rounding to 0.01 comes first: 0.101 and 0.104 are the same value
+  expect_equal(hd_kalshi_prior_median(c(0.101, 0.104, 0.5), prior_min = 2L)[3], 0.1)
+  # the default needs 8 priors
+  expect_true(all(is.na(hd_kalshi_prior_median(1:8 / 10)))) # event 8 has 7 priors
+  expect_false(is.na(hd_kalshi_prior_median(1:9 / 10)[9]))
+  # events on the same date are not priors of each other
+  expect_equal(hd_kalshi_prior_median(c(1, 2, 3), rep(as.Date("2024-01-01"), 3), prior_min = 1L), rep(NA_real_, 3))
+  expect_snapshot(error = TRUE, hd_kalshi_prior_median(c(1, NA)))
+})
+
+test_that("the gate reports the original and the revised result side by side", {
   ok <- mk_events("cpi", seq(0.1, 3, length.out = 40))
   stuck <- mk_events("fed", c(rep(0.05, 12), seq(0.1, 3, length.out = 28)))
   few <- mk_events("gdp", rep(c(0.5, 0.6, 0.7), length.out = 22))
   none <- mk_events("unemployment", c(0.1, 0.2), usable = FALSE)
   g <- hd_kalshi_gate(dplyr::bind_rows(ok, stuck, few, none))
+  expect_equal(names(g), c("type", "n_usable", "n_distinct", "max_share", "orig_pass", "n_with_priors",
+                           "median_tie_share", "pass", "reason"))
   expect_equal(g$type, c("cpi", "fed", "gdp", "unemployment"))
+  expect_equal(g$orig_pass, c(TRUE, FALSE, FALSE, FALSE))
   expect_equal(g$pass, c(TRUE, FALSE, FALSE, FALSE))
   expect_match(g$reason[2], "one value holds 30%")
-  expect_match(g$reason[3], "3 distinct values")
+  expect_match(g$reason[3], "one value holds 36%")
   expect_equal(g$reason[4], "no usable events")
   expect_equal(g$n_distinct[1], 40L)
+  expect_equal(g$n_with_priors[1], 32L)      # 40 events, the first 8 are only history
+  expect_equal(g$median_tie_share[1], 0)     # strictly rising s never equals an earlier median
+})
+
+test_that("a type can fail the original gate on the distinct count and pass the revised one", {
+  # 12 distinct values in a scrambled order: the count (12) is below 20, but no value is common
+  # and few events tie the prior median. This is the shape of the real Step 1 result.
+  set.seed(1217)
+  s <- sample(rep(seq(0.1, 1.2, by = 0.1), length.out = 48))
+  g <- hd_kalshi_gate(mk_events("cpi", s))
+  expect_equal(g$n_distinct, 12L)
+  expect_false(g$orig_pass)
+  expect_true(g$max_share <= 0.25)
+  expect_true(g$median_tie_share <= 0.25)
+  expect_true(g$pass)
+  expect_equal(g$reason, "")
+})
+
+test_that("a type can pass condition (a) and fail condition (b), the prior-median ties", {
+  # 8 history events 0.1..0.8 (prior median 0.4), then nine events at exactly 0.4 (each ties the
+  # median), then 23 distinct values above 0.8. Value 0.4 holds 10 of 40 events = 25%: (a) passes
+  # (the limit is "more than 25%"). Of the 32 events with 8 priors, 9 tie the median = 28%: (b) fails.
+  s <- c(1:8 / 10, rep(0.4, 9), 1 + 0.1 * (0:22))
+  ev <- mk_events("cpi", s)
+  g <- hd_kalshi_gate(ev)
+  expect_equal(g$n_usable, 40L)
+  expect_equal(g$max_share, 0.25)
+  expect_equal(g$n_with_priors, 32L)
+  expect_equal(g$median_tie_share, 9 / 32)
+  expect_false(g$pass)
+  expect_match(g$reason, "28% of events tie the prior median")
+  expect_false(grepl("one value holds", g$reason))   # (a) did not fire
+  # the same data without the nine ties passes both
+  clean <- hd_kalshi_gate(mk_events("cpi", c(1:8 / 10, 1 + 0.1 * (0:31))))
+  expect_true(clean$pass)
+})
+
+test_that("a type with 8 or fewer usable events cannot be tested on the prior median", {
+  g <- hd_kalshi_gate(mk_events("gdp", seq(0.1, 0.8, by = 0.1)))
+  expect_equal(g$n_with_priors, 0L)
+  expect_true(is.na(g$median_tie_share))
+  expect_false(g$pass)
+  expect_match(g$reason, "no event has 8 prior usable events")
+  # the GDP case of the real run: 17 usable events leave 9 with 8 priors
+  expect_equal(hd_kalshi_gate(mk_events("gdp", seq(0.1, 1.7, by = 0.1)))$n_with_priors, 9L)
 })
 
 test_that("the gate rounds s to 0.01 before counting values", {

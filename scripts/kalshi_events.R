@@ -258,7 +258,8 @@ ke_report <- function(df) {
     print(as.data.frame(sort(table(reasons), decreasing = TRUE), responseName = "events"), row.names = FALSE)
   }
   gate <- hd_kalshi_gate(ev)
-  cat("\nGate on s (>= 20 distinct values at 0.01, no value above 25%):\n")
+  cat("\nGate on s (orig_pass: >= 20 distinct values at 0.01 and no value above 25%;",
+      "pass = revised: no value above 25% and <= 25% of events with 8 priors tie the prior median):\n")
   print(as.data.frame(gate), row.names = FALSE)
   cat("\nCalibration at the snapshot (usable events; slope 1 = calibrated):\n")
   print(as.data.frame(hd_kalshi_calibration(ev)), row.names = FALSE)

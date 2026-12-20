@@ -810,37 +810,94 @@ hd_kalshi_events_read <- function(path = NULL) {
   }
 }
 
-#' Per-type gate on the raw measure s
+#' Prior median of s for each event, over earlier events of the same series
 #'
-#' A release type passes only when, among its usable events, `s` rounded to
-#' `digits` takes at least `min_distinct` distinct values and no single value
-#' is shared by more than `max_share` of the events. A type that fails drops
-#' out before Step 2.
+#' For each element, the median of the values with a strictly earlier date,
+#' after rounding every value to `digits`. For an even number of priors the
+#' median is the LOWER of the two middle values, so it is always an observed
+#' value and "equal to the median" is well defined. An element with fewer than
+#' `prior_min` priors gets `NA`. Used by [hd_kalshi_gate()] and by Step 2 (the
+#' "above the prior median" rule), so both read one definition.
 #'
-#' @param events Tibble of events (columns `type`, `usable`, `s`).
-#' @param min_distinct Minimum distinct rounded values. Default 20.
-#' @param max_share Maximum share of events at one rounded value. Default 0.25.
-#' @param digits Rounding digits of `s` (0.01 of the series unit). Default 2.
-#' @return A tibble, one row per type present in `events`: `type`, `n_usable`,
-#'   `n_distinct`, `max_share`, `pass`, `reason`.
+#' @param s Numeric values of one series (one release type), any order. `NA` are
+#'   an error: drop unusable events first.
+#' @param date Dates, same length as `s`; priors are the elements with a strictly
+#'   earlier date. Default: the order of `s`.
+#' @param prior_min Minimum number of priors. Default 8.
+#' @param digits Rounding digits (0.01 of the series unit). Default 2.
+#' @return Numeric vector, same length and order as `s`: the rounded prior
+#'   median, `NA` where fewer than `prior_min` priors exist.
 #' @family kalshi
 #' @export
-hd_kalshi_gate <- function(events, min_distinct = 20L, max_share = 0.25, digits = 2L) {
-  .kalshi_check_events(events, c("type", "usable", "s"))
+#' @examples
+#' hd_kalshi_prior_median(c(1, 2, 3, 4, 5), prior_min = 2L)
+hd_kalshi_prior_median <- function(s, date = seq_along(s), prior_min = 8L, digits = 2L) {
+  if (!is.numeric(s) || anyNA(s) || length(date) != length(s) || anyNA(date)) {
+    cli::cli_abort(c("x" = "{.arg s} must be numeric without {.code NA}, and {.arg date} the same length without {.code NA}."),
+                   class = "hd_kalshi_bad_value")
+  }
+  r <- round(s, digits)
+  vapply(seq_along(r), function(i) {
+    pri <- sort(r[date < date[i]])
+    m <- length(pri)
+    if (m < prior_min || m == 0L) NA_real_ else pri[ceiling(m / 2)]
+  }, numeric(1))
+}
+
+#' Per-type gate on the raw measure s
+#'
+#' Reports two gates side by side, per release type, on usable events with `s`
+#' rounded to `digits` (0.01 of the series unit).
+#'
+#' The ORIGINAL pre-registered gate (`orig_pass`): at least `min_distinct`
+#' distinct rounded values AND no single value shared by more than `max_share`
+#' of the events.
+#'
+#' The REVISED gate (Revision 1, `pass`): (a) no single rounded value is shared
+#' by more than `max_share` of the usable events; and (b) among usable events
+#' with at least `prior_min` earlier usable events of the same type, the share
+#' whose rounded `s` equals the prior median ([hd_kalshi_prior_median()]) is at
+#' most `max_share`. The distinct-count condition is dropped. A type with no
+#' event that has `prior_min` priors cannot satisfy (b) and fails. `pass` is the
+#' revised result, and it is what [hd_kalshi_power()] reads. A type that fails
+#' drops out before Step 2.
+#'
+#' @param events Tibble of events (columns `type`, `usable`, `s`, `release_date`).
+#' @param min_distinct Minimum distinct rounded values (original gate only). Default 20.
+#' @param max_share Maximum share at one rounded value, and of ties with the prior
+#'   median. Default 0.25.
+#' @param digits Rounding digits of `s` (0.01 of the series unit). Default 2.
+#' @param prior_min Prior usable events needed before an event is tested in (b). Default 8.
+#' @return A tibble, one row per type present in `events`: `type`, `n_usable`,
+#'   `n_distinct`, `max_share` (share of events on the most common value),
+#'   `orig_pass`, `n_with_priors`, `median_tie_share` (`NA` when `n_with_priors`
+#'   is 0), `pass` (revised), `reason` (why the revised gate failed, or empty).
+#' @family kalshi
+#' @export
+hd_kalshi_gate <- function(events, min_distinct = 20L, max_share = 0.25, digits = 2L, prior_min = 8L) {
+  .kalshi_check_events(events, c("type", "usable", "s", "release_date"))
   types <- sort(unique(events$type))
   rows <- lapply(types, function(ty) {
-    s <- events$s[events$type == ty & events$usable & !is.na(events$s)]
-    n <- length(s)
+    e <- events[events$type == ty & events$usable & !is.na(events$s), , drop = FALSE]
+    n <- nrow(e)
     if (n == 0L) {
       return(tibble::tibble(type = ty, n_usable = 0L, n_distinct = 0L, max_share = NA_real_,
+                            orig_pass = FALSE, n_with_priors = 0L, median_tie_share = NA_real_,
                             pass = FALSE, reason = "no usable events"))
     }
-    tab <- table(round(s, digits))
+    tab <- table(round(e$s, digits))
     nd <- length(tab)
     share <- max(tab) / n
-    why <- c(if (nd < min_distinct) sprintf("%d distinct values, need %d", nd, min_distinct),
-             if (share > max_share) sprintf("one value holds %.0f%% of events, limit %.0f%%", 100 * share, 100 * max_share))
-    tibble::tibble(type = ty, n_usable = n, n_distinct = nd, max_share = share,
+    orig_pass <- nd >= min_distinct && share <= max_share
+    pm <- hd_kalshi_prior_median(e$s, e$release_date, prior_min = prior_min, digits = digits)
+    tested <- !is.na(pm)
+    n_pri <- sum(tested)
+    tie <- if (n_pri == 0L) NA_real_ else mean(abs(round(e$s[tested], digits) - pm[tested]) < 1e-9)
+    why <- c(if (share > max_share) sprintf("one value holds %.0f%% of events, limit %.0f%%", 100 * share, 100 * max_share),
+             if (n_pri == 0L) sprintf("no event has %d prior usable events", prior_min),
+             if (!is.na(tie) && tie > max_share) sprintf("%.0f%% of events tie the prior median, limit %.0f%%", 100 * tie, 100 * max_share))
+    tibble::tibble(type = ty, n_usable = n, n_distinct = nd, max_share = share, orig_pass = orig_pass,
+                   n_with_priors = n_pri, median_tie_share = tie,
                    pass = length(why) == 0L, reason = paste(why, collapse = "; "))
   })
   dplyr::bind_rows(rows)
