@@ -43,7 +43,8 @@ neighbours each traded in the window (a focal strike at the edge of the
 ladder fails: the body is not covered).
 }
 
-\code{s_5_95} repeats the distribution using only strikes priced from 0.05 to
+\code{s_halfwidth} is \code{s} computed with the half-width edge rule (a robustness column, never
+used by the gate). \code{s_5_95} repeats the distribution using only strikes priced from 0.05 to
 0.95 (\code{NA} when fewer than 2 qualify; \code{n_strikes_5_95} says how many did).
 \code{settled_value} is Kalshi's recorded settled value (\code{NA} when the market records words
 instead of a number); \code{settled_lo} and \code{settled_hi} bound it from the strikes' own results
@@ -70,6 +71,7 @@ Other kalshi:
 \code{\link{hd_kalshi_parse_markets}()},
 \code{\link{hd_kalshi_parse_trades}()},
 \code{\link{hd_kalshi_power}()},
+\code{\link{hd_kalshi_prior_median}()},
 \code{\link{hd_kalshi_series}()},
 \code{\link{hd_kalshi_snapshot_time}()}
 }

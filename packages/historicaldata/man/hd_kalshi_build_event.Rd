@@ -45,6 +45,7 @@ Other kalshi:
 \code{\link{hd_kalshi_parse_markets}()},
 \code{\link{hd_kalshi_parse_trades}()},
 \code{\link{hd_kalshi_power}()},
+\code{\link{hd_kalshi_prior_median}()},
 \code{\link{hd_kalshi_series}()},
 \code{\link{hd_kalshi_snapshot_time}()}
 }

@@ -13,7 +13,17 @@
 - `R/plan_kalshi.R`: the live-API targets are gone; targets read the stored table and build the gate,
   calibration and power reports and the Step 2 decision.
 
+- Revision 1 of the Step 1 gate (#1215): edge-bin mass now sits one full adjacent width beyond the
+  outer strikes (half-width kept as `s_halfwidth`, a robustness column); `hd_kalshi_gate()` reports the
+  original gate (`orig_pass`) and the revised one (`pass`: largest share on one value, and the share of
+  events with 8 priors that tie the prior median); new export `hd_kalshi_prior_median()` for Step 2.
+  Rerun on all 196 settled events: all four types fail the original gate (14 to 16 distinct values) and
+  pass the revised one; 125 usable event days after the 8-prior rule (minimum 80).
+
 ### Owner action
+- The published `kalshi_events.parquet` holds `s` on the old half-width rule and has no `s_halfwidth`
+  column; the append-only guard and `ke_cast_like` will refuse new rows until the table is rebuilt once
+  on the new rule (needs the owner's decision).
 - After merge: dispatch `kalshi-events` once with `first_run` on, then run `scripts/build.sh` in the main
   checkout (the plan targets changed and a `packages/*/R` change needs Step 2c).
 

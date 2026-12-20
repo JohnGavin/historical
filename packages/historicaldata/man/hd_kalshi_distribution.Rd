@@ -14,8 +14,8 @@ hd_kalshi_distribution(strike, price)
 \value{
 A list: \code{strike} and \code{cdf} (sorted, repaired), \code{bin_mid},
 \code{bin_prob} (length \code{length(strike) + 1}, sum 1), \code{mode_bin}, \code{mean}, \code{s},
-\code{modal_prob}, \code{n_strikes}, \code{n_adjusted} (strikes whose CDF value was
-changed by the repair).
+\code{s_halfwidth}, \code{modal_prob}, \code{n_strikes}, \code{n_adjusted} (strikes whose CDF
+value was changed by the repair).
 }
 \description{
 Each price is the probability that the outcome ends above its strike, so
@@ -28,10 +28,13 @@ so the CDF never moves backwards. The result is a proper distribution over
 the bins (below the lowest strike, between neighbours, above the highest).
 }
 \details{
-Moments use bin midpoints. An open-ended edge bin is treated as one bin
-wide, the width of the adjacent interior bin, so its midpoint lies half that
-width beyond its strike. \code{s} is the standard deviation of the bin
-distribution.
+Moments use bin midpoints. With sorted strikes \verb{k_1 < ... < k_n} and adjacent
+widths \code{w_lo = k_2 - k_1} and \code{w_hi = k_n - k_(n-1)}, the mass below \code{k_1}
+sits at \code{k_1 - w_lo} and the mass above \code{k_n} at \code{k_n + w_hi} (one full
+adjacent width beyond the strike, Revision 1 of the #1215 pre-registration);
+inner bins sit at their midpoints. \code{s} is the standard deviation of the bin
+distribution. \code{s_halfwidth} is the same with the edge masses at \code{k_1 - w_lo / 2}
+and \code{k_n + w_hi / 2}: a robustness value that never feeds the gate.
 }
 \examples{
 d <- hd_kalshi_distribution(c(0.1, 0.2, 0.3, 0.4), c(0.95, 0.7, 0.2, 0.05))
@@ -54,6 +57,7 @@ Other kalshi:
 \code{\link{hd_kalshi_parse_markets}()},
 \code{\link{hd_kalshi_parse_trades}()},
 \code{\link{hd_kalshi_power}()},
+\code{\link{hd_kalshi_prior_median}()},
 \code{\link{hd_kalshi_series}()},
 \code{\link{hd_kalshi_snapshot_time}()}
 }
