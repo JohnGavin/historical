@@ -34,9 +34,14 @@ hd_kalshi_prior_median(c(1, 2, 3, 4, 5), prior_min = 2L)
 }
 \seealso{
 Other kalshi: 
+\code{\link{hd_kalshi_basket}()},
+\code{\link{hd_kalshi_book}()},
+\code{\link{hd_kalshi_book_prices}()},
 \code{\link{hd_kalshi_build_event}()},
 \code{\link{hd_kalshi_calibration}()},
+\code{\link{hd_kalshi_cr1}()},
 \code{\link{hd_kalshi_distribution}()},
+\code{\link{hd_kalshi_event_days}()},
 \code{\link{hd_kalshi_event_row}()},
 \code{\link{hd_kalshi_events_read}()},
 \code{\link{hd_kalshi_fetch_candles}()},
@@ -45,12 +50,19 @@ Other kalshi:
 \code{\link{hd_kalshi_fetch_trades}()},
 \code{\link{hd_kalshi_gate}()},
 \code{\link{hd_kalshi_get}()},
+\code{\link{hd_kalshi_move}()},
+\code{\link{hd_kalshi_outcomes}()},
 \code{\link{hd_kalshi_parse_candles}()},
 \code{\link{hd_kalshi_parse_events}()},
 \code{\link{hd_kalshi_parse_markets}()},
 \code{\link{hd_kalshi_parse_trades}()},
 \code{\link{hd_kalshi_power}()},
 \code{\link{hd_kalshi_series}()},
-\code{\link{hd_kalshi_snapshot_time}()}
+\code{\link{hd_kalshi_sharpe}()},
+\code{\link{hd_kalshi_snapshot_time}()},
+\code{\link{hd_kalshi_step2}()},
+\code{\link{hd_kalshi_u}()},
+\code{\link{hd_kalshi_u_boot}()},
+\code{\link{hd_kalshi_u_test}()}
 }
 \concept{kalshi}
