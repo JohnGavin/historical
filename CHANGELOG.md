@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-20 (Kalshi release distributions, Step 2: the one pre-registered pooled test, #1215)
+
+### Completed
+- `packages/historicaldata/R/kalshi_step2.R` (version 0.5.0, new exports `hd_kalshi_u`, `hd_kalshi_event_days`,
+  `hd_kalshi_move`, `hd_kalshi_outcomes`, `hd_kalshi_cr1`, `hd_kalshi_u_test`, `hd_kalshi_u_boot`,
+  `hd_kalshi_book_prices`, `hd_kalshi_basket`, `hd_kalshi_sharpe`, `hd_kalshi_book`, `hd_kalshi_step2`): percentile u,
+  event days, release-day outcomes, month-clustered (CR1, implemented and tested against a hand case) regression,
+  the equal-risk basket and the managed book, and the verdict. `R/plan_kalshi.R`: three targets gated on `kalshi_step2$runs`.
+- `scripts/seed_kalshi_step2_trials.R`: K in the research log rose from 16 to 18 (the Revision 1 gate change and this test),
+  with admission, `testing` and outcome rows. The admission rows were sealed AFTER the result (the S51 admission
+  gate failed `verify.sh` on a first, unsealed attempt) and say so; the pre-registration of record is the plan in #1215.
+- Result, run once on the published table (125 event days, 50 months): u coefficient -0.568 (month-clustered SE 0.261,
+  one-sided p 0.983); managed Sharpe 0.686 against 0.849 unmanaged after a 10 bp cost. FAIL on both halves of the rule.
+  Oil and the dollar index are dropped on Fed days because no committed source confirms their observation time.
+
 ## 2026-12-20 (Kalshi release distributions, Step 1: parser, weekly derived table, reports, #1215)
 
 ### Completed

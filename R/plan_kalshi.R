@@ -19,15 +19,25 @@
 #   kalshi_power        usable event days after the gate and the 8-prior rule, the smallest
 #                       detectable correlation, and the minimum-N rule (80 event days)
 #
+# Step 2 (the one pre-registered pooled test of #1215, Revision 1 included) is gated on
+# kalshi_step2$runs: kalshi_step2_inputs reads the FRED series and BTC, kalshi_step2_result runs
+# hd_kalshi_step2() (u coefficient on the normalised release-day move, month-clustered; the
+# managed against the unmanaged basket) and kalshi_step2_caption states the result in prose.
+#
 # Produces:
 #   kalshi_params        configuration (the pre-registered thresholds, written once)
 #   kalshi_events        the derived per-event table read from the published file
 #   kalshi_gate          per-type gate report
 #   kalshi_calibration   per-type calibration report
 #   kalshi_power         power restatement
+#   kalshi_events_step2, kalshi_gate_step2, kalshi_power_step2
+#                        the frozen Step 2 sample (events up to kalshi_params$step2_sample_end)
 #   kalshi_step2         the decision: does Step 2 run, and why
 #   kalshi_summary       counts for prose
 #   kalshi_caption       dynamic prose caption
+#   kalshi_step2_inputs  FRED series and BTC close (only when Step 2 runs)
+#   kalshi_step2_result  the pooled test, its robustness lines and the verdict
+#   kalshi_step2_caption dynamic prose caption of the Step 2 result
 
 plan_kalshi <- function() {
   list(
@@ -41,7 +51,9 @@ plan_kalshi <- function() {
         min_event_days = 80L,  # below this Step 2 does not run
         prior_min     = 8L,    # prior events per type before Step 2's percentile exists
         alpha         = 0.05,
-        power         = 0.8
+        power         = 0.8,
+        # recorded result of #1215 Step 2; later events are monitoring only
+        step2_sample_end = as.Date("2026-12-10")
       )
     }),
 
@@ -73,10 +85,31 @@ plan_kalshi <- function() {
                       power = kalshi_params$power)
     }),
 
-    # ── The decision, with its reason ─────────────────────────────────────
+    # ── The frozen Step 2 sample: events up to kalshi_params$step2_sample_end ──
+    targets::tar_target(kalshi_events_step2, {
+      .kalshi_freeze(kalshi_events, kalshi_params$step2_sample_end)
+    }),
+
+    targets::tar_target(kalshi_gate_step2, {
+      hd_kalshi_gate(kalshi_events_step2,
+                     min_distinct = kalshi_params$min_distinct,
+                     max_share = kalshi_params$max_share,
+                     digits = kalshi_params$digits,
+                     prior_min = kalshi_params$prior_min)
+    }),
+
+    targets::tar_target(kalshi_power_step2, {
+      hd_kalshi_power(kalshi_events_step2, kalshi_gate_step2,
+                      min_n = kalshi_params$min_event_days,
+                      prior_min = kalshi_params$prior_min,
+                      alpha = kalshi_params$alpha,
+                      power = kalshi_params$power)
+    }),
+
+    # ── The decision, with its reason (on the frozen sample) ──────────────
     targets::tar_target(kalshi_step2, {
-      decisive <- kalshi_power[kalshi_power$decisive, ]
-      passing <- kalshi_gate$type[kalshi_gate$pass]
+      decisive <- kalshi_power_step2[kalshi_power_step2$decisive, ]
+      passing <- kalshi_gate_step2$type[kalshi_gate_step2$pass]
       runs <- length(passing) > 0L && isTRUE(decisive$meets_min)
       reason <- if (length(passing) == 0L) {
         "no release type passed the gate on s"
@@ -124,11 +157,65 @@ plan_kalshi <- function() {
         "Usable event days after the gate and the ", kalshi_params$prior_min, "-prior rule: ",
         kalshi_step2$n_event_days, ", smallest detectable correlation ",
         ifelse(is.na(kalshi_step2$detectable_r), "not defined", format(round(kalshi_step2$detectable_r, 2), nsmall = 2)),
-        ". Step 2 ", ifelse(kalshi_step2$runs, "runs", "does not run"), ": ", kalshi_step2$reason, ". ",
+        ". Step 2 (sample frozen at ", format(kalshi_params$step2_sample_end), ") ",
+        ifelse(kalshi_step2$runs, "runs", "does not run"), ": ", kalshi_step2$reason, ". ",
         "Source: derived per-event rows built weekly from the Kalshi public API ",
         "(api.elections.kalshi.com), published to the finance-data dataset on Hugging Face; ",
         "raw prices are not stored. Prices are risk-neutral probabilities, not forecasts."
       )
+    }),
+
+    # ── Step 2: inputs, the pooled test, its caption (all gated on kalshi_step2$runs) ──
+    targets::tar_target(kalshi_step2_inputs, {
+      if (!isTRUE(kalshi_step2$runs)) {
+        NULL
+      } else {
+        list(
+          macro = hd_macro(c("SP500", "DGS2", "DGS10", "DCOILWTICO", "DTWEXBGS")),
+          btc = dplyr::select(hd_ohlcv("BTC", dataset = "crypto_daily"), date, close)
+        )
+      }
+    }, cue = targets::tar_cue(mode = "always")),
+
+    targets::tar_target(kalshi_step2_result, {
+      if (!isTRUE(kalshi_step2$runs)) {
+        list(ran = FALSE, reason = kalshi_step2$reason)
+      } else {
+        c(list(ran = TRUE, reason = kalshi_step2$reason),
+          hd_kalshi_step2(kalshi_events_step2, kalshi_gate_step2, kalshi_step2_inputs$macro, kalshi_step2_inputs$btc,
+                          prior_min = kalshi_params$prior_min, digits = kalshi_params$digits,
+                          alpha = kalshi_params$alpha))
+      }
+    }),
+
+    targets::tar_target(kalshi_step2_caption, {
+      r <- kalshi_step2_result
+      if (!isTRUE(r$ran)) {
+        paste0("Kalshi Step 2 did not run: ", r$reason, ".")
+      } else {
+        m <- r$model
+        b <- r$book
+        bp <- function(x) format(round(1e4 * x, 1), nsmall = 1)
+        paste0(
+          "Kalshi Step 2, one pre-registered pooled test on ", r$counts$n_event_days, " event days (",
+          format(r$counts$first_day), " to ", format(r$counts$last_day), "; sample frozen at ",
+          format(kalshi_params$step2_sample_end), ", later events are monitoring only; ",
+          paste0(names(r$counts$n_events_by_type), " ", as.integer(r$counts$n_events_by_type), collapse = ", "),
+          "). Slope of the normalised absolute release-day move on u (event-type effects, standard errors ",
+          "clustered by calendar month): ", format(round(m$coef, 3), nsmall = 3), " (SE ",
+          format(round(m$se, 3), nsmall = 3), ", one-sided p ", format(round(m$p_one_sided, 3), nsmall = 3),
+          ", ", m$n_clusters, " months, ", m$n_obs, " observations). Halving an equal-risk basket on ",
+          b$n_halve, " above-median days over ", b$n_days, " days: Sharpe ratio after a ",
+          format(round(1e4 * b$cost, 1), nsmall = 1), " bp cost ", format(round(b$sharpe_managed, 2), nsmall = 2), " managed against ",
+          format(round(b$sharpe_unmanaged, 2), nsmall = 2), " unmanaged; mean daily basket return ",
+          bp(b$mean_ret_halve), " bp on halve days against ", bp(b$mean_ret_other), " bp on the other ",
+          b$n_other_event_days, " event days. Verdict: ", ifelse(r$verdict$pass, "PASS", "FAIL"),
+          " (coefficient ", ifelse(r$verdict$coef_ok, "positive at 5%", "not positive at 5%"), "; Sharpe ",
+          ifelse(r$verdict$sharpe_ok, "not lowered", "lowered"), "). Oil and the dollar index are dropped on ",
+          r$counts$n_dropped_fed / 2, " Fed days (observation time not confirmed from a committed source). ",
+          "Robustness lines are in kalshi_step2_result and never change the verdict."
+        )
+      }
     })
 
   )
