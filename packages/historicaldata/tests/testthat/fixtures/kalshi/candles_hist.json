@@ -1,0 +1,205 @@
+{
+  "candlesticks": [
+    {
+      "end_period_ts": 1791896400,
+      "open_interest": "11992.59",
+      "price": {
+        "close": "0.9800",
+        "high": "0.9800",
+        "low": "0.9800",
+        "mean": "0.9800",
+        "open": "0.9800",
+        "previous": "0.9800"
+      },
+      "volume": "101.89",
+      "yes_ask": {
+        "close": "0.9800",
+        "high": "0.9800",
+        "low": "0.9800",
+        "open": "0.9800"
+      },
+      "yes_bid": {
+        "close": "0.9700",
+        "high": "0.9700",
+        "low": "0.9700",
+        "open": "0.9700"
+      }
+    },
+    {
+      "end_period_ts": 1791900000,
+      "open_interest": "11997.59",
+      "price": {
+        "close": "0.9800",
+        "high": "0.9800",
+        "low": "0.9800",
+        "mean": "0.9800",
+        "open": "0.9800",
+        "previous": "0.9800"
+      },
+      "volume": "5.00",
+      "yes_ask": {
+        "close": "0.9800",
+        "high": "0.9800",
+        "low": "0.9800",
+        "open": "0.9800"
+      },
+      "yes_bid": {
+        "close": "0.9700",
+        "high": "0.9700",
+        "low": "0.9700",
+        "open": "0.9700"
+      }
+    },
+    {
+      "end_period_ts": 1791903600,
+      "open_interest": "12252.33",
+      "price": {
+        "close": "0.9800",
+        "high": "0.9800",
+        "low": "0.9800",
+        "mean": "0.9800",
+        "open": "0.9800",
+        "previous": "0.9800"
+      },
+      "volume": "254.74",
+      "yes_ask": {
+        "close": "0.9800",
+        "high": "0.9800",
+        "low": "0.9800",
+        "open": "0.9800"
+      },
+      "yes_bid": {
+        "close": "0.9700",
+        "high": "0.9700",
+        "low": "0.9700",
+        "open": "0.9700"
+      }
+    },
+    {
+      "end_period_ts": 1791907200,
+      "open_interest": "12507.07",
+      "price": {
+        "close": "0.9800",
+        "high": "0.9800",
+        "low": "0.9800",
+        "mean": "0.9800",
+        "open": "0.9800",
+        "previous": "0.9800"
+      },
+      "volume": "254.74",
+      "yes_ask": {
+        "close": "0.9800",
+        "high": "0.9800",
+        "low": "0.9800",
+        "open": "0.9800"
+      },
+      "yes_bid": {
+        "close": "0.9700",
+        "high": "0.9700",
+        "low": "0.9700",
+        "open": "0.9700"
+      }
+    },
+    {
+      "end_period_ts": 1791910800,
+      "open_interest": "12495.90",
+      "price": {
+        "close": "0.9700",
+        "high": "0.9700",
+        "low": "0.9700",
+        "mean": "0.9700",
+        "open": "0.9700",
+        "previous": "0.9800"
+      },
+      "volume": "742.99",
+      "yes_ask": {
+        "close": "0.9800",
+        "high": "0.9800",
+        "low": "0.9800",
+        "open": "0.9800"
+      },
+      "yes_bid": {
+        "close": "0.9700",
+        "high": "0.9700",
+        "low": "0.9700",
+        "open": "0.9700"
+      }
+    },
+    {
+      "end_period_ts": 1791914400,
+      "open_interest": "12495.90",
+      "price": {
+        "close": null,
+        "high": null,
+        "low": null,
+        "mean": null,
+        "open": null,
+        "previous": "0.9700"
+      },
+      "volume": "0.00",
+      "yes_ask": {
+        "close": "0.9800",
+        "high": "0.9800",
+        "low": "0.9800",
+        "open": "0.9800"
+      },
+      "yes_bid": {
+        "close": "0.9700",
+        "high": "0.9700",
+        "low": "0.9700",
+        "open": "0.9700"
+      }
+    },
+    {
+      "end_period_ts": 1791918000,
+      "open_interest": "12495.90",
+      "price": {
+        "close": "0.9700",
+        "high": "0.9700",
+        "low": "0.9700",
+        "mean": "0.9700",
+        "open": "0.9700",
+        "previous": "0.9700"
+      },
+      "volume": "178.98",
+      "yes_ask": {
+        "close": "0.9800",
+        "high": "0.9800",
+        "low": "0.9800",
+        "open": "0.9800"
+      },
+      "yes_bid": {
+        "close": "0.9700",
+        "high": "0.9700",
+        "low": "0.9700",
+        "open": "0.9700"
+      }
+    },
+    {
+      "end_period_ts": 1791921600,
+      "open_interest": "12495.90",
+      "price": {
+        "close": "0.9700",
+        "high": "0.9700",
+        "low": "0.9700",
+        "mean": "0.9700",
+        "open": "0.9700",
+        "previous": "0.9700"
+      },
+      "volume": "171.99",
+      "yes_ask": {
+        "close": "0.9800",
+        "high": "0.9800",
+        "low": "0.9800",
+        "open": "0.9800"
+      },
+      "yes_bid": {
+        "close": "0.9700",
+        "high": "0.9700",
+        "low": "0.9700",
+        "open": "0.9700"
+      }
+    }
+  ],
+  "ticker": "KXCPI-26SEP-T0.3"
+}

@@ -1,0 +1,77 @@
+{
+  "cursor": "",
+  "trades": [
+    {
+      "count_fp": "6.00",
+      "created_time": "2026-10-13T19:29:59.624848Z",
+      "is_block_trade": false,
+      "no_price_dollars": "0.0300",
+      "taker_book_side": "ask",
+      "taker_outcome_side": "no",
+      "taker_side": "no",
+      "ticker": "KXCPI-26SEP-T0.3",
+      "trade_id": "0725f2d5-7cf9-9f8a-b671-76276433c354",
+      "yes_price_dollars": "0.9700"
+    },
+    {
+      "count_fp": "165.99",
+      "created_time": "2026-10-13T19:28:52.21896Z",
+      "is_block_trade": false,
+      "no_price_dollars": "0.0300",
+      "taker_book_side": "ask",
+      "taker_outcome_side": "no",
+      "taker_side": "no",
+      "ticker": "KXCPI-26SEP-T0.3",
+      "trade_id": "0725f2d9-4319-8bb6-716f-0379fc2e2ba8",
+      "yes_price_dollars": "0.9700"
+    },
+    {
+      "count_fp": "149.99",
+      "created_time": "2026-10-13T18:49:18.170637Z",
+      "is_block_trade": false,
+      "no_price_dollars": "0.0300",
+      "taker_book_side": "ask",
+      "taker_outcome_side": "no",
+      "taker_side": "no",
+      "ticker": "KXCPI-26SEP-T0.3",
+      "trade_id": "0725f24e-7959-8146-5fd1-2c591e2e955c",
+      "yes_price_dollars": "0.9700"
+    },
+    {
+      "count_fp": "28.99",
+      "created_time": "2026-10-13T18:37:09.940037Z",
+      "is_block_trade": false,
+      "no_price_dollars": "0.0300",
+      "taker_book_side": "ask",
+      "taker_outcome_side": "no",
+      "taker_side": "no",
+      "ticker": "KXCPI-26SEP-T0.3",
+      "trade_id": "0725f21a-e7b9-b40e-7e7f-17d42c012e4c",
+      "yes_price_dollars": "0.9700"
+    },
+    {
+      "count_fp": "11.17",
+      "created_time": "2026-10-13T16:45:06.297358Z",
+      "is_block_trade": false,
+      "no_price_dollars": "0.0300",
+      "taker_book_side": "ask",
+      "taker_outcome_side": "no",
+      "taker_side": "no",
+      "ticker": "KXCPI-26SEP-T0.3",
+      "trade_id": "0725ff63-eb71-8aab-c528-4da72fda5ba4",
+      "yes_price_dollars": "0.9700"
+    },
+    {
+      "count_fp": "731.82",
+      "created_time": "2026-10-13T16:45:06.297358Z",
+      "is_block_trade": false,
+      "no_price_dollars": "0.0300",
+      "taker_book_side": "ask",
+      "taker_outcome_side": "no",
+      "taker_side": "no",
+      "ticker": "KXCPI-26SEP-T0.3",
+      "trade_id": "0725f0b0-8ed9-8c0a-d1d4-69966be08454",
+      "yes_price_dollars": "0.9700"
+    }
+  ]
+}

@@ -162,7 +162,7 @@ Nothing in it needs the Mac. Its recovery copy is an artifact of the run (14 day
 | `commodities.parquet` | FRED and Yahoo | Refetch (`fetch_commodities.R`) |
 | `commodities_long_run.parquet` | AQR workbook | Refetch (`fetch_commodities_long_run.R`) while AQR keeps the file at that address |
 | `guardian_monthly.parquet` | Guardian API | Refetch (`fetch_guardian.R`) |
-| `kalshi_fomc.parquet` | Kalshi public API | Refetch (`fetch_kalshi.R`). How long Kalshi serves settled markets is **not verified**: treat as at risk |
+| `kalshi_fomc.parquet` (retired weekly snapshot, last commit kept in git) | Kalshi public API | Replaced by `kalshi_events.parquet` on HF (derived per-event rows), rebuilt by `kalshi_events.R`; Kalshi serves settled-market history free back to 2021 (checked 2026-12-20, #1215) |
 | `nyt_keywords.parquet` | pre-processed files of a third-party GitHub project | Refetch (`parse_nyt_tedalcorn.R`) while that project stays online |
 | `ltr_features.parquet`, `ltr_portfolio.parquet`, `ltr_model_importance.parquet` | computed here | Rebuild (`compute_ltr_features.R`, `compute_ltr_model.R`); a model refit need not match bit for bit |
 | `metadata.parquet`, `metadata_amendments.parquet` | as in `data/dist` | as in `data/dist`; also on HF |

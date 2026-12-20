@@ -61,6 +61,21 @@ Trades cannot be fetched again later. `cloudflare/hl-trades-collector/worker.js`
 - **History cannot shrink, and values cannot get worse.** `crypto_daily.R guard` compares the new file with the downloaded published one and refuses (exit 1) any loss of history, new missing values over the published dates, new duplicate `(ticker, day)` keys, or a change of columns or types; a `date` not at 00:00:00 UTC is exit 3. A violation publishes nothing. The full rule list is the header of `scripts/crypto_daily.R`.
 - **One ticker never blocks the others.** A ticker that fails three times keeps its published rows, the rest are published, and the job fails with exit 3 naming it. A newest bar more than 2 days old is also exit 3 (the feed looks frozen).
 
+## Ingested: Kalshi release distributions, derived per-event rows on Hugging Face (#1215)
+
+| Source | Written by | Published to | Terms on redistribution |
+|---|---|---|---|
+| Kalshi public API, no account: `api.elections.kalshi.com/trade-api/v2` (settled events, markets, hourly candles and trades of the series KXFED, KXCPI, KXU3, KXGDP) | `scripts/kalshi_events.R`, weekly, by `.github/workflows/kalshi-events.yml` | public dataset `JohnGavin/finance-data`, file `kalshi_events.parquet` (read with `hd_kalshi_events_read()`; not in the `hd_datasets()` registry) | Derived figures only, never raw Kalshi prices (owner decision, 2026-12-20); Kalshi's own terms not checked beyond that |
+
+- **What a row is.** One row per settled event: the Fed rate decision, CPI, the unemployment rate of the jobs report, GDP. Each event is a ladder of "above X" markets; the last hourly candle close at or before the snapshot (20:00 UTC the day before the release, five weekdays before for the Fed) gives the CDF, repaired to be monotone outward from the mode, and the row holds its mean, standard deviation `s` (bin midpoints; each open-ended edge bin one adjacent bin wide), modal probability, `s` from 5 to 95 cent strikes only, quality columns (trades in the 7 days before the snapshot, age of each strike's last trade, hours to close), a per-event `usable` flag with the reasons it failed, the settled value and its bounds from the strikes' results, and additive sums for the calibration report. Nothing else of the prices is kept.
+- **Event dates come from Kalshi's market close times**, never typed in; `packages/historicaldata/tests/testthat/test-kalshi.R` checks them against the Fed, BLS and BEA calendars for recorded examples.
+- **Two endpoint sets.** Markets settled before the API's `/historical/cutoff` (2026-10-27 when checked) are under `/historical/*`, later ones under the live paths; both are read, and an event on neither aborts. Older events (before 2022) carry one strike each and are listed as unusable, not dropped.
+- **Both ticker prefixes** are accepted (`FED-`/`KXFED-`, `CPI-`/`KXCPI-`, `U3-`/`KXU3-`, `GDP-`/`KXGDP-`); any other prefix stops the run before anything is written (exit 3).
+- **Append-only, history cannot shrink.** A settled event is final, so a published row is never fetched again or changed. `kalshi_events.R guard` refuses (exit 1) a lost event, fewer rows (also per series), a changed published value or a change of columns or types. An event that fails three times is skipped and named (exit 3) while the others are published. The first run needs `first_run` on the dispatch; a missing published file is otherwise exit 3.
+- **Pacing.** The API allows 600 cost units a second and a candle call costs 50; requests are throttled to 8 a second and a 429 is retried with backoff. A full first run is about 4,000 calls (about 15 minutes on a runner); a weekly run fetches only new events.
+- **Reports.** `R/plan_kalshi.R` reads the file and builds the per-type gate on `s` (at least 20 distinct values at 0.01, none above 25%), the calibration report (Brier score and recalibration slope, clustered by event) and the power restatement with the 80-event-day minimum. The calibration slope is linear, not logistic, so that it can be computed from the stored sums without any price; see the plan comment in #1215.
+- **Retired.** The weekly snapshot `scripts/fetch_kalshi.R` (file `data/raw/kalshi_fomc.parquet`, 32 weekly commits from 2026-05-09) and the live-API targets of #47.
+
 ## Known, not ingested
 
 ### Econvitals (econvitals.org)
