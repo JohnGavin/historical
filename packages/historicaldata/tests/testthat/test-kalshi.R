@@ -182,12 +182,31 @@ test_that("trades parse and are newest first", {
 test_that("a clean ladder gives the hand-computed distribution", {
   d <- hd_kalshi_distribution(c(0.1, 0.2, 0.3, 0.4), c(0.95, 0.7, 0.2, 0.05))
   expect_equal(d$bin_prob, c(0.05, 0.25, 0.5, 0.15, 0.05))
-  # edge bins are one adjacent-bin width wide: midpoints 0.05 and 0.45
-  expect_equal(d$bin_mid, c(0.05, 0.15, 0.25, 0.35, 0.45))
+  # edge masses sit one full adjacent width beyond their strike: 0.1 - 0.1 and 0.4 + 0.1
+  expect_equal(d$bin_mid, c(0, 0.15, 0.25, 0.35, 0.5))
   expect_equal(d$mean, 0.24)
-  expect_equal(d$s, sqrt(0.0079))
+  expect_equal(d$s, sqrt(0.01015))
   expect_equal(d$modal_prob, 0.5)
   expect_equal(d$n_adjusted, 0L)
+})
+
+test_that("the edge rule is pinned: full width for s, half width for s_halfwidth", {
+  # Hand-built ladder with unequal edge widths: strikes 1, 2, 4, 5 (w_lo = 1, w_hi = 1) would hide
+  # a swapped width, so use 1, 2, 4, 7: w_lo = 1, w_hi = 3. Masses 0.1, 0.2, 0.4, 0.2, 0.1.
+  d <- hd_kalshi_distribution(c(1, 2, 4, 7), c(0.9, 0.7, 0.3, 0.1))
+  expect_equal(d$bin_prob, c(0.1, 0.2, 0.4, 0.2, 0.1))
+  full_mid <- c(1 - 1, 1.5, 3, 5.5, 7 + 3)
+  half_mid <- c(1 - 1 / 2, 1.5, 3, 5.5, 7 + 3 / 2)
+  sd_of <- function(mid) {
+    m <- sum(d$bin_prob * mid)
+    sqrt(sum(d$bin_prob * (mid - m)^2))
+  }
+  expect_equal(d$bin_mid, full_mid)
+  expect_equal(d$s, sd_of(full_mid))
+  expect_equal(d$s_halfwidth, sd_of(half_mid))
+  expect_gt(d$s, d$s_halfwidth)
+  # the two differ, so a gate that read the wrong one would be caught
+  expect_false(isTRUE(all.equal(d$s, d$s_halfwidth)))
 })
 
 test_that("the input order does not matter", {

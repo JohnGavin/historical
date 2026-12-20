@@ -493,17 +493,20 @@ hd_kalshi_snapshot_time <- function(release_time, type) {
 #' so the CDF never moves backwards. The result is a proper distribution over
 #' the bins (below the lowest strike, between neighbours, above the highest).
 #'
-#' Moments use bin midpoints. An open-ended edge bin is treated as one bin
-#' wide, the width of the adjacent interior bin, so its midpoint lies half that
-#' width beyond its strike. `s` is the standard deviation of the bin
-#' distribution.
+#' Moments use bin midpoints. With sorted strikes `k_1 < ... < k_n` and adjacent
+#' widths `w_lo = k_2 - k_1` and `w_hi = k_n - k_(n-1)`, the mass below `k_1`
+#' sits at `k_1 - w_lo` and the mass above `k_n` at `k_n + w_hi` (one full
+#' adjacent width beyond the strike, Revision 1 of the #1215 pre-registration);
+#' inner bins sit at their midpoints. `s` is the standard deviation of the bin
+#' distribution. `s_halfwidth` is the same with the edge masses at `k_1 - w_lo / 2`
+#' and `k_n + w_hi / 2`: a robustness value that never feeds the gate.
 #'
 #' @param strike Numeric strikes (unique, no `NA`), at least two.
 #' @param price Numeric prices in `[0, 1]`, same length as `strike`.
 #' @return A list: `strike` and `cdf` (sorted, repaired), `bin_mid`,
 #'   `bin_prob` (length `length(strike) + 1`, sum 1), `mode_bin`, `mean`, `s`,
-#'   `modal_prob`, `n_strikes`, `n_adjusted` (strikes whose CDF value was
-#'   changed by the repair).
+#'   `s_halfwidth`, `modal_prob`, `n_strikes`, `n_adjusted` (strikes whose CDF
+#'   value was changed by the repair).
 #' @family kalshi
 #' @export
 #' @examples
@@ -547,11 +550,17 @@ hd_kalshi_distribution <- function(strike, price) {
   p <- diff(c(0, f, 1))
   w_lo <- k[2] - k[1]
   w_hi <- k[n] - k[n - 1L]
-  mid <- c(k[1] - w_lo / 2, (k[-n] + k[-1L]) / 2, k[n] + w_hi / 2)
+  inner <- (k[-n] + k[-1L]) / 2
+  # Primary rule (Revision 1 of the #1215 pre-registration): the open-ended edge masses sit one
+  # full adjacent width beyond their strike. The half-width rule is kept as a robustness value only.
+  mid <- c(k[1] - w_lo, inner, k[n] + w_hi)
+  mid_half <- c(k[1] - w_lo / 2, inner, k[n] + w_hi / 2)
   m <- sum(p * mid)
+  m_half <- sum(p * mid_half)
   list(
     strike = k, cdf = f, bin_mid = mid, bin_prob = p, mode_bin = b_star,
-    mean = m, s = sqrt(sum(p * (mid - m)^2)), modal_prob = max(p),
+    mean = m, s = sqrt(sum(p * (mid - m)^2)),
+    s_halfwidth = sqrt(sum(p * (mid_half - m_half)^2)), modal_prob = max(p),
     n_strikes = n, n_adjusted = sum(abs(f - f_raw) > 1e-12)
   )
 }
@@ -577,7 +586,8 @@ hd_kalshi_distribution <- function(strike, price) {
 #'   neighbours each traded in the window (a focal strike at the edge of the
 #'   ladder fails: the body is not covered).
 #'
-#' `s_5_95` repeats the distribution using only strikes priced from 0.05 to
+#' `s_halfwidth` is `s` computed with the half-width edge rule (a robustness column, never
+#' used by the gate). `s_5_95` repeats the distribution using only strikes priced from 0.05 to
 #' 0.95 (`NA` when fewer than 2 qualify; `n_strikes_5_95` says how many did).
 #' `settled_value` is Kalshi's recorded settled value (`NA` when the market records words
 #' instead of a number); `settled_lo` and `settled_hi` bound it from the strikes' own results
@@ -680,6 +690,7 @@ hd_kalshi_event_row <- function(series, event_ticker, markets, strikes, snapshot
     n_markets = nrow(d), n_priced = n_priced,
     mean = if (is.null(dist)) NA_real_ else dist$mean,
     s = if (is.null(dist)) NA_real_ else dist$s,
+    s_halfwidth = if (is.null(dist)) NA_real_ else dist$s_halfwidth,
     s_5_95 = s_5_95, n_strikes_5_95 = nrow(mid95),
     modal_prob = if (is.null(dist)) NA_real_ else dist$modal_prob,
     n_adjusted = if (is.null(dist)) NA_integer_ else as.integer(dist$n_adjusted),
