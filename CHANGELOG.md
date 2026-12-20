@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-20 (crypto momentum rebalance costs, Refs #1196)
+
+### Completed
+- `apply_rebalance_costs()` (shared by `backtest_crypto_momentum()` and `backtest_weekly_momentum()`) now aborts with class `rebalance_date_not_in_calendar` when a charged rebalance date has no row in the returns calendar, instead of dropping its cost silently. The conservation check now compares against all charged rebalance costs.
+- A rebalance on the final calendar date is no longer charged: no position from it is ever held. Net return and Sharpe rise slightly on every run.
+- Tests: new `test-crypto-momentum-costs-1196.R` (both functions); `test-crypto-momentum-no-lookahead.R` updated where it expected the last-day cost.
+- Finding 3 (252 vs 365 annualisation) is NOT changed; it needs the owner's decision. Measured: the crypto and Solana daily returns have about 365 rows per year.
+
+### Known Limitations
+- Published crypto and Solana momentum numbers change only after `scripts/build.sh` in the main checkout (targets: `crypto_bt_baseline`, `crypto_bt_btc_adj`, `sol_bt_*`, and everything downstream, plus their dashboards).
+
 ## 2026-12-20 (session summary: Kalshi as a risk input, #1215; OpenBB, #1216)
 
 ### Completed
