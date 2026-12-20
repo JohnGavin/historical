@@ -79,13 +79,13 @@ case "$created" in
     from=$((now - TRADES_WINDOW_S))
     [ $((created + TRADES_START_GRACE_S)) -le "$from" ] || from=$((created + TRADES_START_GRACE_S))
     from=$(((from + 299) / 300 * 300))
-    until=$(((now - TRADES_RUN_END_S) / 300 * 300))
+    until=$(((now - 300 - TRADES_RUN_END_S) / 300 * 300))
     if [ "$until" -lt "$from" ]; then
       echo "INDETERMINATE: no slot is due yet (the database is new)" >&2
       undecided=1
     elif d1_query "$WORK/slots.json" \
-      "SELECT COALESCE(SUM(t AND ok AND due), 0) AS good, COALESCE(SUM(NOT f AND due), 0) AS unfinished, COALESCE(SUM(e), 0) AS errors FROM (SELECT run_time <= ? AS due, MAX(substr(body, 1, length(?)) = ?) AS t, MAX(instr(substr(body, 1, 160), '\"final\":true,') > 0) AS f, MAX(CASE WHEN instr(substr(body, 1, 160), '\"final\":true,') > 0 THEN COALESCE(json_extract(substr(body, 1, instr(body, char(10)) - 1), '\$.connected_s') >= CAST(? AS INTEGER) AND json_extract(substr(body, 1, instr(body, char(10)) - 1), '\$.dropped') = 0, 0) ELSE 0 END) AS ok, MAX(instr(substr(body, 1, 160), '\"has_errors\":true,') > 0) AS e FROM chunks WHERE run_time >= ? GROUP BY run_time)" \
-      "$(iso "$until")" "$prefix" "$prefix" "$TRADES_MIN_HELD_S" "$(iso "$from")"; then
+      "SELECT COALESCE(SUM(g), 0) AS good, COALESCE(SUM(u), 0) AS unfinished, COALESCE(SUM(e), 0) AS errors FROM (SELECT MAX(t AND ok AND slot <= CAST(? AS INTEGER)) AS g, SUM(NOT f AND slot <= CAST(? AS INTEGER)) AS u, SUM(e) AS e FROM (SELECT CAST(strftime('%s', substr(run_time, 1, 19)) AS INTEGER) / 300 * 300 AS slot, MAX(substr(body, 1, length(?)) = ?) AS t, MAX(instr(substr(body, 1, 160), '\"final\":true,') > 0) AS f, MAX(CASE WHEN instr(substr(body, 1, 160), '\"final\":true,') > 0 THEN COALESCE(json_extract(substr(body, 1, instr(body, char(10)) - 1), '\$.connected_s') >= CAST(? AS INTEGER) AND json_extract(substr(body, 1, instr(body, char(10)) - 1), '\$.dropped') = 0 AND CAST(strftime('%s', substr(json_extract(substr(body, 1, instr(body, char(10)) - 1), '\$.connected_at'), 1, 19)) AS INTEGER) - CAST(strftime('%s', substr(run_time, 1, 19)) AS INTEGER) <= CAST(? AS INTEGER), 0) ELSE 0 END) AS ok, MAX(instr(substr(body, 1, 160), '\"has_errors\":true,') > 0) AS e FROM chunks WHERE run_time >= ? GROUP BY run_time) GROUP BY slot)" \
+      "$until" "$until" "$prefix" "$prefix" "$TRADES_MIN_HELD_S" "$TRADES_MAX_START_S" "$(iso "$from")"; then
       counts="$(jq -r '.result[0].results[0] | "\(.good) \(.unfinished) \(.errors)"' "$WORK/slots.json" 2>/dev/null)"
       read -r good unfinished errors <<< "$counts"
       case "${good:-x}${unfinished:-x}${errors:-x}" in

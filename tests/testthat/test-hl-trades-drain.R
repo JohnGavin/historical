@@ -404,6 +404,9 @@ test_that("after the drain has emptied D1, the coverage check reads the publishe
   expect_equal(res$pairs$status, "PASS")
   expect_equal(res$pairs$collected, res$pairs$candle_n)
   expect_gte(res$info$live, 10)
+  # (a2) from published rows alone: connected_at + connected_s per final row, one second of lead gap
+  expect_true(res$info$sum_interval)
+  expect_equal(res$info$uncovered_s, 1)
   # planted fault: a trade missing from the published day
   d <- read_day(cl, "2026-12-18")
   arrow::write_parquet(d[-5, ], day_path(cl, "2026-12-18"))
