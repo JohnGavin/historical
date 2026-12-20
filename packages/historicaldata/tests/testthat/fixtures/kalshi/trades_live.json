@@ -1,0 +1,53 @@
+{
+  "cursor": "",
+  "trades": [
+    {
+      "count_fp": "187.00",
+      "created_time": "2026-12-08T16:25:53.049324Z",
+      "is_block_trade": false,
+      "no_price_dollars": "0.9900",
+      "taker_book_side": "bid",
+      "taker_outcome_side": "yes",
+      "taker_side": "yes",
+      "ticker": "KXCPI-26NOV-T0.3",
+      "trade_id": "072b77bd-1ed1-a45b-862e-6299985a6e7c",
+      "yes_price_dollars": "0.0100"
+    },
+    {
+      "count_fp": "92.58",
+      "created_time": "2026-12-07T05:45:45.780229Z",
+      "is_block_trade": false,
+      "no_price_dollars": "0.9900",
+      "taker_book_side": "bid",
+      "taker_outcome_side": "yes",
+      "taker_side": "yes",
+      "ticker": "KXCPI-26NOV-T0.3",
+      "trade_id": "072b127f-abd1-a6ff-0776-25b94ee04ff8",
+      "yes_price_dollars": "0.0100"
+    },
+    {
+      "count_fp": "1000.00",
+      "created_time": "2026-12-04T00:25:50.389217Z",
+      "is_block_trade": false,
+      "no_price_dollars": "0.9900",
+      "taker_book_side": "bid",
+      "taker_outcome_side": "yes",
+      "taker_side": "yes",
+      "ticker": "KXCPI-26NOV-T0.3",
+      "trade_id": "072ae228-6bc1-a085-b9d0-a118239da77c",
+      "yes_price_dollars": "0.0100"
+    },
+    {
+      "count_fp": "20.00",
+      "created_time": "2026-12-04T00:25:50.389217Z",
+      "is_block_trade": false,
+      "no_price_dollars": "0.9900",
+      "taker_book_side": "bid",
+      "taker_outcome_side": "yes",
+      "taker_side": "yes",
+      "ticker": "KXCPI-26NOV-T0.3",
+      "trade_id": "072ad79f-8db1-a5f3-be58-53d5ea6a54c0",
+      "yes_price_dollars": "0.0100"
+    }
+  ]
+}
