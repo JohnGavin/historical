@@ -10,13 +10,18 @@ pipeline cannot rebuild. Update this file whenever a fetcher, a data file or the
 backup set changes. Test the restore at least once a quarter and record it under
 [Last drill](#last-drill).
 
-**Short version.** Everything under `data/dist/` and `data/raw/` is gitignored and
-exists only on this Mac, except eight datasets that are also on the public Hugging
-Face dataset `finance-data`. Most files can be fetched again from their source. The
-Hyperliquid 5-minute snapshots, the open-interest snapshots, the market-reference
-history and the part of the hourly and 15-minute bars older than the API window
-cannot, and their only backup is Time Machine. That is one failure domain with no
-off-site copy; see [Residual risks](#residual-risks).
+**Short version.** Everything under `data/dist/` and `data/raw/` is gitignored. For
+**Hyperliquid data, the public Hugging Face dataset `finance-data` is the primary
+store** (prefix `hyperliquid/`): the 5-minute snapshots, the bar, funding,
+open-interest and reference tables, and the raw replies are written there from GitHub
+Actions (the collector is a Cloudflare Worker), and the laptop's `data/` is a cache of
+it. Eight non-Hyperliquid datasets (crypto, equity, factors, macro, metadata and their
+kin) are also on Hugging Face. What is still held only on the laptop, with Time Machine
+as its only backup, is: the laptop's own 5-minute raw replies (`data/raw/hyperliquid/ctx_poll/`),
+the saved copy of the third-party specification page (kept out of the public dataset),
+and the non-Hyperliquid files under `data/raw/` that are not on Hugging Face (see the
+table below; most of them can be fetched again from their source). That is one failure
+domain with no off-site copy; see [Residual risks](#residual-risks).
 
 `scripts/check_backup.sh` says whether the newest Time Machine snapshot is newer than
 the newest data file. No scheduled job runs it any more (the laptop's weekly job was
@@ -199,12 +204,12 @@ Maximum data loss on a full disaster of this Mac:
 |---|---|---|
 | Refetchable files | none for the source's retained window | fetch again |
 | 5-minute snapshots collected by the Worker (`cf-1`) | up to 1 day plus the drain's lateness; none for what KV still holds (10 days) | the daily drain publishes to HF; KV is the buffer |
-| Unrecoverable files (laptop 5-minute raw replies, open interest, market names, old bars) | the age of the newest snapshot at the time of the loss | Time Machine runs hourly **while a backup drive is connected**. A drive is not always connected, so in practice the RPO is the time since the last connection: days, sometimes more. `scripts/check_backup.sh` (run by hand) measures exactly this gap |
+| Laptop-only files (the laptop's 5-minute raw replies, the saved specification page, the non-Hyperliquid files not on HF) | the age of the newest snapshot at the time of the loss | Time Machine runs hourly **while a backup drive is connected**. A drive is not always connected, so in practice the RPO is the time since the last connection: days, sometimes more. `scripts/check_backup.sh` (run by hand) measures exactly this gap |
 | The eight HF datasets | the last upload to Hugging Face | uploads are manual (`scripts/upload_hf.sh`) |
 
-The 5-minute poller adds a row set every 5 minutes, so every hour without a snapshot
-puts about 12 polls at risk, and the data from a poll missed while the Mac sleeps never
-existed (gaps are expected and are not backed up because they are not data).
+The laptop no longer polls (its 5-minute job was retired on 2026-12-09), so no new
+5-minute data is at risk on the Mac. A slot the Worker missed never existed (gaps are
+expected and are not backed up because they are not data; the gap report counts them).
 
 ## RTO (Recovery Time Objective)
 
