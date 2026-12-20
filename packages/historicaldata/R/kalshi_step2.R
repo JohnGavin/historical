@@ -97,6 +97,23 @@ hd_kalshi_event_days <- function(events, types, s_col = "s", prior_min = 8L, dig
   dplyr::bind_rows(out)
 }
 
+#' Events up to the frozen end of the Step 2 sample
+#'
+#' The Step 2 result is recorded on the events up to `sample_end`; later events are monitoring
+#' only. `u` looks at strictly earlier events only, so dropping later ones changes no kept row.
+#'
+#' @param events Tibble with `release_date`.
+#' @param sample_end A Date: the last release date kept.
+#' @return `events` without the rows dated after `sample_end`.
+#' @noRd
+.kalshi_freeze <- function(events, sample_end) {
+  .kalshi_check_events(events, "release_date")
+  if (!inherits(sample_end, "Date") || length(sample_end) != 1L || is.na(sample_end)) {
+    cli::cli_abort(c("x" = "{.arg sample_end} must be one {.cls Date}."), class = "hd_kalshi_bad_value")
+  }
+  events[events$release_date <= sample_end, , drop = FALSE]
+}
+
 # -- 2. Outcomes -------------------------------------------------------------------------
 
 .kalshi_as_date <- function(x) {

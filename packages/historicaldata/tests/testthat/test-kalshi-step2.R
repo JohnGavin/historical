@@ -364,3 +364,24 @@ test_that("the full test aborts on a missing macro series and on a BTC join that
   expect_error(hd_kalshi_step2(w$events, dplyr::mutate(w$gate, pass = FALSE), w$macro, w$btc, n_boot = 10L),
                class = "hd_kalshi_bad_value")
 })
+
+test_that("an event after the frozen sample end does not change the Step 2 result", {
+  w <- fx_world()
+  cutoff <- max(w$events$release_date)
+  late <- w$events[w$events$type == "cpi", ][1:3, ]
+  late$release_date <- cutoff + c(30, 60, 90)
+  late$s <- c(0.55, 0.58, 0.6)
+  ev_plus <- dplyr::bind_rows(w$events, late)
+  expect_gt(nrow(.kalshi_freeze(ev_plus, cutoff + 90)), nrow(.kalshi_freeze(ev_plus, cutoff)))
+  frozen <- .kalshi_freeze(ev_plus, cutoff)
+  expect_equal(nrow(frozen), nrow(w$events))
+  base <- hd_kalshi_step2(w$events, w$gate, w$macro, w$btc, n_boot = 40L)
+  with_late <- hd_kalshi_step2(frozen, w$gate, w$macro, w$btc, n_boot = 40L)
+  expect_equal(with_late$model, base$model)
+  expect_equal(with_late$book, base$book)
+  expect_equal(with_late$counts$n_event_days, base$counts$n_event_days)
+  # without the freeze the late events would add event days: the cutoff is what keeps the result fixed
+  unfrozen <- hd_kalshi_step2(ev_plus, w$gate, w$macro, w$btc, n_boot = 40L)
+  expect_gt(unfrozen$counts$n_event_days, base$counts$n_event_days)
+  expect_error(.kalshi_freeze(ev_plus, "2026-12-10"), class = "hd_kalshi_bad_value")
+})

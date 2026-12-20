@@ -35,6 +35,14 @@ LATE <- paste0(
   "Logged after the Step 2 result was computed: this seal does not date the pre-registration, ",
   "which is the plan mirrored in issue #1215."
 )
+# The revised gate was not pre-registered: Revision 1 was made after the original gate's result
+# was seen (before any outcome data), so it is a forking path, not a pre-registered test.
+LATE_GATE <- paste0(
+  "Logged after the Step 2 result was computed: this seal does not date the revision. The revised ",
+  "gate was chosen after the original gate's result was seen and before any outcome data were ",
+  "read (Revision 1 of the plan mirrored in issue #1215); it is a forking path, not a ",
+  "pre-registered test."
+)
 
 trials <- list(
   list(
@@ -42,8 +50,9 @@ trials <- list(
       "The standard deviation s of the Kalshi implied distribution of a scheduled US release ",
       "separates events well enough to serve as a ranking and split variable: under the revised ",
       "gate no rounded value of s holds more than 25% of a type's events and no more than 25% of ",
-      "events with 8 priors tie the prior median. ", LATE
+      "events with 8 priors tie the prior median. ", LATE_GATE
     ),
+    preregistered = FALSE,
     predictor = "Kalshi s gate, Revision 1 (#1215)",
     dependent_var = "share of events at one rounded value of s; share tying the prior median",
     sample_spec = "usable settled Kalshi events of four release types (Fed rate, CPI, unemployment, GDP)",
@@ -65,13 +74,14 @@ trials <- list(
       "oil, the dollar index and BTC, and halving an equal-risk basket of S&P 500, oil, dollar and ",
       "BTC on above-median days does not lower its Sharpe ratio after a 10 basis point cost. ", LATE
     ),
+    preregistered = TRUE,
     predictor = "Kalshi u pooled test (#1215 Step 2)",
     dependent_var = "absolute close-to-close move on the release day over its trailing 30-day mean",
     sample_spec = "event days of the types that passed the revised gate, with at least 8 prior events",
     null_hypothesis = "The u coefficient is not above zero at 5% (month-clustered), or the managed Sharpe is below the unmanaged one",
     mechanism = "Variance falls once a release resolves the uncertainty, so pre-release dispersion in Kalshi prices measures how much is at stake [doi:10.1073/pnas.2615627123]",
     counterparty = "Holders of full size through scheduled releases, who carry the announcement shock; the book cuts size on high-uncertainty days instead of taking the other side.",
-    kill_criterion = "Kill if Kalshi stops listing ladder markets for the Fed rate decision, CPI, unemployment or GDP, or fewer than 80 usable event days remain after the 8-prior rule.",
+    kill_criterion = "Step 2 does not run if fewer than 80 usable event days remain after the 8-prior rule, the pre-registered minimum.",
     outcome_status = "refuted",
     outcome_note = "u coefficient negative (month-clustered one-sided p 0.98); managed Sharpe below unmanaged",
     params = list(prior_min = 8L, digits = 2L, window = 30L, vol_window = 60L, halve_scale = 0.5,
@@ -113,7 +123,7 @@ for (tr in trials) {
       uuid = hyp_id, economic_claim = tr$claim, dependent_var = tr$dependent_var,
       predictor = tr$predictor, sample_spec = tr$sample_spec, null_hypothesis = tr$null_hypothesis,
       status = "testing",
-      extra_json = extra(kind = "strategy_idea", preregistered = TRUE, issue = 1215L,
+      extra_json = extra(kind = "strategy_idea", preregistered = tr$preregistered, issue = 1215L,
                          admission_uuid = adm_uuid,
                          seal_omitted_reason = paste0("the sealed claim is the admission row ", adm_uuid,
                                                       "; this row only counts the trial"))
@@ -138,7 +148,7 @@ for (tr in trials) {
       uuid = hd_rlog_uuid(), parent_uuid = hyp_id, economic_claim = tr$claim,
       dependent_var = tr$dependent_var, predictor = tr$predictor, sample_spec = tr$sample_spec,
       null_hypothesis = tr$null_hypothesis, status = tr$outcome_status,
-      extra_json = extra(kind = "strategy_idea", preregistered = TRUE, issue = 1215L,
+      extra_json = extra(kind = "strategy_idea", preregistered = tr$preregistered, issue = 1215L,
                          admission_uuid = adm_uuid, outcome = tr$outcome_note)
     ), base_dir = base_dir)
     written <- written + 1L
