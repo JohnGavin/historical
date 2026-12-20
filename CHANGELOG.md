@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-12-20 (session summary: Kalshi as a risk input, #1215; OpenBB, #1216)
+
+### Completed
+- #1215 raised and pre-registered (plan reviewed by Fable in 5 rounds, then 2 more for the gate revision). Step 1 (#1217) and Step 2 (#1218) merged. The weekly `kalshi-events` workflow published its first `kalshi_events.parquet` (196 events) to Hugging Face. `scripts/build.sh` passed after each merge, with 0 errored targets.
+- Step 1 gate: the original rule (20 distinct values of s) failed for every type, because it was capped by n (GDP 17) and by the range of s at 0.01. Revision 1, the owner's decision, replaced it with two tie checks (one value at most 25%; median ties at most 25%). All four types pass, and the revision counts as one more trial.
+- Step 2: refuted. The u coefficient is -0.568 (one-sided p 0.983), and the managed Sharpe is 0.69 against 0.85 unmanaged. The sample is frozen at 2026-12-10, and a confirmation rerun matched every number. K is now 18. The result is recorded in #1215.
+- #1216 raised (OpenBB Open Data Platform: no runtime dependency; a source catalogue comes next). #1096 and #1103 were closed.
+- PDFs moved out of the public repo tree to the knowledge base (llm/knowledge/raw/papers/2026-12-20/).
+
+### Failed Approaches
+- Fetching the PNAS paper (doi 10.1073/pnas.2615627123): WebFetch and curl both got 403, and Europe PMC and arXiv have no copy. Only the Crossref abstract was available, so the paper must not be cited for claims.
+- Copying PDFs into the main checkout's ignored `data/raw/`: blocked by the public-repo document guard. Papers go to the knowledge base instead.
+- The first Step 1 run used half-width edge bins, which the plan does not specify. It was conformed to the plan's full width before the gate was rerun.
+
+### Accuracy / Metrics
+- Package tests: 1378 (up from 1346); `verify.sh` baselines unchanged (root 3 failed / 2 skipped; package 1 failed / 16 skipped).
+
+### Known Limitations
+- The week-before snapshot robustness line is not in the published table.
+- Oil and dollar are dropped on Fed days, because their FRED observation time is not confirmed from a committed source.
+- The research-log admission rows for #1215 were sealed after the result, and they say so.
+
 ## 2026-12-20 (Kalshi release distributions, Step 2: the one pre-registered pooled test, #1215)
 
 ### Completed
