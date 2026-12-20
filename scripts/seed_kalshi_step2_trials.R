@@ -79,7 +79,7 @@ trials <- list(
     dependent_var = "absolute close-to-close move on the release day over its trailing 30-day mean",
     sample_spec = "event days of the types that passed the revised gate, with at least 8 prior events",
     null_hypothesis = "The u coefficient is not above zero at 5% (month-clustered), or the managed Sharpe is below the unmanaged one",
-    mechanism = "Variance falls once a release resolves the uncertainty, so pre-release dispersion in Kalshi prices measures how much is at stake [doi:10.1073/pnas.2615627123]",
+    mechanism = "Variance falls once a release resolves the uncertainty, so pre-release dispersion in Kalshi prices measures how much is at stake (Diercks, Katz and Wright 2026, FEDS 2026-010) [doi:10.17016/FEDS.2026.010]",
     counterparty = "Holders of full size through scheduled releases, who carry the announcement shock; the book cuts size on high-uncertainty days instead of taking the other side.",
     kill_criterion = "Step 2 does not run if fewer than 80 usable event days remain after the 8-prior rule, the pre-registered minimum.",
     outcome_status = "refuted",
