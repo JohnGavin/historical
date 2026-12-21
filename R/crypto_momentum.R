@@ -242,6 +242,9 @@ apply_rebalance_costs <- function(portfolio_rets, turnover_calc, calendar_dates,
 #' @param cost_bps Numeric. Transaction cost in basis points (default 30 = 0.3%)
 #' @param n_long Integer. Number of coins to long (default 5)
 #' @param n_short Integer. Number of coins to short (default 5)
+#' @param periods_per_year Integer. Return rows per year, used to annualise the
+#'   Sharpe ratio and `n_years` (default `CRYPTO_PERIODS_PER_YEAR` = 365: the
+#'   data has one row per calendar day, #1196).
 #' @return List with elements: performance (tibble), cumulative (tibble), summary (list)
 #'
 #' @details
@@ -257,7 +260,8 @@ apply_rebalance_costs <- function(portfolio_rets, turnover_calc, calendar_dates,
 #'                                       returns, cost_bps = 30)
 #' }
 backtest_crypto_momentum <- function(signals, returns, cost_bps = 30,
-                                     n_long = 5, n_short = 5) {
+                                     n_long = 5, n_short = 5,
+                                     periods_per_year = CRYPTO_PERIODS_PER_YEAR) {
   if (!requireNamespace("dplyr", quietly = TRUE)) {
     stop("Package 'dplyr' is required")
   }
@@ -372,16 +376,16 @@ backtest_crypto_momentum <- function(signals, returns, cost_bps = 30,
 
   # Summary statistics
   n_days <- nrow(portfolio_rets)
-  n_years <- n_days / 252
+  n_years <- n_days / periods_per_year
 
   gross_sharpe <- if (n_days > 1) {
     mean(portfolio_rets$port_ret, na.rm = TRUE) /
-      sd(portfolio_rets$port_ret, na.rm = TRUE) * sqrt(252)
+      sd(portfolio_rets$port_ret, na.rm = TRUE) * sqrt(periods_per_year)
   } else { NA_real_ }
 
   net_sharpe <- if (n_days > 1) {
     mean(portfolio_rets$net_ret, na.rm = TRUE) /
-      sd(portfolio_rets$net_ret, na.rm = TRUE) * sqrt(252)
+      sd(portfolio_rets$net_ret, na.rm = TRUE) * sqrt(periods_per_year)
   } else { NA_real_ }
 
   gross_annual_ret <- if (n_years > 0) {

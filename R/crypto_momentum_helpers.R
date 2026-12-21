@@ -4,6 +4,13 @@
 # Holds only the weekly-rebalance backtest. The returns, beta, signal and monthly
 # backtest functions live in R/crypto_momentum.R (one definition each).
 
+# Return rows per year for the crypto and Solana backtests. The data has one row
+# per calendar day (crypto trades every day, 28.6% of dates are weekends), so
+# annualise with 365, not the 252 trading days of equities (#1196 finding 3).
+# One home: both backtests and the rolling Sharpe in plan_crypto_momentum.R use
+# it. This file is sourced before R/crypto_momentum.R (docs/_targets.R).
+CRYPTO_PERIODS_PER_YEAR <- 365L
+
 #' Backtest Crypto Momentum (Weekly Rebalance)
 #'
 #' Like backtest_crypto_momentum() but rebalances on a weekly cadence (last
@@ -15,6 +22,9 @@
 #' @param cost_bps Numeric. Transaction cost in basis points (default 30 = 0.3%)
 #' @param n_long Integer. Number of coins to long
 #' @param n_short Integer. Number of coins to short
+#' @param periods_per_year Integer. Return rows per year, used to annualise the
+#'   Sharpe ratio and `n_years` (default `CRYPTO_PERIODS_PER_YEAR` = 365: the
+#'   data has one row per calendar day, #1196).
 #' @return List with elements: performance (tibble), summary (list)
 #'
 #' @examples
@@ -25,7 +35,8 @@
 #' )
 #' }
 backtest_weekly_momentum <- function(signals, returns, cost_bps = 30,
-                                     n_long = 5, n_short = 5) {
+                                     n_long = 5, n_short = 5,
+                                     periods_per_year = CRYPTO_PERIODS_PER_YEAR) {
   if (!requireNamespace("dplyr", quietly = TRUE)) {
     stop("Package 'dplyr' is required")
   }
@@ -133,16 +144,16 @@ backtest_weekly_momentum <- function(signals, returns, cost_bps = 30,
 
   # Summary statistics
   n_days <- nrow(portfolio_rets)
-  n_years <- n_days / 252
+  n_years <- n_days / periods_per_year
 
   gross_sharpe <- if (n_days > 1) {
     mean(portfolio_rets$port_ret, na.rm = TRUE) /
-      sd(portfolio_rets$port_ret, na.rm = TRUE) * sqrt(252)
+      sd(portfolio_rets$port_ret, na.rm = TRUE) * sqrt(periods_per_year)
   } else { NA_real_ }
 
   net_sharpe <- if (n_days > 1) {
     mean(portfolio_rets$net_ret, na.rm = TRUE) /
-      sd(portfolio_rets$net_ret, na.rm = TRUE) * sqrt(252)
+      sd(portfolio_rets$net_ret, na.rm = TRUE) * sqrt(periods_per_year)
   } else { NA_real_ }
 
   gross_annual_ret <- if (n_years > 0) {

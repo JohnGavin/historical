@@ -97,4 +97,23 @@ for (nm in names(cases)) {
       expect_equal(perf$cost[perf$date == case$sig[k]], turn[k] * cost_bps / 10000)
     }
   })
+
+  test_that(paste0(nm, ": annualises with 365 calendar days, not 252 (#1196 f3)"), {
+    res <- run(signals, returns)
+    perf <- res$performance
+    s <- res$summary
+    expect_equal(CRYPTO_PERIODS_PER_YEAR, 365L)
+    expect_equal(s$n_years, nrow(perf) / 365)
+    expect_equal(s$gross_sharpe,
+                 mean(perf$port_ret) / sd(perf$port_ret) * sqrt(365))
+    expect_equal(s$net_sharpe,
+                 mean(perf$net_ret) / sd(perf$net_ret) * sqrt(365))
+    # The annual return compounds over n_years = n_days / 365.
+    expect_equal(s$net_annual_ret,
+                 tail(perf$cum_ret_net, 1)^(365 / nrow(perf)) - 1)
+    # The argument overrides the default.
+    s252 <- case$fn(signals, returns, cost_bps = cost_bps, n_long = n_long,
+                    n_short = n_short, periods_per_year = 252)$summary
+    expect_equal(s252$n_years, nrow(perf) / 252)
+  })
 }

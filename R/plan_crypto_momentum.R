@@ -213,7 +213,7 @@ plan_crypto_momentum <- function() {
           mutate(
             roll_mean = RcppRoll::roll_mean(net_ret, n = window_days, fill = NA, align = "right"),
             roll_sd = RcppRoll::roll_sd(net_ret, n = window_days, fill = NA, align = "right"),
-            roll_sharpe = roll_mean / roll_sd * sqrt(252)
+            roll_sharpe = roll_mean / roll_sd * sqrt(CRYPTO_PERIODS_PER_YEAR)
           ) |>
           filter(!is.na(roll_sharpe))
       }
