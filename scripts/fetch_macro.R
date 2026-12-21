@@ -1,10 +1,17 @@
-# Fetch key FRED macro series via direct CSV download (no API key needed)
+# Fetch key FRED macro series.
 #
-# Usage:
+# With FRED_API_KEY set (CI: the repo secret) it uses FRED's documented API
+# (R/fred_api.R). fredgraph.csv returns 403 to GitHub Actions since 2026-12-19
+# (#1227). With the key unset it keeps the old fredgraph.csv path, so a local
+# run without a key behaves as before.
+#
+# Usage (from the repo root):
 #   Rscript scripts/fetch_macro.R
 
 library(dplyr)
 library(arrow)
+
+source("R/fred_api.R")
 
 # 27 key macro series covering:
 # - Equity indices (SP500)
@@ -109,57 +116,77 @@ fetch_fred_csv <- function(series_id) {
 
 cli::cli_h1("Fetching {length(series_list)} FRED series")
 
-# Try batch download first (single HTTP request for all series)
-cli::cli_inform("Attempting batch download (1 request for all {length(series_list)} series)...")
-batch_url <- paste0("https://fred.stlouisfed.org/graph/fredgraph.csv?id=",
-                     paste(series_list, collapse = ","))
-batch_result <- tryCatch({
-  df <- read.csv(batch_url, stringsAsFactors = FALSE, check.names = FALSE)
-  names(df)[1] <- "date"
-  df$date <- as.Date(df$date)
-  # Pivot wide to long
-  long <- df |>
-    tidyr::pivot_longer(-date, names_to = "series_id", values_to = "value") |>
-    mutate(
-      value = suppressWarnings(as.numeric(as.character(value))),
-      source = "fred"
-    ) |>
-    filter(!is.na(date)) |>
-    as_tibble()
-  # A garbage response can still parse into *something*. Reject anything that
-  # does not look like the wide FRED CSV we asked for, so it falls through to
-  # the per-series path instead of being written as if it were good.
-  matched <- intersect(unique(long$series_id), series_list)
-  if (nrow(long) == 0L || length(matched) < 1L) {
-    stop("batch response parsed but matched ", length(matched),
-         " of ", length(series_list), " requested series")
-  }
-  if (length(matched) < length(series_list)) {
-    cli::cli_warn(c(
-      "!" = "Batch returned {length(matched)} of {length(series_list)} series.",
-      "i" = "Missing: {.val {setdiff(series_list, matched)}}"
-    ))
-  }
+fred_key <- Sys.getenv("FRED_API_KEY")
 
-  cli::cli_inform(c("v" = "Batch OK: {nrow(long)} obs, {n_distinct(long$series_id)} series"))
-  long
-}, error = function(e) {
-  # safe_msg is load-bearing: the raw message may be invalid UTF-8 and would
-  # crash cli here, taking the fallback below down with it (#619).
-  cli::cli_warn("Batch failed ({safe_msg(conditionMessage(e))}), falling back to per-series...")
-  NULL
-})
-
-# Fallback: per-series download if batch failed
-if (is.null(batch_result)) {
+if (nzchar(fred_key)) {
+  cli::cli_inform("Using the FRED API ({length(series_list)} requests, one per series).")
   all_data <- lapply(series_list, function(sid) {
-    Sys.sleep(0.5)
-    fetch_fred_csv(sid)
+    Sys.sleep(0.6)  # FRED allows 120 requests a minute
+    tryCatch({
+      df <- fred_fetch_series(sid, fred_key)
+      cli::cli_inform(c("v" = "{sid}: {nrow(df)} obs, {sum(!is.na(df$value))} non-NA"))
+      df
+    }, error = function(e) {
+      cli::cli_warn("Failed to fetch {sid}: {safe_msg(fred_redact(conditionMessage(e), fred_key))}")
+      NULL
+    })
   })
   combined <- dplyr::bind_rows(Filter(Negate(is.null), all_data)) |>
     as_tibble()
 } else {
-  combined <- batch_result
+  cli::cli_inform("FRED_API_KEY is unset; using the fredgraph.csv fallback.")
+  # Try batch download first (single HTTP request for all series)
+  cli::cli_inform("Attempting batch download (1 request for all {length(series_list)} series)...")
+  batch_url <- paste0("https://fred.stlouisfed.org/graph/fredgraph.csv?id=",
+                       paste(series_list, collapse = ","))
+  batch_result <- tryCatch({
+    df <- read.csv(batch_url, stringsAsFactors = FALSE, check.names = FALSE)
+    names(df)[1] <- "date"
+    df$date <- as.Date(df$date)
+    # Pivot wide to long
+    long <- df |>
+      tidyr::pivot_longer(-date, names_to = "series_id", values_to = "value") |>
+      mutate(
+        value = suppressWarnings(as.numeric(as.character(value))),
+        source = "fred"
+      ) |>
+      filter(!is.na(date)) |>
+      as_tibble()
+    # A garbage response can still parse into *something*. Reject anything that
+    # does not look like the wide FRED CSV we asked for, so it falls through to
+    # the per-series path instead of being written as if it were good.
+    matched <- intersect(unique(long$series_id), series_list)
+    if (nrow(long) == 0L || length(matched) < 1L) {
+      stop("batch response parsed but matched ", length(matched),
+           " of ", length(series_list), " requested series")
+    }
+    if (length(matched) < length(series_list)) {
+      cli::cli_warn(c(
+        "!" = "Batch returned {length(matched)} of {length(series_list)} series.",
+        "i" = "Missing: {.val {setdiff(series_list, matched)}}"
+      ))
+    }
+
+    cli::cli_inform(c("v" = "Batch OK: {nrow(long)} obs, {n_distinct(long$series_id)} series"))
+    long
+  }, error = function(e) {
+    # safe_msg is load-bearing: the raw message may be invalid UTF-8 and would
+    # crash cli here, taking the fallback below down with it (#619).
+    cli::cli_warn("Batch failed ({safe_msg(conditionMessage(e))}), falling back to per-series...")
+    NULL
+  })
+
+  # Fallback: per-series download if batch failed
+  if (is.null(batch_result)) {
+    all_data <- lapply(series_list, function(sid) {
+      Sys.sleep(0.5)
+      fetch_fred_csv(sid)
+    })
+    combined <- dplyr::bind_rows(Filter(Negate(is.null), all_data)) |>
+      as_tibble()
+  } else {
+    combined <- batch_result
+  }
 }
 
 dir.create("data/raw", recursive = TRUE, showWarnings = FALSE)
