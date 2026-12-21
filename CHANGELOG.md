@@ -11,6 +11,10 @@
 ### Known Limitations
 - Published crypto and Solana momentum numbers change only after `scripts/build.sh` in the main checkout (targets: `crypto_bt_baseline`, `crypto_bt_btc_adj`, `sol_bt_*`, and everything downstream, plus their dashboards).
 
+## 2026-12-20 (fix: S46 allow-list for the bdbb hypothesis close rows)
+
+- fix(rlog): `S46_RLOG_DUP_ALLOWLIST` now carries the two bdbb hypothesis uuids (c0e60522 BTC, e9357c9b SOL; 2 rows each: sealed "proposed" row at 2026-09-19 22:16:32 UTC + close row appended by `explorations/bdbb_r_sizing/close_hypotheses.R` at 22:44:55 UTC; file names carry local BST time, one hour ahead of the UTC timestamps; among claim and seal fields only `status` differs, `timestamp` and `git_commit` are restamped by `hd_rlog_append()`). The allow-list test now requires every entry to match the tracked log exactly. Fixes `test-qa-rlog-uuid-s46.R` failing on main since #869. Log files untouched. Refs #869.
+
 ## 2026-12-20 (session summary: Kalshi as a risk input, #1215; OpenBB, #1216)
 
 ### Completed

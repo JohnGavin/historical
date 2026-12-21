@@ -5296,16 +5296,36 @@ check_olmar_universe <- function(verdict_tbl) {
 #' Scope: the log at `hd_rlog_path()` (tracked rows; in the main checkout also
 #' untracked working rows, which hold the same 7 rows today).
 #'
-#' d2ccd873: 7 hypotheses rows, 2026-05-23 .. 2026-09-21 13:20:05, all written
+#' d2ccd873: 7 hypotheses rows, 2026-05-23 .. 2026-09-21 12:20:05 UTC, all written
 #' before commit a12524c (#888, 2026-09-23). Until then `hd_rlog_uuid()` drew
 #' from R's RNG, which `targets` seeds per target name, so each rebuild of
 #' `olmar_research_log` emitted the same id (#968 owner comment, fixed in #973).
+#'
+#' c0e60522 (BTC) and e9357c9b (SOL): 2 rows each, by design (#869, #443). The
+#' bdbb R-sizing hypotheses were sealed at inception with status "proposed"
+#' (2026-09-19 22:16:32 UTC), then explorations/bdbb_r_sizing/close_hypotheses.R
+#' appended one status-update row per uuid ("inconclusive-underpowered",
+#' 2026-09-19 22:44:55 UTC) through the append-only `hd_rlog_append()`. All
+#' times here are the stored `timestamp` column, in UTC; the parquet file names
+#' carry local BST time, one hour ahead of the UTC timestamps (231632 / 234455).
+#' Same uuid; among the claim and seal fields only `status` differs.
+#' `timestamp` and `git_commit` also differ by design: close_hypotheses.R sets
+#' them to NA so that `hd_rlog_append()` restamps them (the "cleared to NA"
+#' comment in that script). The writer is working as documented.
 #' @noRd
 S46_RLOG_DUP_ALLOWLIST <- tibble::tibble(
-  uuid     = "d2ccd873-41ab-4e6b-8486-78e33053834e",
-  max_rows = 7L,
-  reason   = paste0("pre-a12524c seeded-RNG uuid reuse across OLMAR-1 rebuilds ",
-                    "(7 rows, last 2026-09-21); append-only log, #968")
+  uuid     = c("d2ccd873-41ab-4e6b-8486-78e33053834e",
+               "c0e60522-5a51-4563-a619-14b4a557779c",
+               "e9357c9b-d162-4317-bd6e-960736809c69"),
+  max_rows = c(7L, 2L, 2L),
+  reason   = c(
+    paste0("pre-a12524c seeded-RNG uuid reuse across OLMAR-1 rebuilds ",
+           "(7 rows, last 2026-09-21 UTC); append-only log, #968"),
+    paste0("bdbb BTC hypothesis: sealed 'proposed' row + one close row appended by ",
+           "explorations/bdbb_r_sizing/close_hypotheses.R (2 rows, 2026-09-19 UTC); #869"),
+    paste0("bdbb SOL hypothesis: sealed 'proposed' row + one close row appended by ",
+           "explorations/bdbb_r_sizing/close_hypotheses.R (2 rows, 2026-09-19 UTC); #869")
+  )
 )
 
 #' S46: one verdict per distinct hypotheses uuid

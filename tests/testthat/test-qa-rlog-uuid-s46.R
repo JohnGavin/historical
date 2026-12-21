@@ -2,9 +2,12 @@ testthat::local_edition(3)
 # Tests for S46 (a research-log hypotheses uuid must not repeat), Refs #968.
 #
 # Three outcomes, never collapsed: PASS / FAIL (qa_s46_fail) / INDETERMINATE
-# (qa_s46_indeterminate). The tracked log holds ONE known historical repeat
-# (uuid d2ccd873..., 7 rows, all written before commit a12524c); it is carried
-# by an explicit, reasoned allow-list, not silently ignored.
+# (qa_s46_indeterminate). The tracked log holds three known repeated uuids:
+# d2ccd873 (a historical seeded-RNG reuse, written before commit a12524c) and
+# the two bdbb hypotheses c0e60522 / e9357c9b (sealed row + close row, by
+# design). Each is carried by an explicit, reasoned entry in
+# S46_RLOG_DUP_ALLOWLIST (R/plan_qa_gates.R, the one home for the uuids and
+# row counts), not silently ignored. The last test pins every entry to the log.
 
 pkgload::load_all(here::here("packages", "historicaldata"), quiet = TRUE)
 source(here::here("R/plan_qa_gates.R"))
@@ -53,5 +56,15 @@ test_that("tracked log: PASS only through the reasoned allow-list", {
   # without the allow-list the historical repeat is a FAIL (not hidden)
   expect_error(run(h), class = "qa_s46_fail")
   out <- run(h, S46_RLOG_DUP_ALLOWLIST)
-  expect_gte(attr(out, "summary")[["allowed"]], 1L)
+  # every allow-list entry is used with exactly its max_rows rows, so a stale
+  # or never-used entry turns this red
+  counts <- table(h$uuid)
+  for (i in seq_len(nrow(S46_RLOG_DUP_ALLOWLIST))) {
+    u <- S46_RLOG_DUP_ALLOWLIST$uuid[[i]]
+    expect_identical(as.integer(counts[u]),
+                     S46_RLOG_DUP_ALLOWLIST$max_rows[[i]],
+                     label = paste("tracked rows for", u))
+  }
+  expect_identical(attr(out, "summary")[["allowed"]],
+                   nrow(S46_RLOG_DUP_ALLOWLIST))
 })
