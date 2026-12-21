@@ -185,11 +185,13 @@ for (nm in names(cases)) {
     perf <- run_bt(case, signals, returns)
     turn <- ref_turnover(signals, case$sig)
 
-    for (k in seq_along(case$sig)) {
+    # The rebalance on the final date is not charged (#1196: never held).
+    kept <- case$sig < max(case$cal)
+    for (k in which(kept)) {
       expect_equal(perf$cost[perf$date == case$sig[k]], turn[k] * cost_bps / 10000)
     }
-    expect_true(all(perf$cost[!perf$date %in% case$sig] == 0))
-    expect_true(isTRUE(all.equal(sum(perf$cost), sum(turn) * cost_bps / 10000,
+    expect_true(all(perf$cost[!perf$date %in% case$sig[kept]] == 0))
+    expect_true(isTRUE(all.equal(sum(perf$cost), sum(turn[kept]) * cost_bps / 10000,
                                  tolerance = 1e-9)))
   })
 
@@ -201,8 +203,9 @@ for (nm in names(cases)) {
     expect_equal(perf$port_ret[perf$date == t2 + 1], ref$port_ret[ref$date == t2 + 1])
     # F's next available return is earned.
     expect_equal(perf$port_ret[perf$date == t2 + 2], ref$port_ret[ref$date == t2 + 2])
+    kept <- case$sig < max(case$cal)
     expect_true(isTRUE(all.equal(sum(perf$cost),
-                                 sum(ref_turnover(signals, case$sig)) * cost_bps / 10000,
+                                 sum(ref_turnover(signals, case$sig)[kept]) * cost_bps / 10000,
                                  tolerance = 1e-9)))
   })
 
@@ -224,7 +227,7 @@ for (nm in names(cases)) {
     expect_true(all(perf$date <= max(case$sig)))
     turn <- ref_turnover(sig_x, extra_sig)
     expect_true(isTRUE(all.equal(sum(perf$cost),
-                                 sum(turn[seq_along(case$sig)]) * cost_bps / 10000,
+                                 sum(turn[which(case$sig < max(case$cal))]) * cost_bps / 10000,
                                  tolerance = 1e-9)))
   })
 }

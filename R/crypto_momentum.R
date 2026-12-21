@@ -162,8 +162,10 @@ build_crypto_signals <- function(returns, btc_betas, lookback = 252) {
 #' row) has no portfolio row. Each such date inside the returns calendar gets a
 #' zero-return row (no positions were held) so that its cost is not dropped.
 #' Then the cost is joined on the rebalance date and the total is checked
-#' against `sum(turnover) * cost_bps / 10000` for the rebalance dates inside the
-#' returns calendar. A rebalance date outside the calendar is not charged.
+#' against `sum(turnover) * cost_bps / 10000` over all charged rebalances.
+#' A rebalance on or after the final calendar date is not charged (its
+#' positions are never held). A charged rebalance date missing from the
+#' calendar aborts with class `rebalance_date_not_in_calendar`.
 #'
 #' @param portfolio_rets Tibble with columns date, port_ret.
 #' @param turnover_calc Tibble with columns rebalance_date, turnover.
@@ -175,8 +177,25 @@ build_crypto_signals <- function(returns, btc_betas, lookback = 252) {
 #' @noRd
 apply_rebalance_costs <- function(portfolio_rets, turnover_calc, calendar_dates,
                                   cost_bps, fn_name) {
-  in_calendar <- turnover_calc |>
-    dplyr::filter(rebalance_date %in% calendar_dates)
+  # A rebalance on (or after) the final calendar date opens positions that are
+  # never held, so it is not charged (#1196). Every other rebalance is charged.
+  charged <- turnover_calc |>
+    dplyr::filter(rebalance_date < max(calendar_dates))
+
+  # A charged rebalance date with no row in the returns calendar would lose its
+  # cost silently; abort rather than carry it (#1196).
+  absent_dates <- charged$rebalance_date[!charged$rebalance_date %in% calendar_dates]
+  if (length(absent_dates) > 0L) {
+    cli::cli_abort(
+      c(
+        "x" = "{fn_name}(): {length(absent_dates)} rebalance date{?s} missing from the returns calendar; the trading cost would be lost.",
+        "i" = "First missing: {format(min(absent_dates))}.",
+        "i" = "Signals must only use dates present in `returns`."
+      ),
+      class = "rebalance_date_not_in_calendar"
+    )
+  }
+  in_calendar <- charged
 
   missing_dates <- in_calendar$rebalance_date[
     !in_calendar$rebalance_date %in% portfolio_rets$date
@@ -191,7 +210,7 @@ apply_rebalance_costs <- function(portfolio_rets, turnover_calc, calendar_dates,
 
   portfolio_rets <- portfolio_rets |>
     dplyr::left_join(
-      turnover_calc |> dplyr::select(date = rebalance_date, turnover),
+      charged |> dplyr::select(date = rebalance_date, turnover),
       by = "date"
     ) |>
     dplyr::mutate(
@@ -199,7 +218,8 @@ apply_rebalance_costs <- function(portfolio_rets, turnover_calc, calendar_dates,
       net_ret = port_ret - cost
     )
 
-  expected_cost <- sum(in_calendar$turnover) * cost_bps / 10000
+  # Compared against ALL charged rebalance costs (not a calendar-filtered set).
+  expected_cost <- sum(charged$turnover) * cost_bps / 10000
   if (!isTRUE(all.equal(sum(portfolio_rets$cost), expected_cost, tolerance = 1e-9))) {
     cli::cli_abort(c(
       "x" = "{fn_name}(): rebalance costs are not conserved.",
@@ -222,6 +242,9 @@ apply_rebalance_costs <- function(portfolio_rets, turnover_calc, calendar_dates,
 #' @param cost_bps Numeric. Transaction cost in basis points (default 30 = 0.3%)
 #' @param n_long Integer. Number of coins to long (default 5)
 #' @param n_short Integer. Number of coins to short (default 5)
+#' @param periods_per_year Integer. Return rows per year, used to annualise the
+#'   Sharpe ratio and `n_years` (default `CRYPTO_PERIODS_PER_YEAR` = 365: the
+#'   data has one row per calendar day, #1196).
 #' @return List with elements: performance (tibble), cumulative (tibble), summary (list)
 #'
 #' @details
@@ -237,7 +260,8 @@ apply_rebalance_costs <- function(portfolio_rets, turnover_calc, calendar_dates,
 #'                                       returns, cost_bps = 30)
 #' }
 backtest_crypto_momentum <- function(signals, returns, cost_bps = 30,
-                                     n_long = 5, n_short = 5) {
+                                     n_long = 5, n_short = 5,
+                                     periods_per_year = CRYPTO_PERIODS_PER_YEAR) {
   if (!requireNamespace("dplyr", quietly = TRUE)) {
     stop("Package 'dplyr' is required")
   }
@@ -352,16 +376,16 @@ backtest_crypto_momentum <- function(signals, returns, cost_bps = 30,
 
   # Summary statistics
   n_days <- nrow(portfolio_rets)
-  n_years <- n_days / 252
+  n_years <- n_days / periods_per_year
 
   gross_sharpe <- if (n_days > 1) {
     mean(portfolio_rets$port_ret, na.rm = TRUE) /
-      sd(portfolio_rets$port_ret, na.rm = TRUE) * sqrt(252)
+      sd(portfolio_rets$port_ret, na.rm = TRUE) * sqrt(periods_per_year)
   } else { NA_real_ }
 
   net_sharpe <- if (n_days > 1) {
     mean(portfolio_rets$net_ret, na.rm = TRUE) /
-      sd(portfolio_rets$net_ret, na.rm = TRUE) * sqrt(252)
+      sd(portfolio_rets$net_ret, na.rm = TRUE) * sqrt(periods_per_year)
   } else { NA_real_ }
 
   gross_annual_ret <- if (n_years > 0) {

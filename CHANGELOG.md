@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-20 (crypto momentum rebalance costs, Refs #1196)
+
+### Completed
+- `apply_rebalance_costs()` (shared by `backtest_crypto_momentum()` and `backtest_weekly_momentum()`) now aborts with class `rebalance_date_not_in_calendar` when a charged rebalance date has no row in the returns calendar, instead of dropping its cost silently. The conservation check now compares against all charged rebalance costs.
+- A rebalance on the final calendar date is no longer charged: no position from it is ever held. Net return and Sharpe rise slightly on every run.
+- Tests: new `test-crypto-momentum-costs-1196.R` (both functions); `test-crypto-momentum-no-lookahead.R` updated where it expected the last-day cost.
+- Finding 3 (owner decision 2026-12-21: 365): both backtests and the rolling Sharpe in `plan_crypto_momentum.R` annualise with `CRYPTO_PERIODS_PER_YEAR <- 365L` (`R/crypto_momentum_helpers.R`; new `periods_per_year` argument). Sharpe magnitude rises by about sqrt(365/252) = 1.20 and keeps its sign. The momentum lookback, beta window and the 756-day rolling window (all 252/756 rows, about 8 and 25 months on calendar-daily data) are unchanged, for a separate owner decision. Test: `test-crypto-momentum-costs-1196.R`.
+
+### Known Limitations
+- Published crypto and Solana momentum numbers change only after `scripts/build.sh` in the main checkout (targets: `crypto_bt_baseline`, `crypto_bt_btc_adj`, `sol_bt_*`, and everything downstream, plus their dashboards).
+
 ## 2026-12-20 (fix: S46 allow-list for the bdbb hypothesis close rows)
 
 - fix(rlog): `S46_RLOG_DUP_ALLOWLIST` now carries the two bdbb hypothesis uuids (c0e60522 BTC, e9357c9b SOL; 2 rows each: sealed "proposed" row at 2026-09-19 22:16:32 UTC + close row appended by `explorations/bdbb_r_sizing/close_hypotheses.R` at 22:44:55 UTC; file names carry local BST time, one hour ahead of the UTC timestamps; among claim and seal fields only `status` differs, `timestamp` and `git_commit` are restamped by `hd_rlog_append()`). The allow-list test now requires every entry to match the tracked log exactly. Fixes `test-qa-rlog-uuid-s46.R` failing on main since #869. Log files untouched. Refs #869.
