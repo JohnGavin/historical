@@ -98,18 +98,20 @@ calculate_btc_beta <- function(returns, btc_returns, lookback = 252) {
 #'
 #' @param returns Tibble with columns: date, ticker, ret
 #' @param btc_betas Tibble with columns: date, ticker, btc_beta
-#' @param lookback Integer. Momentum lookback window (default 252 = 12 months)
+#' @param lookback Integer. Momentum lookback window in rows, one row per
+#'   calendar day (default `CRYPTO_PERIODS_PER_YEAR` = 365)
 #' @return Tibble with columns: date, ticker, mom_total, mom_btc_adj
 #'
 #' @details
-#' - mom_total: Raw 12m cumulative return
-#' - mom_btc_adj: 12m return minus (beta * BTC_12m_return)
+#' - mom_total: Raw cumulative return over the last `lookback` rows
+#' - mom_btc_adj: that return minus (beta * BTC return over the same `lookback` rows)
 #'
 #' @examples
 #' \dontrun{
-#' signals <- build_crypto_signals(returns, btc_betas, lookback = 252)
+#' signals <- build_crypto_signals(returns, btc_betas, lookback = 365)
 #' }
-build_crypto_signals <- function(returns, btc_betas, lookback = 252) {
+build_crypto_signals <- function(returns, btc_betas,
+                                 lookback = CRYPTO_PERIODS_PER_YEAR) {
   if (!requireNamespace("dplyr", quietly = TRUE)) {
     stop("Package 'dplyr' is required")
   }

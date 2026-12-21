@@ -15,7 +15,8 @@ plan_crypto_momentum <- function() {
     # ── Parameters ────────────────────────────────────────────────────
     targets::tar_target(crypto_mom_params, {
       list(
-        lookback = 252L,          # 12 months momentum
+        lookback = CRYPTO_PERIODS_PER_YEAR,  # 1 year of calendar-day rows
+        sharpe_window = 3L * CRYPTO_PERIODS_PER_YEAR,  # 3 years of calendar-day rows
         beta_window = 252L,       # 12 months beta estimation
         cost_bps = 30,            # 0.3% per trade (crypto spreads wider)
         n_long = 5,               # Top 5 coins
@@ -207,7 +208,7 @@ plan_crypto_momentum <- function() {
       library(scales)
 
       # Function to compute rolling Sharpe
-      rolling_sharpe <- function(df, window_days = 756) {  # 36 months ≈ 756 trading days
+      rolling_sharpe <- function(df, window_days) {
         df |>
           arrange(date) |>
           mutate(
@@ -220,9 +221,11 @@ plan_crypto_momentum <- function() {
 
       # Compute for both strategies
       combined <- bind_rows(
-        rolling_sharpe(crypto_bt_baseline$performance) |>
+        rolling_sharpe(crypto_bt_baseline$performance,
+                       window_days = crypto_mom_params$sharpe_window) |>
           mutate(strategy = "Baseline (Total Mom)"),
-        rolling_sharpe(crypto_bt_btc_adj$performance) |>
+        rolling_sharpe(crypto_bt_btc_adj$performance,
+                       window_days = crypto_mom_params$sharpe_window) |>
           mutate(strategy = "BTC-Adjusted")
       ) |>
         select(date, strategy, roll_sharpe)
