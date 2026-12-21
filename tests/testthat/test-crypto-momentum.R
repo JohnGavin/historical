@@ -1,5 +1,7 @@
 testthat::local_edition(3)
 source(here::here("R/crypto_momentum.R"))
+# CRYPTO_PERIODS_PER_YEAR (default of periods_per_year) lives here (#1196 f3).
+source(here::here("R/crypto_momentum_helpers.R"))
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
