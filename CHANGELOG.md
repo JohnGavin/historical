@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-21 (crypto momentum windows in calendar days, Refs #1196)
+
+### Completed
+- Owner decision 2026-12-21 ("365 and 1,095 days"): crypto returns are one row per calendar day, so `crypto_mom_params$lookback` is now `CRYPTO_PERIODS_PER_YEAR` (365, was 252) and the new `crypto_mom_params$sharpe_window` is `3L * CRYPTO_PERIODS_PER_YEAR` (1,095, was a literal 756 default in the rolling-Sharpe target, now passed explicitly). `build_crypto_signals(lookback=)` defaults to the constant.
+- Separate commit, beyond the literal ask: `crypto_mom_params$beta_window` and `calculate_btc_beta(lookback=)` default also move to 365, so the beta matches the momentum window (`mom_total - beta * btc_mom`).
+- Effects (measured on current data): no ticker dropped; first signal 113 days later; first date with at least 10 eligible tickers 2021-02-16 -> 2021-06-09; rolling Sharpe starts about 452 rows later.
+- Tests: new `test-crypto-momentum-windows-1196.R` (params, no literal window in the rolling-Sharpe target, function defaults). Falsified: reverting to 252/756 gives 4 failures.
+- Out of scope: `SOL_LOOKBACK`/`SOL_BETA_WIN`, `R/solana_defi_data.R` (dead code), package `hd_rolling_sharpe(ann_factor=252)`.
+
+### Known Limitations
+- Target results update only after `scripts/build.sh` in the main checkout.
+
 ## 2026-12-20 (crypto momentum rebalance costs, Refs #1196)
 
 ### Completed
