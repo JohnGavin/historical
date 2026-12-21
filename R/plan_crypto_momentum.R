@@ -17,7 +17,7 @@ plan_crypto_momentum <- function() {
       list(
         lookback = CRYPTO_PERIODS_PER_YEAR,  # 1 year of calendar-day rows
         sharpe_window = 3L * CRYPTO_PERIODS_PER_YEAR,  # 3 years of calendar-day rows
-        beta_window = 252L,       # 12 months beta estimation
+        beta_window = CRYPTO_PERIODS_PER_YEAR,  # 1 year of calendar-day rows, same as lookback
         cost_bps = 30,            # 0.3% per trade (crypto spreads wider)
         n_long = 5,               # Top 5 coins
         n_short = 5,              # Bottom 5 coins
@@ -70,7 +70,7 @@ plan_crypto_momentum <- function() {
     }),
 
 
-    # ── BTC Beta: Rolling 252-day regression ──────────────────────────
+    # ── BTC Beta: Rolling beta_window-row regression ──────────────────────────
     targets::tar_target(crypto_btc_beta, {
       library(dplyr)
       source(here::here("R/crypto_momentum.R"))
