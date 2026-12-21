@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-12-21 (session summary: PR triage, #1196 cost fix, S46 regression from #869)
+
+### Completed
+- Merged 6 PRs on the owner's "merge": #1174, #1173, #1171, #1168, #1163, #869.
+- Closed 7 stale PRs with a comment each, branches kept: #476, #927, #928, #1079 and #887 (content already on main); #1016 and #1063 (old session notes that conflict with main).
+- #1196: PR #1221 fixes findings 1 and 2 in `apply_rebalance_costs()`. A missing rebalance date now aborts instead of dropping its cost, and a rebalance on the last sample date is no longer charged. Tests were written first and seen red. Finding 3 was measured only: the crypto and SOL returns have 365 rows a year and 28.6% of dates are weekends, so the 252-day convention understates Sharpe by about 1.20 times. The switch is waiting on the owner's decision.
+- PR #1222 fixes the S46 test failure that merging #869 caused. It allow-lists the two bdbb close-row hypothesis repeats with max_rows = 2 and a reason. A critic reviewed it: APPROVE-WITH-CHANGES, no blockers. All four requested changes are applied: times in UTC, precise wording, the test header, and a test tightened so a stale allow-list entry turns it red (checked red on a fake entry, then green).
+
+### Failed Approaches
+- Merged #869 because its merge state was clean and its checks list was empty. An empty list is not a pass: root `R/`, `tests/` and `inst/` changes had no CI, and S46 went red on main. From now on, run `scripts/verify.sh` before merging any PR with no checks, or say plainly that the merge is untested.
+
+### Accuracy / Metrics
+- `verify.sh` on #1222 head fe3b3fe: PASS. Root suite total=2744 failed=3 skipped=2 (baseline); package suite total=1378 failed=1 skipped=16 (baseline). CI `verify` on #1222: pass.
+- `verify.sh` on #1221 head f31357f: FAIL, only on S46 (the #869 regression). It needs a re-run once #1222 is merged.
+
+### Known Limitations
+- #1221 and #1222 are open and need the owner's "merge". #1222 merges first.
+- #1221 changes published crypto and SOL momentum numbers. Run `scripts/build.sh` in the main checkout after it merges (targets `crypto_bt_*` and `sol_bt_*`, plus their dashboards).
+- #1169 and #1161 conflict with main and need a rebase.
+- #1198 and #1187 have fixes merged. Check whether anything in them is still open before closing.
+- #1113: the 7-day, 99% coverage check has to pass before the laptop poller can be switched off.
+- #1112 (run `verify.sh` in CI for root-pipeline PRs) is the structural fix for the #869 miss. The `verify` CI job now runs on PRs, so check its path filter before building anything new.
+- roborev: 3 open reviews above the threshold in this repo (job_id 17274, 17275, 17733; max=high).
+
 ## 2026-12-20 (session summary: Kalshi as a risk input, #1215; OpenBB, #1216)
 
 ### Completed
