@@ -220,15 +220,15 @@ crypto_sharpe_verdict <- function(net_ret, periods_per_year, k_trials,
   r <- r[!is.na(r)]
   ppy <- as.integer(periods_per_year)
 
-  boot <- historicaldata::hd_block_boot_sharpe_ci(
+  boot <- hd_block_boot_sharpe_ci(
     ret = r, n_draws = n_draws, block_size = block_size,
     ci_lo = 0.025, ci_hi = 0.975, seed = seed,
     periods_per_year = ppy
   )
-  dsr <- historicaldata::hd_deflated_sharpe(
+  dsr <- hd_deflated_sharpe(
     r = r, K_trials = k_trials, ann_factor = ppy
   )
-  hac <- historicaldata::hd_hac_sharpe(r = r, ann_factor = ppy)
+  hac <- hd_hac_sharpe(r = r, ann_factor = ppy)
 
   vol <- stats::sd(r) * sqrt(ppy)
   sharpe_geo <- if (is.finite(vol) && vol > 0) {
