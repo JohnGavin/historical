@@ -489,7 +489,13 @@ hd_keff_frob <- function(returns_mat) {
 #'   example from \code{\link{hd_strat_keff_vertox}} (correlation-aware
 #'   count). Do not pass \code{\link{hd_keff_frob}}: that is a concentration
 #'   measure, not a number of tests. Bare `K_eff` is reserved — always pass a
-#'   method-suffixed value.
+#'   method-suffixed value. The count is rounded UP to the next integer (and
+#'   to at least 1) before simulating, because the 99th percentile of the
+#'   null ΔZ falls as the number of tests rises, so rounding down would make
+#'   \code{threshold_99} too high and flag over-fitting less often. A count
+#'   that is an integer only up to solver tolerance (for example 5.0000x)
+#'   therefore rounds up to the next integer; this is the conservative
+#'   direction.
 #' @param n_sim Integer. Number of simulations for the null distribution
 #'   (default 5000).
 #' @param seed Integer. Random seed (default 42).
@@ -507,7 +513,7 @@ hd_keff_frob <- function(returns_mat) {
 #' @export
 hd_delta_z <- function(z_is, z_oos, k_eff_count, n_sim = 5000L, seed = 42L) {
   set.seed(seed)
-  K_int   <- max(1L, round(k_eff_count))
+  K_int   <- max(1L, ceiling(k_eff_count))
   z_star_is  <- max(z_is,  na.rm = TRUE)
   z_star_oos <- max(z_oos, na.rm = TRUE)
   delta_z    <- z_star_is - z_star_oos
@@ -1282,8 +1288,10 @@ hd_trial_sharpe_var <- function(sharpe, n_obs, min_trades = HD_MIN_TRIAL_TRADES)
 #'   the RAW count of strategies tried, or an already correlation-adjusted
 #'   effective count (e.g. \code{k_eff_leaderboard}) -- see
 #'   "Relationship to deflated Sharpe and K_eff" above for which to use with
-#'   \code{rho}. Need not be an integer (rounded up internally via
-#'   \code{ceiling()} after the \code{rho} adjustment).
+#'   \code{rho}. Need not be an integer (rounded to nearest internally via
+#'   \code{round()} after the \code{rho} adjustment, like the \code{K_trials}
+#'   convention of its callers; see issue #1224 for the open rounding
+#'   decision).
 #' @param rho Numeric scalar in \verb{[0, 1)}. Average pairwise correlation
 #'   among the \code{n_tests} trials, used to shrink \code{n_tests} to an
 #'   effective count \code{M_eff}. Pass \code{0} when \code{n_tests} is

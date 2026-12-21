@@ -14,6 +14,18 @@ Returns an empty tibble with all columns correctly typed.  This is the
 single source of truth for column names and types — every strategy must
 populate these columns (NULLs are acceptable for missing metrics).
 }
+\section{The \code{k_eff} column changed meaning}{
+
+\code{k_eff} is the effective number of tests for a falsification run, but
+its meaning follows the code version that built the run. From run_date
+2026-12-18 it is K_eff_strat from \code{\link{hd_strat_keff_vertox}}.
+Every run_date before 2026-12-18 was written by the
+\code{\link{hd_keff_frob}} code path, so those rows hold the Frobenius
+concentration ratio, which is not a count of tests; 2026-12-18 is the first
+observed run_date with K_eff_strat (checked 2026-12-21 against the stored
+results files). Do not compare the column across that boundary.
+}
+
 \seealso{
 Other results: 
 \code{\link{hd_results_append}()},

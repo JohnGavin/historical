@@ -16,7 +16,13 @@ as \code{z_is}).}
 example from \code{\link{hd_strat_keff_vertox}} (correlation-aware
 count). Do not pass \code{\link{hd_keff_frob}}: that is a concentration
 measure, not a number of tests. Bare \code{K_eff} is reserved — always pass a
-method-suffixed value.}
+method-suffixed value. The count is rounded UP to the next integer (and
+to at least 1) before simulating, because the 99th percentile of the
+null ΔZ falls as the number of tests rises, so rounding down would make
+\code{threshold_99} too high and flag over-fitting less often. A count
+that is an integer only up to solver tolerance (for example 5.0000x)
+therefore rounds up to the next integer; this is the conservative
+direction.}
 
 \item{n_sim}{Integer. Number of simulations for the null distribution
 (default 5000).}
