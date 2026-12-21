@@ -22,7 +22,10 @@ plan_crypto_momentum <- function() {
         n_long = 5,               # Top 5 coins
         n_short = 5,              # Bottom 5 coins
         sample_start = as.Date("2017-01-01"),  # Post-ICO bubble
-        sample_end = as.Date("2026-12-31")     # Through present
+        sample_end = as.Date("2026-12-31"),    # Through present
+        # OWNER DECISION PENDING (#1230): placeholder, geometric Sharpe basis
+        # (CAGR / vol). A strategy whose 95% interval lies wholly below it FAILS.
+        sharpe_min = 0.5
       )
     }),
 
@@ -247,12 +250,39 @@ plan_crypto_momentum <- function() {
     }),
 
 
+    # ── Sharpe inference: three-outcome verdict per variant (#1230) ────
+    targets::tar_target(crypto_sharpe_inference, {
+      library(dplyr)
+
+      row_for <- function(label, bt) {
+        dplyr::bind_cols(
+          tibble::tibble(variant = label),
+          crypto_sharpe_verdict(
+            net_ret = bt$performance$net_ret,
+            periods_per_year = CRYPTO_PERIODS_PER_YEAR,
+            k_trials = strat_k_trials_logged,
+            sharpe_min = crypto_mom_params$sharpe_min,
+            seed = 1230L
+          )
+        )
+      }
+
+      dplyr::bind_rows(
+        row_for("Baseline", crypto_bt_baseline),
+        row_for("BTC-Adjusted", crypto_bt_btc_adj)
+      )
+    }),
+
+
     # ── Key Finding: Rescue Test ──────────────────────────────────────
     targets::tar_target(crypto_rescue_test, {
       library(dplyr)
 
-      # Check if the decomposed (BTC-adjusted) variant has positive net Sharpe
-      any_positive <- isTRUE(crypto_bt_btc_adj$summary$net_sharpe > 0)
+      # Rescue succeeds only on a PASS verdict for the decomposed (BTC-adjusted)
+      # variant: interval above zero and deflated-Sharpe p-value <= 0.05 (#1230).
+      verdict <- crypto_sharpe_inference$verdict[
+        crypto_sharpe_inference$variant == "BTC-Adjusted"
+      ]
 
       best_sharpe <- max(c(
         crypto_bt_baseline$summary$net_sharpe,
@@ -267,16 +297,15 @@ plan_crypto_momentum <- function() {
       ]
 
       list(
-        rescue_success = any_positive,
+        rescue_success = identical(verdict, "PASS"),
+        verdict = verdict,
         best_strategy = best_strategy,
         best_sharpe = best_sharpe,
-        interpretation = if (any_positive) {
-          "SUCCESS: The decomposed variant has positive Sharpe. Recommend Phase 2 (perps + funding rates)."
-        } else if (best_sharpe > 0) {
-          "PARTIAL: Baseline positive but decomposed variant fails. Decomposition does not help in crypto."
-        } else {
-          "FAILURE: Both variants have negative Sharpe. If commodities also fail (Issue #134), GLOBAL ABANDON justified."
-        }
+        interpretation = switch(verdict,
+          PASS = "PASS: The decomposed variant's Sharpe interval is above zero after multiple-testing deflation. Recommend Phase 2 (perps + funding rates).",
+          FAIL = "FAIL: The decomposed variant's Sharpe interval lies below the minimum worth pursuing. Do not pursue.",
+          "INDETERMINATE: Not distinguishable from zero with the data; do not proceed on this evidence."
+        )
       )
     })
 

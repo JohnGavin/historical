@@ -180,3 +180,84 @@ backtest_weekly_momentum <- function(signals, returns, cost_bps = 30,
     )
   )
 }
+
+
+#' Three-outcome Sharpe verdict for a crypto momentum net-return series
+#'
+#' Replaces the single-number "net Sharpe > 0" rescue test (#1230). The verdict
+#' comes from the uncertainty of the Sharpe ratio, not from its sign.
+#'
+#' Estimand: the geometric Sharpe, CAGR / annualised volatility of the compounded
+#' net wealth path. `net_ret` is passed UNCHANGED (never exponentiated) to
+#' [hd_block_boot_sharpe_ci()], which compounds it as `prod(1 + x)`. `net_ret` is
+#' a weighted sum of coin log returns across a long-short book, not a portfolio
+#' log return, and the backtest already compounds it as simple
+#' (`cumprod(1 + net_ret)`); the interval therefore matches the wealth path the
+#' backtest reports. Computing true simple portfolio returns is a later step.
+#'
+#' The two deciding legs differ in estimand: the interval is geometric, the
+#' deflated-Sharpe p-value tests the arithmetic mean of `net_ret`. PASS needs both.
+#'
+#' Order (mutually exclusive): PASS if the lower interval bound is above 0 and the
+#' deflated-Sharpe p-value is at most 0.05; else FAIL if the upper bound is below
+#' `sharpe_min`; else INDETERMINATE. A missing bound or p-value never gives PASS
+#' or FAIL.
+#'
+#' @param net_ret Numeric vector of net daily returns (decimals), calendar-contiguous.
+#' @param periods_per_year Integer. Return rows per year (365 for crypto).
+#' @param k_trials Integer. Number of trials for the deflated Sharpe.
+#' @param sharpe_min Numeric. Geometric Sharpe below which a strategy is
+#'   rejected (owner decision, #1230).
+#' @param block_size Integer. Bootstrap block length in rows.
+#' @param n_draws Integer. Bootstrap draws.
+#' @param seed Integer. Bootstrap seed.
+#' @return One-row tibble: `net_sharpe_arith`, `sharpe_geo`, `boot_lo`,
+#'   `boot_hi`, `hac_t`, `dsr`, `dsr_pvalue`, `k_trials`, `verdict`.
+crypto_sharpe_verdict <- function(net_ret, periods_per_year, k_trials,
+                                  sharpe_min, block_size = 21L,
+                                  n_draws = 2000L, seed) {
+  r <- as.numeric(net_ret)
+  r <- r[!is.na(r)]
+  ppy <- as.integer(periods_per_year)
+
+  boot <- historicaldata::hd_block_boot_sharpe_ci(
+    ret = r, n_draws = n_draws, block_size = block_size,
+    ci_lo = 0.025, ci_hi = 0.975, seed = seed,
+    periods_per_year = ppy
+  )
+  dsr <- historicaldata::hd_deflated_sharpe(
+    r = r, K_trials = k_trials, ann_factor = ppy
+  )
+  hac <- historicaldata::hd_hac_sharpe(r = r, ann_factor = ppy)
+
+  vol <- stats::sd(r) * sqrt(ppy)
+  sharpe_geo <- if (is.finite(vol) && vol > 0) {
+    (prod(1 + r)^(ppy / length(r)) - 1) / vol
+  } else {
+    NA_real_
+  }
+
+  boot_lo <- boot$sharpe_lo
+  boot_hi <- boot$sharpe_hi
+  dsr_p <- dsr$dsr_pvalue
+
+  verdict <- if (isTRUE(boot_lo > 0) && isTRUE(dsr_p <= 0.05)) {
+    "PASS"
+  } else if (isTRUE(boot_hi < sharpe_min)) {
+    "FAIL"
+  } else {
+    "INDETERMINATE"
+  }
+
+  tibble::tibble(
+    net_sharpe_arith = hac$naive_sharpe,
+    sharpe_geo = sharpe_geo,
+    boot_lo = boot_lo,
+    boot_hi = boot_hi,
+    hac_t = hac$hac_tstat,
+    dsr = dsr$dsr,
+    dsr_pvalue = dsr_p,
+    k_trials = as.integer(k_trials),
+    verdict = verdict
+  )
+}

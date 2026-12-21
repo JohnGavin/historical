@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-21 (crypto rescue test: PASS / FAIL / INDETERMINATE from Sharpe uncertainty, Refs #1230)
+
+### Completed
+- `crypto_rescue_test` no longer says `rescue_success = net_sharpe > 0`. New pure helper `crypto_sharpe_verdict()` (`R/crypto_momentum_helpers.R`) and new target `crypto_sharpe_inference` (one row per variant) give a verdict: PASS if the 95% block-bootstrap interval of the geometric Sharpe is above 0 and the deflated-Sharpe p-value is at most 0.05 (K from `strat_k_trials_logged`); else FAIL if the upper bound is below `crypto_mom_params$sharpe_min`; else INDETERMINATE. `rescue_success` is true only for a BTC-Adjusted PASS; the target also gains `verdict`.
+- `sharpe_min = 0.5` (geometric basis) is a placeholder: owner decision pending.
+- Expected after the next `scripts/build.sh` (computed read-only from the current store): Baseline interval -0.44..1.23, BTC-Adjusted -0.74..0.62, both INDETERMINATE at K = 20.
+- Tests: new `test-crypto-rescue-verdict-1230.R`. Falsified: changing the PASS rule to `sharpe_geo > 0` gives 2 failures (weak-positive and K tests); restored, 0 failures.
+
+### Known Limitations
+- Target results update only after `scripts/build.sh` in the main checkout. Uses the project-wide K (20) as a conservative hurdle; a crypto-family K is a later step. `net_ret` is a weighted sum of log returns compounded as simple, as the backtest does.
+
 ## 2026-12-21 (crypto momentum windows in calendar days, Refs #1196)
 
 ### Completed
