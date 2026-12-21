@@ -38,7 +38,7 @@ test_that("hd_delta_z rounds a fractional effective count UP (sceptical directio
   z_oos <- c(0.2, 0.5, 0.1, 0.4)
   at <- function(k) hd_delta_z(z_is, z_oos, k_eff_count = k, n_sim = 2000L, seed = 7L)$threshold_99
   expect_equal(at(5.41), at(6))
-  expect_equal(at(5), at(5))
+  expect_false(isTRUE(all.equal(at(5), at(6))))
   expect_equal(at(0.3), at(1))
 })
 
