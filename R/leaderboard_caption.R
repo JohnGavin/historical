@@ -58,6 +58,106 @@
   )
 }
 
+# ---- Levels in use: read from their homes, never typed ----------------------
+#
+# The leaderboard shows three kinds of level: the verdict p cut-offs (home:
+# STRATEGY_VERDICT_RULE, R/strategy_verdict.R), the detection alpha and power
+# (home: the formals of hd_detection_power(); R/plan_leaderboard.R calls it
+# without passing either, so its defaults ARE the levels in use; a test guards
+# that call) and the bootstrap interval (home: the `boot_params` target,
+# R/plan_bootstrap_ci.R). This file only READS them. A value that cannot be
+# read is NA and prints as "not available", never as a default number.
+
+.lv_na <- "not available"
+
+# Evaluate a formal default of a function to a single number, else NA.
+.lv_formal <- function(fn, name) {
+  if (!is.function(fn)) return(NA_real_)
+  expr <- formals(fn)[[name]]
+  if (is.null(expr) || identical(expr, quote(expr = ))) return(NA_real_)
+  val <- eval(expr, envir = environment(fn))
+  if (is.numeric(val) && length(val) == 1L) as.numeric(val) else NA_real_
+}
+
+.lv_num <- function(x) {
+  if (is.numeric(x) && length(x) == 1L) as.numeric(x) else NA_real_
+}
+
+#' Levels in use on the leaderboard, read from where each is set
+#'
+#' @param boot_params The `boot_params` target (list with `ci_lo`, `ci_hi`,
+#'   `n_draws`, `block_size`), or NULL when unavailable.
+#' @param rule Verdict threshold list, default [STRATEGY_VERDICT_RULE].
+#' @param detection_fn Function whose `alpha` and `target_power` formals are the
+#'   detection levels in use, default `hd_detection_power`; NULL when the
+#'   package is not loaded.
+#' @return One-row list: `interval_level`, `ci_lo`, `ci_hi`, `n_draws`,
+#'   `block_size`, `verdict_keep_p`, `verdict_fail_p`, `detection_alpha`,
+#'   `detection_power`. Any value that cannot be read is NA_real_.
+#' @noRd
+hd_leaderboard_levels <- function(
+    boot_params,
+    rule = STRATEGY_VERDICT_RULE,
+    detection_fn = if (exists("hd_detection_power", mode = "function")) {
+      get("hd_detection_power", mode = "function")
+    } else NULL) {
+  bp <- if (is.list(boot_params)) boot_params else list()
+  ci_lo <- .lv_num(bp$ci_lo)
+  ci_hi <- .lv_num(bp$ci_hi)
+  list(
+    interval_level  = ci_hi - ci_lo,
+    ci_lo           = ci_lo,
+    ci_hi           = ci_hi,
+    n_draws         = .lv_num(bp$n_draws),
+    block_size      = .lv_num(bp$block_size),
+    verdict_keep_p  = .lv_num(rule$keep_dsr_p_below),
+    verdict_fail_p  = .lv_num(rule$fail_dsr_p_above),
+    detection_alpha = .lv_formal(detection_fn, "alpha"),
+    detection_power = .lv_formal(detection_fn, "target_power")
+  )
+}
+
+#' Format a p-value or alpha as a decimal (0.05, 0.5)
+#'
+#' Six significant digits is a display choice only, to strip floating-point
+#' noise; it is not a parameter of any result.
+#' @noRd
+hd_fmt_decimal <- function(x) {
+  if (!is.numeric(x) || length(x) != 1L || is.na(x)) return(.lv_na)
+  format(signif(x, 6), trim = TRUE, scientific = FALSE)
+}
+
+#' Format a level, power or quantile bound as a percent (90%, 80%, 5%)
+#'
+#' Rounded to six decimals of a percent before printing so that
+#' `0.95 - 0.05` shows as "90%". A display choice, not a parameter.
+#' @noRd
+hd_fmt_percent <- function(x) {
+  if (!is.numeric(x) || length(x) != 1L || is.na(x)) return(.lv_na)
+  paste0(format(round(x * 100, 6), trim = TRUE, scientific = FALSE), "%")
+}
+
+# A count (draws, block length) as plain digits.
+.lv_count <- function(x) {
+  if (!is.numeric(x) || length(x) != 1L || is.na(x)) return(.lv_na)
+  format(round(x), trim = TRUE, scientific = FALSE, big.mark = "")
+}
+
+#' One plain line stating the levels in use, for above the Full Period table
+#' @param lv Output of [hd_leaderboard_levels()].
+#' @noRd
+hd_leaderboard_levels_line <- function(lv) {
+  paste0(
+    "Settings in use for this table: the verdict needs a deflated-Sharpe p below ",
+    hd_fmt_decimal(lv$verdict_keep_p), " to keep a strategy and above ",
+    hd_fmt_decimal(lv$verdict_fail_p), " to fail it; detection power assumes alpha ",
+    hd_fmt_decimal(lv$detection_alpha), " at ", hd_fmt_percent(lv$detection_power),
+    " power; intervals are ", hd_fmt_percent(lv$interval_level),
+    " block-bootstrap (", .lv_count(lv$n_draws), " draws, ",
+    .lv_count(lv$block_size), "-month blocks)."
+  )
+}
+
 #' Build the Rankings caption pieces
 #'
 #' @param full Leaderboard data frame (one row per strategy).
@@ -70,12 +170,17 @@
 #'   as the first visible bullet. Built by `strategy_verdict_counts_text()`.
 #' @param verdict_rule_text Optional statement of the verdict rule, shown as the
 #'   first detail bullet. Built by `strategy_verdict_rule_text()`.
+#' @param levels Output of [hd_leaderboard_levels()]: the detection and
+#'   bootstrap levels printed in the Detection and Sharpe CI bullets. NULL
+#'   (no levels read) prints "not available", never a default number.
 #' @return list(short = <ul>, details = <ul>) of htmltools tags.
 #' @noRd
 hd_leaderboard_caption <- function(full, gh_base, git_sha, kraw, keff,
                                    has_sharpe_ci, n_ci_crosses_zero,
-                                   verdict_text = NULL, verdict_rule_text = NULL) {
+                                   verdict_text = NULL, verdict_rule_text = NULL,
+                                   levels = NULL) {
   N <- nrow(full)
+  lv <- if (is.null(levels)) hd_leaderboard_levels(NULL, detection_fn = NULL) else levels
   code_url <- function(path, anchor = "") sprintf("%s/blob/%s/%s%s", gh_base, git_sha, path, anchor)
   code_link <- function(label, path, anchor = "") {
     .lc_a(htmltools::tags$code(label), code_url(path, anchor))
@@ -327,7 +432,9 @@ hd_leaderboard_caption <- function(full, gh_base, git_sha, kraw, keff,
       .lc_p(
         "Detection = 3-state verdict from ", htmltools::tags$code("hd_detection_power()"), " (",
         htmltools::tags$code("detection-power-required"), " rule): whether this row's own sample has ",
-        "enough data to distinguish its Sharpe from zero at alpha=0.05 one-sided, 80% power. A strategy ",
+        "enough data to distinguish its Sharpe from zero at alpha=",
+        hd_fmt_decimal(lv$detection_alpha), " one-sided, ",
+        hd_fmt_percent(lv$detection_power), " power. A strategy ",
         "that passes the single test but fails once corrected for testing ", kraw, " strategies (K_eff = ",
         keff, ") is marked distinctly (◆ “fails MT-correction”), not rendered identically ",
         "to one that clears both bars — see #726.")
@@ -344,10 +451,13 @@ hd_leaderboard_caption <- function(full, gh_base, git_sha, kraw, keff,
 
   if (isTRUE(has_sharpe_ci)) {
     li$sharpe_ci <- .lc_li(
-      "Sharpe CI", paste0("⚠ marks ", n_ci_crosses_zero, " of ", N, " whose 90% CI spans zero."),
+      "Sharpe CI", paste0("⚠ marks ", n_ci_crosses_zero, " of ", N, " whose ",
+                          hd_fmt_percent(lv$interval_level), " CI spans zero."),
       .lc_html(
         .lc_p(
-          "Sharpe is shown as point [90% block-bootstrap CI lo, hi] (1000 draws, 3-month blocks — ",
+          "Sharpe is shown as point [", hd_fmt_percent(lv$interval_level),
+          " block-bootstrap CI lo, hi] (", .lv_count(lv$n_draws), " draws, ",
+          .lv_count(lv$block_size), "-month blocks — ",
           "R/plan_bootstrap_ci.R); ⚠ marks the ", n_ci_crosses_zero, " of ", N,
           " strateg", .lc_plural_y(n_ci_crosses_zero),
           " whose CI spans zero — a positive point estimate there is not evidence the true ",
