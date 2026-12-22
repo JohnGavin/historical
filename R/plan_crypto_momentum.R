@@ -292,7 +292,7 @@ plan_crypto_momentum <- function() {
       }
       verdict_for <- function(bt, gap) {
         crypto_sharpe_verdict(
-          net_ret = bt$performance$net_ret,
+          net_ret = crypto_ordered_net_ret(bt),
           periods_per_year = CRYPTO_PERIODS_PER_YEAR,
           k_trials = strat_k_trials_logged,
           alpha = inference_params$alpha,

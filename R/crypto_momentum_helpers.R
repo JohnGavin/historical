@@ -397,3 +397,17 @@ crypto_sharpe_verdict <- function(net_ret, periods_per_year, k_trials, alpha,
     tibble::tibble(verdict = verdict)
   )
 }
+
+#' Net returns of a backtest in calendar order
+#'
+#' The `performance` table of the backtests is not guaranteed to be sorted by
+#' date (rows added for rebalance costs can land out of order), and a block
+#' bootstrap or HAC estimate on an unsorted series pairs days that are not
+#' neighbours. Sort by date before any time-series inference.
+#'
+#' @param bt Backtest result: a list with `performance` holding `date` and `net_ret`.
+#' @return Numeric vector of `net_ret`, ordered by `date`.
+crypto_ordered_net_ret <- function(bt) {
+  perf <- bt$performance
+  perf$net_ret[order(perf$date)]
+}

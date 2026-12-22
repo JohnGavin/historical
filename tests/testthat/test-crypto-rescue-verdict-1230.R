@@ -152,6 +152,17 @@ test_that("a missing or out-of-range level aborts instead of defaulting", {
   expect_error(verdict_of(r, ci_level = NA_real_), "strictly between")
 })
 
+test_that("the verdict series is in calendar order even when performance is not", {
+  bt <- list(performance = tibble::tibble(
+    date = as.Date("2020-01-01") + c(3, 4, 0, 1, 2),
+    net_ret = c(0.4, 0.5, 0.1, 0.2, 0.3)
+  ))
+  expect_equal(crypto_ordered_net_ret(bt), c(0.1, 0.2, 0.3, 0.4, 0.5))
+  # the target passes this ordered series, not bt$performance$net_ret
+  src <- paste(readLines(here::here("R/plan_crypto_momentum.R")), collapse = "\n")
+  expect_match(src, "net_ret = crypto_ordered_net_ret(bt)", fixed = TRUE)
+})
+
 # ── Smallest detectable Sharpe ───────────────────────────────────────────────
 
 test_that("mde_sharpe follows the stated formula from the interval", {
