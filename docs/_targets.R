@@ -230,6 +230,7 @@ source(here::here("R/plan_mom_prepeak.R"))
 source(here::here("R/plan_mom_prepeak_gauntlet.R"))
 source(here::here("R/plan_fip_screen.R"))
 source(here::here("R/plan_add_crowding.R"))
+source(here::here("R/plan_inference_params.R"))  # #1230: one home for levels/seeds
 source(here::here("R/plan_crypto_momentum.R"))
 source(here::here("R/plan_solana_momentum.R"))
 source(here::here("R/plan_olmar.R"))
@@ -330,6 +331,7 @@ c(plan_strategy_names(),
   plan_mom_prepeak_gauntlet(),
   plan_fip_screen(),
   plan_add_crowding(),
+  plan_inference_params(),
   plan_crypto_momentum(),
   plan_solana_momentum(),
   plan_olmar(),
