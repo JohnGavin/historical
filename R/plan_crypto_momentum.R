@@ -23,9 +23,9 @@ plan_crypto_momentum <- function() {
         n_short = 5,              # Bottom 5 coins
         sample_start = as.Date("2017-01-01"),  # Post-ICO bubble
         sample_end = as.Date("2026-12-31"),    # Through present
-        # OWNER DECISION PENDING (#1230): placeholder, geometric Sharpe basis
-        # (CAGR / vol). A strategy whose 95% interval lies wholly below it FAILS.
-        sharpe_min = 0.5
+        # Bootstrap block length in calendar-day rows (about one month), #1230.
+        # Levels, draws and seed live in `inference_params`, not here.
+        boot_block_days = 21L
       )
     }),
 
@@ -250,39 +250,105 @@ plan_crypto_momentum <- function() {
     }),
 
 
+
+
+
     # ── Sharpe inference: three-outcome verdict per variant (#1230) ────
+    # Every level, draw count and seed comes from `inference_params`, the block
+    # length from `crypto_mom_params`: nothing is typed here, and changing a
+    # value rebuilds this target and `crypto_rescue_test` only.
+    #
+    # Alternative each variant is compared with (paired by date, same units):
+    #   Baseline      vs BTC buy-and-hold (zero cost), the asset you would hold
+    #   BTC-Adjusted  vs Baseline, the variant it is meant to rescue
+    # `net_ret` is a weighted sum of per-coin LOG returns minus cost. The BTC leg
+    # is the per-coin return of BTC: as a simple return (exp(ret) - 1, what a
+    # holder earns, DECIDES the verdict) and as a log return (`*_btc_log`
+    # columns, reported alongside; it understates buy-and-hold by the volatility
+    # drag).
     targets::tar_target(crypto_sharpe_inference, {
       library(dplyr)
 
-      row_for <- function(label, bt) {
-        dplyr::bind_cols(
-          tibble::tibble(variant = label),
-          crypto_sharpe_verdict(
-            net_ret = bt$performance$net_ret,
-            periods_per_year = CRYPTO_PERIODS_PER_YEAR,
-            k_trials = strat_k_trials_logged,
-            sharpe_min = crypto_mom_params$sharpe_min,
-            seed = 1230L
-          )
+      perf_ret <- function(bt) {
+        tibble::tibble(
+          date = as.Date(bt$performance$date), ret = bt$performance$net_ret
+        )
+      }
+      btc_log <- crypto_returns |>
+        filter(ticker == "BTC") |>
+        transmute(date = as.Date(date), ret = ret)
+      btc_simple <- btc_log |> mutate(ret = exp(ret) - 1)
+
+      gap_for <- function(strategy, alternative, label) {
+        crypto_paired_gap(
+          strategy, alternative, label,
+          periods_per_year = CRYPTO_PERIODS_PER_YEAR,
+          ci_level = inference_params$ci_level,
+          n_draws = inference_params$n_draws,
+          block_size = crypto_mom_params$boot_block_days,
+          min_n = inference_params$min_n,
+          seed = inference_params$seed
+        )
+      }
+      verdict_for <- function(bt, gap) {
+        crypto_sharpe_verdict(
+          net_ret = bt$performance$net_ret,
+          periods_per_year = CRYPTO_PERIODS_PER_YEAR,
+          k_trials = strat_k_trials_logged,
+          alpha = inference_params$alpha,
+          ci_level = inference_params$ci_level,
+          target_power = inference_params$target_power,
+          block_size = crypto_mom_params$boot_block_days,
+          n_draws = inference_params$n_draws,
+          seed = inference_params$seed,
+          gap = gap
         )
       }
 
+      base_ret <- perf_ret(crypto_bt_baseline)
+      adj_ret <- perf_ret(crypto_bt_btc_adj)
+
+      base_gap <- gap_for(base_ret, btc_simple, "BTC buy-and-hold")
+      base_gap_log <- gap_for(base_ret, btc_log, "BTC buy-and-hold (log)")
+      adj_gap <- gap_for(adj_ret, base_ret, "Baseline")
+
       dplyr::bind_rows(
-        row_for("Baseline", crypto_bt_baseline),
-        row_for("BTC-Adjusted", crypto_bt_btc_adj)
+        dplyr::bind_cols(
+          tibble::tibble(variant = "Baseline"),
+          verdict_for(crypto_bt_baseline, base_gap),
+          tibble::tibble(
+            gap_sharpe_btc_log = base_gap_log$gap_sharpe,
+            gap_lo_btc_log = base_gap_log$gap_lo,
+            gap_hi_btc_log = base_gap_log$gap_hi
+          )
+        ),
+        dplyr::bind_cols(
+          tibble::tibble(variant = "BTC-Adjusted"),
+          verdict_for(crypto_bt_btc_adj, adj_gap),
+          tibble::tibble(
+            gap_sharpe_btc_log = NA_real_,
+            gap_lo_btc_log = NA_real_,
+            gap_hi_btc_log = NA_real_
+          )
+        )
       )
     }),
 
 
     # ── Key Finding: Rescue Test ──────────────────────────────────────
+    # The interpretation text is built from the verdict and the target values,
+    # with every level read from `inference_params` (no typed numbers).
     targets::tar_target(crypto_rescue_test, {
       library(dplyr)
 
       # Rescue succeeds only on a PASS verdict for the decomposed (BTC-adjusted)
-      # variant: interval above zero and deflated-Sharpe p-value <= 0.05 (#1230).
-      verdict <- crypto_sharpe_inference$verdict[
-        crypto_sharpe_inference$variant == "BTC-Adjusted"
+      # variant: interval above zero, deflated-Sharpe p-value <= alpha, and not
+      # clearly worse than the Baseline it is meant to rescue (#1230).
+      row <- crypto_sharpe_inference[
+        crypto_sharpe_inference$variant == "BTC-Adjusted", ,
+        drop = FALSE
       ]
+      verdict <- row$verdict
 
       best_sharpe <- max(c(
         crypto_bt_baseline$summary$net_sharpe,
@@ -296,16 +362,54 @@ plan_crypto_momentum <- function() {
         ))
       ]
 
+      level_txt <- sprintf("%.2f", inference_params$ci_level)
+      alpha_txt <- sprintf("%.2f", inference_params$alpha)
+
+      interpretation <- switch(verdict,
+        PASS = sprintf(
+          paste0(
+            "PASS: the decomposed variant's Sharpe interval (level %s) has lower ",
+            "bound %.2f above zero, its deflated-Sharpe p-value %.3f is at most ",
+            "alpha %s, and it is not clearly worse than %s (gap upper bound %.2f). ",
+            "Recommend Phase 2 (perps + funding rates)."
+          ),
+          level_txt, row$boot_lo, row$dsr_pvalue, alpha_txt,
+          row$alternative, row$gap_hi
+        ),
+        FAIL = if (isTRUE(row$boot_hi < 0)) {
+          sprintf(
+            paste0(
+              "FAIL: the decomposed variant's whole Sharpe interval (level %s) ",
+              "lies below zero (upper bound %.2f). Do not pursue."
+            ),
+            level_txt, row$boot_hi
+          )
+        } else {
+          sprintf(
+            paste0(
+              "FAIL: the decomposed variant is clearly worse than %s: the upper ",
+              "bound of its Sharpe gap (level %s) is %.2f, below zero. Do not pursue."
+            ),
+            row$alternative, level_txt, row$gap_hi
+          )
+        },
+        sprintf(
+          paste0(
+            "INDETERMINATE: not distinguishable at this history; smallest ",
+            "detectable Sharpe %.2f. This may mean too little history, not ",
+            "that the strategy is worthless.%s Do not proceed on this evidence."
+          ),
+          row$mde_sharpe,
+          if (is.na(row$gap_reason)) "" else paste0(" Gap not computed: ", row$gap_reason, ".")
+        )
+      )
+
       list(
         rescue_success = identical(verdict, "PASS"),
         verdict = verdict,
         best_strategy = best_strategy,
         best_sharpe = best_sharpe,
-        interpretation = switch(verdict,
-          PASS = "PASS: The decomposed variant's Sharpe interval is above zero after multiple-testing deflation. Recommend Phase 2 (perps + funding rates).",
-          FAIL = "FAIL: The decomposed variant's Sharpe interval lies below the minimum worth pursuing. Do not pursue.",
-          "INDETERMINATE: Not distinguishable from zero with the data; do not proceed on this evidence."
-        )
+        interpretation = interpretation
       )
     })
 
