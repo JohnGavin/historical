@@ -235,6 +235,33 @@ apply_rebalance_costs <- function(portfolio_rets, turnover_calc, calendar_dates,
 }
 
 
+#' Sort a backtest return table by date and reject duplicate dates (internal)
+#'
+#' Run immediately before the order-dependent cumprod/cummax block. The arrange
+#' makes the order explicit; the check is a duplicate-date guard (after sorting,
+#' "strictly increasing" can only fail on a repeated date or an NA date). The
+#' ordering of the input itself is tested separately (#1233).
+#'
+#' @param portfolio_rets Tibble with a `date` column.
+#' @param fn_name Character. Calling function name, for the error message.
+#' @return `portfolio_rets` sorted by date.
+#' @noRd
+sort_and_check_dates <- function(portfolio_rets, fn_name) {
+  portfolio_rets <- dplyr::arrange(portfolio_rets, date)
+  d <- portfolio_rets$date
+  if (anyNA(d) || (length(d) > 1L && any(diff(as.numeric(d)) <= 0))) {
+    cli::cli_abort(
+      c(
+        "x" = "{fn_name}(): portfolio dates are not strictly increasing after sorting.",
+        "i" = "A duplicated or missing date would make cumprod()/cummax() meaningless."
+      ),
+      class = "backtest_dates_not_increasing"
+    )
+  }
+  portfolio_rets
+}
+
+
 #' Backtest Crypto Momentum
 #'
 #' Long-short portfolio: long top 5, short bottom 5 by signal. Monthly rebalancing.
@@ -364,8 +391,9 @@ backtest_crypto_momentum <- function(signals, returns, cost_bps = 30,
     fn_name = "backtest_crypto_momentum"
   )
 
-  # Compute cumulative returns
+  # Compute cumulative returns (sorted explicitly: order-dependent, #1233)
   portfolio_rets <- portfolio_rets |>
+    sort_and_check_dates("backtest_crypto_momentum") |>
     dplyr::mutate(
       cum_ret_gross = cumprod(1 + port_ret),
       cum_ret_net = cumprod(1 + net_ret)

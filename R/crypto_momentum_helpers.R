@@ -128,8 +128,9 @@ backtest_weekly_momentum <- function(signals, returns, cost_bps = 30,
     fn_name = "backtest_weekly_momentum"
   )
 
-  # Compute cumulative returns
+  # Compute cumulative returns (sorted explicitly: order-dependent, #1233)
   portfolio_rets <- portfolio_rets |>
+    sort_and_check_dates("backtest_weekly_momentum") |>
     dplyr::mutate(
       cum_ret_gross = cumprod(1 + port_ret),
       cum_ret_net = cumprod(1 + net_ret)
