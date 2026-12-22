@@ -182,10 +182,75 @@ backtest_weekly_momentum <- function(signals, returns, cost_bps = 30,
 }
 
 
+
+
+# Columns describing the paired comparison with the alternative, in one place so
+# the verdict row has the same shape with and without an alternative.
+.CRYPTO_GAP_COLS <- c(
+  "alternative", "gap_sharpe", "gap_lo", "gap_hi", "gap_p_mean_diff",
+  "n_paired", "gap_reason"
+)
+
+#' Paired Sharpe gap between a strategy and the alternative held instead
+#'
+#' The strategy's Sharpe minus the alternative's, computed day by day on the
+#' dates both series share, with a paired block bootstrap
+#' ([hd_paired_sharpe_diff()]). The gap is an ARITHMETIC Sharpe (mean over
+#' standard deviation), whereas the interval in [crypto_sharpe_verdict()] is
+#' geometric (compound growth over volatility), so the two are not directly
+#' comparable (paired_sharpe.R documents the difference).
+#'
+#' Both series must hold the same kind of return. `net_ret` of the backtests is
+#' a weighted sum of per-coin log returns minus cost; a buy-and-hold leg is
+#' passed as the per-coin return of the asset (log, or simple `exp(ret) - 1`),
+#' with zero cost.
+#'
+#' @param strategy,alternative Data frames with `date` and `ret` (decimals).
+#' @param alternative_label Character. Name of the alternative, reported.
+#' @param periods_per_year,ci_level,n_draws,block_size,min_n,seed Passed to
+#'   [hd_paired_sharpe_diff()] (`ci_level` as `conf`). No defaults: every value
+#'   comes from the parameter home (`inference_params`, `crypto_mom_params`).
+#' @return One-row tibble: `alternative`, `gap_sharpe`, `gap_lo`, `gap_hi`,
+#'   `gap_p_mean_diff` (sign-flip test on the mean of strategy minus
+#'   alternative, not on the Sharpe gap), `n_paired` (days paired by date),
+#'   `gap_reason` (why the bounds are `NA`, else `NA`).
+crypto_paired_gap <- function(strategy, alternative, alternative_label,
+                              periods_per_year, ci_level, n_draws, block_size,
+                              min_n, seed) {
+  joined <- dplyr::inner_join(
+    dplyr::transmute(strategy, date = date, a = ret),
+    dplyr::transmute(alternative, date = date, b = ret),
+    by = "date"
+  )
+  joined <- joined[is.finite(joined$a) & is.finite(joined$b), , drop = FALSE]
+  joined <- joined[order(joined$date), , drop = FALSE]
+
+  res <- hd_paired_sharpe_diff(
+    a = joined$a, b = joined$b,
+    periods_per_year = as.integer(periods_per_year),
+    block_size = as.integer(block_size), n_draws = as.integer(n_draws),
+    min_n = as.integer(min_n), seed = seed, conf = ci_level
+  )
+
+  tibble::tibble(
+    alternative = alternative_label,
+    gap_sharpe = res$diff,
+    gap_lo = res$ci_lo,
+    gap_hi = res$ci_hi,
+    gap_p_mean_diff = res$p_signflip,
+    n_paired = res$n,
+    gap_reason = res$reason
+  )
+}
+
 #' Three-outcome Sharpe verdict for a crypto momentum net-return series
 #'
 #' Replaces the single-number "net Sharpe > 0" rescue test (#1230). The verdict
-#' comes from the uncertainty of the Sharpe ratio, not from its sign.
+#' comes from the uncertainty of the Sharpe ratio and from the comparison with
+#' the alternative the owner would hold instead, not from the sign of the
+#' Sharpe. No threshold is typed here: the significance level, the interval
+#' level, the power, the bootstrap settings and the seed are arguments, and the
+#' pipeline passes them from `inference_params` (R/plan_inference_params.R).
 #'
 #' Estimand: the geometric Sharpe, CAGR / annualised volatility of the compounded
 #' net wealth path. `net_ret` is passed UNCHANGED (never exponentiated) to
@@ -195,34 +260,71 @@ backtest_weekly_momentum <- function(signals, returns, cost_bps = 30,
 #' (`cumprod(1 + net_ret)`); the interval therefore matches the wealth path the
 #' backtest reports. Computing true simple portfolio returns is a later step.
 #'
-#' The two deciding legs differ in estimand: the interval is geometric, the
-#' deflated-Sharpe p-value tests the arithmetic mean of `net_ret`. PASS needs both.
+#' The deciding legs differ in estimand: the interval is geometric, the
+#' deflated-Sharpe p-value tests the arithmetic mean of `net_ret`, and the gap
+#' (see [crypto_paired_gap()]) is an arithmetic Sharpe difference. PASS needs the
+#' first two and a gap that is not clearly negative.
 #'
-#' Order (mutually exclusive): PASS if the lower interval bound is above 0 and the
-#' deflated-Sharpe p-value is at most 0.05; else FAIL if the upper bound is below
-#' `sharpe_min`; else INDETERMINATE. A missing bound or p-value never gives PASS
-#' or FAIL.
+#' Rule, mutually exclusive:
+#' * PASS: the lower interval bound is above 0, the deflated-Sharpe p-value is at
+#'   most `alpha`, and the strategy is not clearly worse than its alternative
+#'   (the upper gap bound is not below 0). With no alternative supplied the gap
+#'   condition is dropped.
+#' * FAIL: the upper interval bound is below 0, or the upper gap bound is below 0.
+#' * INDETERMINATE: everything else. A missing interval bound, p-value or gap
+#'   bound never gives PASS or FAIL; when an alternative WAS supplied but its gap
+#'   bound is missing the verdict cannot be PASS (`gap_reason` says why).
+#'
+#' `mde_sharpe` is the smallest detectable Sharpe: the smallest geometric Sharpe
+#' this history could tell apart from zero at `ci_level`, with probability
+#' `target_power`. It is APPROXIMATE and assumes a roughly symmetric interval:
+#' with `z = qnorm(1 - (1 - ci_level) / 2)` and
+#' `se_hat = (boot_hi - boot_lo) / (2 * z)`, then
+#' `mde_sharpe = se_hat * (z + qnorm(target_power))`. `boot_half_width` is
+#' reported so the symmetry can be checked. PASS also needs the deflated-Sharpe
+#' leg, which `mde_sharpe` does not cover. A long INDETERMINATE run may only mean
+#' too little history.
+#'
+#' The interval level (two-sided, so `boot_lo > 0` is a one-sided test at half
+#' of `1 - ci_level`) and `alpha` are two different tests at different
+#' strictness; they are not reconciled here.
 #'
 #' @param net_ret Numeric vector of net daily returns (decimals), calendar-contiguous.
 #' @param periods_per_year Integer. Return rows per year (365 for crypto).
 #' @param k_trials Integer. Number of trials for the deflated Sharpe.
-#' @param sharpe_min Numeric. Geometric Sharpe below which a strategy is
-#'   rejected (owner decision, #1230).
+#' @param alpha Numeric in (0, 1). Significance level of the deflated-Sharpe leg.
+#' @param ci_level Numeric in (0, 1). Two-sided interval level.
+#' @param target_power Numeric in (0, 1). Power used to size `mde_sharpe`.
 #' @param block_size Integer. Bootstrap block length in rows.
 #' @param n_draws Integer. Bootstrap draws.
 #' @param seed Integer. Bootstrap seed.
+#' @param gap `NULL` (no alternative) or the one-row result of
+#'   [crypto_paired_gap()].
 #' @return One-row tibble: `net_sharpe_arith`, `sharpe_geo`, `boot_lo`,
-#'   `boot_hi`, `hac_t`, `dsr`, `dsr_pvalue`, `k_trials`, `verdict`.
-crypto_sharpe_verdict <- function(net_ret, periods_per_year, k_trials,
-                                  sharpe_min, block_size = 21L,
-                                  n_draws = 2000L, seed) {
+#'   `boot_hi`, `boot_half_width`, `mde_sharpe`, `hac_t`, `dsr`, `dsr_pvalue`,
+#'   `k_trials`, the gap columns (`alternative`, `gap_sharpe`, `gap_lo`,
+#'   `gap_hi`, `gap_p_mean_diff`, `n_paired`, `gap_reason`; all `NA` without an
+#'   alternative) and `verdict`.
+crypto_sharpe_verdict <- function(net_ret, periods_per_year, k_trials, alpha,
+                                  ci_level, target_power, block_size, n_draws,
+                                  seed, gap = NULL) {
+  for (nm in c("alpha", "ci_level", "target_power")) {
+    v <- get(nm)
+    if (!is.numeric(v) || length(v) != 1L || is.na(v) || v <= 0 || v >= 1) {
+      cli::cli_abort(c(
+        "x" = "{.arg {nm}} must be a single number strictly between 0 and 1.",
+        "i" = "Got {.val {v}}. Pass it from {.code inference_params} (#1230)."
+      ))
+    }
+  }
   r <- as.numeric(net_ret)
   r <- r[!is.na(r)]
   ppy <- as.integer(periods_per_year)
 
+  tail_prob <- (1 - ci_level) / 2
   boot <- hd_block_boot_sharpe_ci(
     ret = r, n_draws = n_draws, block_size = block_size,
-    ci_lo = 0.025, ci_hi = 0.975, seed = seed,
+    ci_lo = tail_prob, ci_hi = 1 - tail_prob, seed = seed,
     periods_per_year = ppy
   )
   dsr <- hd_deflated_sharpe(
@@ -241,23 +343,57 @@ crypto_sharpe_verdict <- function(net_ret, periods_per_year, k_trials,
   boot_hi <- boot$sharpe_hi
   dsr_p <- dsr$dsr_pvalue
 
-  verdict <- if (isTRUE(boot_lo > 0) && isTRUE(dsr_p <= 0.05)) {
+  # Smallest detectable Sharpe (approximate, symmetric interval assumed).
+  z_ci <- stats::qnorm(1 - tail_prob)
+  half_width <- (boot_hi - boot_lo) / 2
+  mde <- (half_width / z_ci) * (z_ci + stats::qnorm(target_power))
+
+  alt_supplied <- !is.null(gap)
+  if (alt_supplied) {
+    missing_cols <- setdiff(.CRYPTO_GAP_COLS, names(gap))
+    if (length(missing_cols) > 0L || nrow(gap) != 1L) {
+      cli::cli_abort(c(
+        "x" = "{.arg gap} must be the one-row result of {.fn crypto_paired_gap}.",
+        "i" = "Missing columns: {.val {missing_cols}}; rows: {nrow(gap)}."
+      ))
+    }
+    gap_cols <- gap[, .CRYPTO_GAP_COLS]
+  } else {
+    gap_cols <- tibble::tibble(
+      alternative = NA_character_, gap_sharpe = NA_real_, gap_lo = NA_real_,
+      gap_hi = NA_real_, gap_p_mean_diff = NA_real_, n_paired = NA_integer_,
+      gap_reason = NA_character_
+    )
+  }
+  gap_hi <- gap_cols$gap_hi
+
+  # Not clearly worse than the alternative; with an alternative supplied but no
+  # usable bound this is not established, so PASS is not allowed.
+  gap_not_worse <- !alt_supplied || isTRUE(gap_hi >= 0)
+  clearly_worse <- alt_supplied && isTRUE(gap_hi < 0)
+
+  verdict <- if (isTRUE(boot_lo > 0) && isTRUE(dsr_p <= alpha) && gap_not_worse) {
     "PASS"
-  } else if (isTRUE(boot_hi < sharpe_min)) {
+  } else if (isTRUE(boot_hi < 0) || clearly_worse) {
     "FAIL"
   } else {
     "INDETERMINATE"
   }
 
-  tibble::tibble(
-    net_sharpe_arith = hac$naive_sharpe,
-    sharpe_geo = sharpe_geo,
-    boot_lo = boot_lo,
-    boot_hi = boot_hi,
-    hac_t = hac$hac_tstat,
-    dsr = dsr$dsr,
-    dsr_pvalue = dsr_p,
-    k_trials = as.integer(k_trials),
-    verdict = verdict
+  dplyr::bind_cols(
+    tibble::tibble(
+      net_sharpe_arith = hac$naive_sharpe,
+      sharpe_geo = sharpe_geo,
+      boot_lo = boot_lo,
+      boot_hi = boot_hi,
+      boot_half_width = half_width,
+      mde_sharpe = mde,
+      hac_t = hac$hac_tstat,
+      dsr = dsr$dsr,
+      dsr_pvalue = dsr_p,
+      k_trials = as.integer(k_trials)
+    ),
+    gap_cols,
+    tibble::tibble(verdict = verdict)
   )
 }
