@@ -16,6 +16,17 @@
 - Not migrated here: `boot_params` (R/plan_bootstrap_ci.R), the leaderboard's detection power and the paired-test defaults still carry their own levels; moving them changes published verdicts (e.g. `(1 - 0.90) / 2` is 0.04999999999999999, not 0.05). Follow-up.
 - Target results update only after `scripts/build.sh` in the main checkout. Uses the project-wide K (20) as a conservative hurdle. `net_ret` is a weighted sum of log returns compounded as simple, as the backtest does.
 
+## 2026-12-22 (crypto momentum: keep backtest rows in date order under duckplyr, Refs #1233)
+
+### Completed
+- `docs/_targets.R` attaches duckplyr, whose `left_join()` does not keep the left table's row order. `apply_rebalance_costs()` (shared by `backtest_crypto_momentum()` and `backtest_weekly_momentum()`) joined turnover onto the portfolio returns that way, so `performance` came back out of date order and the `cumprod()`/`cummax()` drawdown ran on scrambled rows. The join is now an order-preserving `match()` lookup.
+- Both backtests sort by date right before the cumulative block (`sort_and_check_dates()`), which also aborts with class `backtest_dates_not_increasing` on a duplicated or missing date (a duplicate-date guard, not an order check).
+- Tests: new `test-crypto-row-order-1233.R`, duckplyr attached only inside each test block (`withr::local_package`), with a last test that dplyr's `left_join` method is back. Falsified: reverting the two R files gives FAIL 8; restored gives FAIL 0, PASS 17.
+- Expected effect on stored numbers (from the stored signals and returns): `crypto_bt_baseline` max drawdown -0.6752 -> -0.6780; `crypto_bt_btc_adj` -0.8172 -> -0.8421. The four `sol_bt_*` targets were already sorted and do not change.
+
+### Known Limitations
+- Stored targets update only after `scripts/build.sh` in the main checkout. Open PR #1231 also edits `R/crypto_momentum_helpers.R` and `R/plan_crypto_momentum.R`; whichever merges second must rebase and rerun `scripts/verify.sh`.
+
 ## 2026-12-21 (crypto momentum windows in calendar days, Refs #1196)
 
 ### Completed
