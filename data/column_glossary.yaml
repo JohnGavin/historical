@@ -9,14 +9,40 @@
 # vocabularies (canonical/description/values); this one holds reader-facing
 # column help (title/short/links). #788 asks to reconcile the two if the
 # shapes fit; they do not yet, so this file is deliberately the smallest one
-# that fits, containing only the DSR entry.
+# that fits.
 #
-# Every number quoted below is from
+# Entry shapes:
+#   - Simple entry: `title` + `short` (plain text). Rendered by
+#     hd_glossary_popover(key) in R/column_popover.R, which reads exactly those
+#     two fields. Entries: mde_sharpe, gap_sharpe (#1230; no numbers typed:
+#     figures come from targets, levels from `inference_params`).
+#   - dsr_pvalue: the richer entry with `conventions`, rendered by
+#     hd_dsr_header_popover().
+#
+# Every number quoted in the dsr_pvalue entry is from
 # explorations/dsr_conventions/results/analysis_output.txt (section 2 grid,
 # ann_factor 252) or from the roxygen section "Two conventions for V" of
 # hd_deflated_sharpe() (packages/historicaldata/R/falsification.R).
 
 columns:
+  mde_sharpe:
+    title: "Smallest detectable Sharpe"
+    short: >-
+      The smallest Sharpe (compound growth over volatility) that this length
+      of history could tell apart from zero at the interval level, with the
+      probability set as target_power. The power and interval level are set in
+      the pipeline's inference parameters. It is approximate and assumes a roughly
+      symmetric interval. With less history it gets larger, so an
+      INDETERMINATE verdict may mean "not enough history to tell".
+  gap_sharpe:
+    title: "Sharpe gap vs alternative"
+    short: >-
+      The strategy's Sharpe minus that of the alternative you would hold
+      instead (for BTC-Adjusted: the Baseline it is meant to rescue; for
+      Baseline: holding BTC), computed day by day on the same dates with a
+      paired block bootstrap. It is an arithmetic Sharpe (mean over
+      volatility), so it is not directly comparable with the growth-based
+      interval.
   dsr_pvalue:
     title: "DSR p-value"
     short: >-
