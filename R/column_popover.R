@@ -151,6 +151,37 @@ hd_dsr_header_popover <- function(conventions, glossary = load_column_glossary()
   )
 }
 
+#' Header label with a popover for any simple glossary entry
+#'
+#' Reads the entry's `title` (label and popover title) and `short` (popover
+#' body) from the glossary; the schema is in data/column_glossary.yaml. Used for
+#' entries that need no conventions, such as `mde_sharpe` and `gap_sharpe`
+#' (#1230).
+#'
+#' @param key Glossary key (the canonical column name).
+#' @param glossary Column glossary (default: loaded from data/).
+#' @return Character scalar of HTML. Aborts (class
+#'   `hd_error_glossary_entry_missing`) when the key, its `title` or its
+#'   `short` is missing: a header is never rendered bare.
+#' @noRd
+hd_glossary_popover <- function(key, glossary = load_column_glossary()) {
+  entry <- glossary[[key]]
+  ok <- is.list(entry) &&
+    is.character(entry$title) && length(entry$title) == 1L && nzchar(entry$title) &&
+    is.character(entry$short) && length(entry$short) == 1L && nzchar(entry$short)
+  if (!ok) {
+    cli::cli_abort(c(
+      "x" = "Column glossary has no usable {.field title} and {.field short} for {.val {key}}.",
+      "i" = "Add it to {.path data/column_glossary.yaml} (#788, #1230)."
+    ), class = "hd_error_glossary_entry_missing")
+  }
+  hd_popover_span(
+    label = entry$title,
+    title = entry$title,
+    content_html = paste0("<p>", .hd_esc(entry$short), "</p>")
+  )
+}
+
 #' DT table container whose headers may carry HTML (popover labels)
 #'
 #' @param col_names Character vector of the data frame's column names.
