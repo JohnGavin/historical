@@ -117,19 +117,21 @@ test_that("a failure one list level down is reported with its element path", {
   expect_match(r$text, "COUNTS: PASS=1 FAIL=1")
 })
 
+H <- "target\tpath\tindex\tkey\treason"
+
 test_that("an allow-listed failure is counted and does not fail the gate", {
   st <- make_store(c(
     'targets::tar_target(swapped, data.frame(date = as.Date("2024-01-01") + c(1, 0, 2)))',
     'targets::tar_target(ok, data.frame(date = as.Date("2024-01-01") + 0:2))'
   ))
   allow <- withr::local_tempfile(fileext = ".tsv")
-  writeLines(c("target\tpath\treason",
-               "swapped\tswapped\tdeliberately reverse-chronological input"), allow)
+  writeLines(c(H,
+               "swapped\tswapped\t\t\ttest-input: deliberately reverse-chronological input"), allow)
   r <- run_gate(st, allow)
   expect_identical(r$status, 0L)
   expect_match(r$text, "COUNTS: PASS=1 FAIL=0 INDETERMINATE=0 N/A=0 ALLOW-LISTED=1")
   expect_match(r$text, "ALLOW-LIST ROWS: 1")
-  expect_match(r$text, "\\[ALLOW-LISTED\\] target=swapped")
+  expect_match(r$text, "ALLOW-LISTED BY REASON: test-input=1")
 
   # The same store without the allow-list row fails: the allow-list is what
   # turned it green, not the check being blind.
@@ -141,21 +143,116 @@ test_that("an allow row without a reason is a usage error (exit 2)", {
     'targets::tar_target(ok, data.frame(date = as.Date("2024-01-01") + 0:2))'
   ))
   allow <- withr::local_tempfile(fileext = ".tsv")
-  writeLines(c("target\tpath\treason", "ok\tok\t"), allow)
+  writeLines(c(H, "ok\tok\t\t\t"), allow)
   r <- run_gate(st, allow)
   expect_identical(r$status, 2L)
   expect_match(r$text, "without a reason")
 })
 
-test_that("an allow row that matches nothing is printed as unused", {
+test_that("an allow row with an index names its column and the table is CHECKED", {
+  code <- c(
+    'targets::tar_target(two, data.frame(
+       as_of_date = as.Date("2024-01-01") + 0:5,
+       exec_date = as.Date("2024-02-01") + 0:5, x = 1))',
+    'targets::tar_target(two_swapped, {
+       d <- data.frame(as_of_date = as.Date("2024-01-01") + 0:5,
+                       exec_date = as.Date("2024-02-01") + 0:5, x = 1)
+       d[c(3, 2), ] <- d[c(2, 3), ]
+       d
+     })')
+  st <- make_store(code)
+  # Without rows both tables are undecidable (several date columns, none `date`).
+  expect_identical(run_gate(st)$status, 3L)
+  allow <- withr::local_tempfile(fileext = ".tsv")
+  writeLines(c(H,
+    "two\ttwo\tas_of_date\t\tseries: advances on as_of_date",
+    "two_swapped\ttwo_swapped\tas_of_date\t\tseries: advances on as_of_date"), allow)
+  r <- run_gate(st, allow)
+  expect_identical(r$status, 1L)
+  expect_match(r$text, "\\[FAIL\\] target=two_swapped")
+  expect_match(r$text, "COUNTS: PASS=1 FAIL=1 INDETERMINATE=0 N/A=0 ALLOW-LISTED=0")
+  expect_match(r$text, "CHECKED VIA ALLOW-LIST INDEX: 2")
+  # An index row is not an exemption: the swapped table cannot be hidden by it.
+  expect_false(grepl("ALLOW-LISTED BY REASON", r$text, fixed = TRUE))
+})
+
+test_that("an allow row with an index and key checks a panel", {
+  st <- make_store(c(
+    'targets::tar_target(panel, {
+       d <- data.frame(g = rep(c("A", "B"), each = 3),
+                       n = rep(c(1, 1), each = 3),
+                       d1 = rep(as.Date("2024-01-01") + 0:2, 2),
+                       d2 = rep(as.Date("2025-01-01") + 0:2, 2))
+       d$d1[4:6] <- rev(d$d1[4:6])
+       d
+     })'
+  ))
+  allow <- withr::local_tempfile(fileext = ".tsv")
+  writeLines(c(H, "panel\tpanel\td1\tg,n\tpanel: key g and n"), allow)
+  r <- run_gate(st, allow)
+  expect_identical(r$status, 1L)
+  expect_match(r$text, "\\[FAIL\\] target=panel path=panel key=g\\+n")
+})
+
+test_that("an allow row with an empty index exempts a table whose dates cannot be decided", {
+  st <- make_store(c(
+    'targets::tar_target(win, data.frame(window_start = as.Date("2024-01-01") + c(5, 0),
+                                         window_end = as.Date("2024-03-01") + c(0, 5)))'
+  ))
+  expect_identical(run_gate(st)$status, 3L)
+  allow <- withr::local_tempfile(fileext = ".tsv")
+  writeLines(c(H, "win\twin\t\t\twindow-metrics: window summary, not a series"), allow)
+  r <- run_gate(st, allow)
+  expect_identical(r$status, 0L)
+  expect_match(r$text, "COUNTS: PASS=0 FAIL=0 INDETERMINATE=0 N/A=0 ALLOW-LISTED=1")
+  expect_match(r$text, "ALLOW-LISTED BY REASON: window-metrics=1")
+})
+
+test_that("a stale allow row (target not in the store) is INDETERMINATE and names the row", {
+  st <- make_store(c(
+    'targets::tar_target(ok, data.frame(date = as.Date("2024-01-01") + 0:2))'
+  ))
+  for (row in c("gone\tgone\t\t\tstale: exempt row",
+                "gone\tgone\tdate\t\tstale: index row")) {
+    allow <- withr::local_tempfile(fileext = ".tsv")
+    writeLines(c(H, row), allow)
+    r <- run_gate(st, allow)
+    expect_identical(r$status, 3L)
+    expect_match(r$text, "\\[INDETERMINATE\\] target=gone path=gone")
+    expect_match(r$text, "stale row")
+  }
+})
+
+test_that("an index row whose index or key column is missing is INDETERMINATE", {
+  st <- make_store(c(
+    'targets::tar_target(t, data.frame(a = as.Date("2024-01-01") + 0:2,
+                                       b = as.Date("2024-02-01") + 0:2, g = "x"))'
+  ))
+  allow <- withr::local_tempfile(fileext = ".tsv")
+  writeLines(c(H, "t\tt\tnope\t\tseries: wrong column"), allow)
+  r <- run_gate(st, allow)
+  expect_identical(r$status, 3L)
+  expect_match(r$text, "index column 'nope' is not in the table")
+
+  writeLines(c(H, "t\tt\ta\tmissing_key\tseries: wrong key"), allow)
+  r <- run_gate(st, allow)
+  expect_identical(r$status, 3L)
+  expect_match(r$text, "key column\\(s\\) not in the table: missing_key")
+
+  # The same row with real columns passes: the INDETERMINATE came from the row.
+  writeLines(c(H, "t\tt\ta\tg\tseries: right columns"), allow)
+  expect_identical(run_gate(st, allow)$status, 0L)
+})
+
+test_that("an allow row that matches a unit that passes is printed as unused", {
   st <- make_store(c(
     'targets::tar_target(ok, data.frame(date = as.Date("2024-01-01") + 0:2))'
   ))
   allow <- withr::local_tempfile(fileext = ".tsv")
-  writeLines(c("target\tpath\treason", "gone\tgone\tstale row"), allow)
+  writeLines(c(H, "ok\tok\t\t\tnot-needed: exempt row for a table that passes"), allow)
   r <- run_gate(st, allow)
   expect_identical(r$status, 0L)
-  expect_match(r$text, "\\[UNUSED-ALLOW\\] target=gone")
+  expect_match(r$text, "\\[UNUSED-ALLOW\\] target=ok")
 })
 
 test_that("an unclassifiable panel is INDETERMINATE (exit 3), not a pass", {
@@ -243,8 +340,10 @@ test_that("POSIXct date columns are checked too", {
 
 test_that("the checked-in allow-list parses and every row has a reason", {
   al <- .cso_read_allow(here::here("data", "series_order_allow.tsv"))
-  expect_identical(names(al), c("target", "path", "reason"))
+  expect_identical(names(al), c("target", "path", "index", "key", "reason"))
   expect_true(all(nzchar(trimws(al$reason))))
+  expect_true(all(nzchar(al$target)) && all(nzchar(al$path)))
+  expect_false(anyDuplicated(paste(al$target, al$path)) > 0L)
 })
 
 test_that("the date column may have any name: a swapped POSIXct `ts` column fails", {
@@ -294,7 +393,10 @@ test_that("default store and allow-list resolve from the script, not the working
   txt <- paste(run_from_elsewhere(shQuote(st)), collapse = "\n")
   expect_match(txt, paste0("allow-list: ", file.path(repo, "data", "series_order_allow.tsv")),
                fixed = TRUE)
-  expect_match(txt, "RESULT: PASS")
+  # The default allow-list names tables a scratch store does not hold, so its
+  # rows are stale there: INDETERMINATE, which also shows the file was loaded.
+  expect_match(txt, "stale row")
+  expect_match(txt, "RESULT: INDETERMINATE")
 
   # Default store: no arguments at all.
   txt2 <- paste(run_from_elsewhere(character()), collapse = "\n")

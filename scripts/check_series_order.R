@@ -35,11 +35,23 @@
 #         No such key: INDETERMINATE (the gate cannot say what a series is).
 #   * the object cannot be read: INDETERMINATE.
 #
-# ALLOW-LIST data/series_order_allow.tsv (columns target, path, reason): a unit
-# whose (target, path) is listed, and whose status is FAIL or INDETERMINATE,
-# is counted as ALLOW-LISTED and does not fail the gate. A row without a
-# reason is a usage error (exit 2). The row count is always printed, and an
-# allow row that matched nothing is printed as unused.
+# ALLOW-LIST data/series_order_allow.tsv (columns target, path, index, key,
+# reason; tab separated; lines starting with # are comments). One row per table
+# the gate cannot decide on its own. `reason` is mandatory on every row (a row
+# without one is a usage error, exit 2) and reads "<category>: <why>".
+#   * index non-empty (key optional, comma separated for several columns): the
+#     table IS checked, using that Date/POSIXct column as the series index and
+#     that key. It is not an exemption: dates out of order are still a FAIL.
+#     Use it for a table with several date columns, or a panel whose key cannot
+#     be inferred.
+#   * index empty: the table is exempt, counted as ALLOW-LISTED (a summary line
+#     gives the count per reason category). Applies only to a unit that would
+#     be FAIL or INDETERMINATE; a row that matches a unit that passes is
+#     printed as unused.
+#   * a row whose (target, path) is not in the store, or an index row whose
+#     index or key column is missing from the table (or whose index is not a
+#     Date/POSIXct column), is INDETERMINATE for that row: a stale allow-list
+#     must not pass silently. The message names the row.
 #
 # USAGE:
 #   Rscript scripts/check_series_order.R [STORE] [--allow=FILE]
@@ -154,7 +166,7 @@
 
 # Check one table. Returns list(status, key, n_rows, n_groups, detail).
 # status is one of "PASS", "FAIL", "INDETERMINATE", "N/A".
-.cso_check_table <- function(df, date_col = NULL) {
+.cso_check_table <- function(df, date_col = NULL, key_given = NULL) {
   res <- function(status, key = "none", n_groups = 0L, detail = "") {
     list(status = status, key = key, n_rows = nrow(df),
          n_groups = n_groups, detail = detail)
@@ -173,7 +185,7 @@
   dnum <- d_all[keep]
   fmt_date <- function(v) format(df[[date_col]][v])
 
-  if (anyDuplicated(dnum) == 0L) {
+  if (is.null(key_given) && anyDuplicated(dnum) == 0L) {
     bad <- which(diff(dnum) <= 0)
     if (!length(bad)) return(res("PASS", n_groups = 1L))
     i <- bad[[1L]]
@@ -185,7 +197,7 @@
   }
 
   sub <- df[keep, , drop = FALSE]
-  key <- .cso_infer_key(sub, dnum, drop = date_col)
+  key <- if (is.null(key_given)) .cso_infer_key(sub, dnum, drop = date_col) else key_given
   if (is.null(key)) {
     return(res("INDETERMINATE", detail = paste0(
       "dates repeat and no set of up to ", .cso_max_key_size,
@@ -234,34 +246,80 @@
   out
 }
 
-# Read the allow-list. Returns a data frame (target, path, reason) or aborts
-# with a classed error (caught by .cso_main as a usage error).
+# Read the allow-list. Returns a data frame (target, path, index, key, reason)
+# or aborts with a classed error (caught by .cso_main as a usage error).
+.cso_allow_cols <- c("target", "path", "index", "key", "reason")
 .cso_read_allow <- function(path) {
-  empty <- data.frame(target = character(), path = character(),
-                      reason = character(), stringsAsFactors = FALSE)
+  empty <- as.data.frame(
+    stats::setNames(rep(list(character()), 5L), .cso_allow_cols),
+    stringsAsFactors = FALSE)
   if (is.null(path)) return(empty)
   if (!file.exists(path)) {
     .cso_usage_abort(paste0("allow-list file not found: ", path))
   }
-  al <- utils::read.delim(path, sep = "\t", quote = "", comment.char = "#",
-                          colClasses = "character", stringsAsFactors = FALSE,
-                          na.strings = character(), blank.lines.skip = TRUE)
-  if (!identical(names(al), c("target", "path", "reason"))) {
+  lines <- readLines(path, warn = FALSE)
+  lines <- lines[nzchar(trimws(lines)) & !startsWith(lines, "#")]
+  if (!length(lines) || !identical(strsplit(lines[[1L]], "\t")[[1L]], .cso_allow_cols)) {
     .cso_usage_abort(paste0(
-      "allow-list header must be target<TAB>path<TAB>reason: ", path))
+      "allow-list header must be ", paste(.cso_allow_cols, collapse = "<TAB>"),
+      ": ", path))
   }
-  no_reason <- which(!nzchar(trimws(al$reason)))
+  al <- utils::read.delim(text = lines, sep = "\t", quote = "", comment.char = "",
+                          colClasses = "character", stringsAsFactors = FALSE,
+                          na.strings = character(), fill = TRUE)
+  if (!identical(names(al), .cso_allow_cols)) {
+    .cso_usage_abort(paste0("allow-list has the wrong columns: ", path))
+  }
+  al[] <- lapply(al, trimws)
+  no_reason <- which(!nzchar(al$reason))
   if (length(no_reason)) {
     .cso_usage_abort(paste0(
       "allow-list row(s) without a reason (every entry must say why): ",
       paste(no_reason, collapse = ", "), " in ", path))
   }
+  key_no_index <- which(!nzchar(al$index) & nzchar(al$key))
+  if (length(key_no_index)) {
+    .cso_usage_abort(paste0(
+      "allow-list row(s) with a key but no index: ",
+      paste(key_no_index, collapse = ", "), " in ", path))
+  }
   al
+}
+
+# Check one table through its allow-list row (index, optional key). A missing
+# or wrong-typed index or key column is INDETERMINATE and names the row.
+.cso_check_indexed <- function(df, row) {
+  fail <- function(msg) list(status = "INDETERMINATE", key = "none",
+                             n_rows = nrow(df), n_groups = NA_integer_,
+                             detail = msg)
+  idx <- row$index
+  if (!idx %in% names(df)) {
+    return(fail(paste0("allow-list row ", row$target, " / ", row$path,
+                       ": index column '", idx, "' is not in the table")))
+  }
+  if (!.cso_is_datelike(df[[idx]])) {
+    return(fail(paste0("allow-list row ", row$target, " / ", row$path,
+                       ": index column '", idx, "' is not a Date/POSIXct column")))
+  }
+  key <- NULL
+  if (nzchar(row$key)) {
+    key <- trimws(strsplit(row$key, ",", fixed = TRUE)[[1L]])
+    miss <- setdiff(key, names(df))
+    if (length(miss)) {
+      return(fail(paste0("allow-list row ", row$target, " / ", row$path,
+                         ": key column(s) not in the table: ",
+                         paste(miss, collapse = ", "))))
+    }
+  }
+  .cso_check_table(df, date_col = idx, key_given = key)
 }
 
 # Examine every target of a store. Returns a data frame, one row per unit:
 # target, path, status, key, n_rows, n_groups, detail.
-.cso_scan_store <- function(store_path, say = function(...) invisible()) {
+.cso_scan_store <- function(store_path, allow = NULL) {
+  if (is.null(allow)) allow <- .cso_read_allow(NULL)
+  indexed_rows <- allow[nzchar(allow$index), , drop = FALSE]
+  indexed <- character()
   meta <- as.data.frame(targets::tar_meta(store = store_path))
   meta <- meta[meta$type %in% c("stem", "branch"), , drop = FALSE]
   rows <- list()
@@ -302,7 +360,13 @@
       add(nm, nm, "N/A", detail = "not a table")
     }
     for (tb in tabs) {
-      r <- tryCatch(.cso_check_table(tb$df), error = function(e) {
+      hit <- which(indexed_rows$target == nm & indexed_rows$path == tb$path)
+      if (length(hit)) indexed <- c(indexed, paste(nm, tb$path, sep = "\r"))
+      r <- tryCatch(if (length(hit)) {
+        .cso_check_indexed(tb$df, indexed_rows[hit[[1L]], , drop = FALSE])
+      } else {
+        .cso_check_table(tb$df)
+      }, error = function(e) {
         list(status = "INDETERMINATE", key = "none", n_rows = nrow(tb$df),
              n_groups = NA_integer_,
              detail = paste0("check errored: ", conditionMessage(e)))
@@ -311,13 +375,16 @@
     }
     rm(obj, tabs)
   }
-  if (!length(rows)) {
-    return(data.frame(target = character(), path = character(),
-                      status = character(), key = character(),
-                      n_rows = integer(), n_groups = integer(),
-                      detail = character(), stringsAsFactors = FALSE))
+  units <- if (!length(rows)) {
+    data.frame(target = character(), path = character(),
+               status = character(), key = character(),
+               n_rows = integer(), n_groups = integer(),
+               detail = character(), stringsAsFactors = FALSE)
+  } else {
+    do.call(rbind, rows)
   }
-  do.call(rbind, rows)
+  attr(units, "indexed") <- indexed
+  units
 }
 
 # Run the gate. RETURNS an exit status (does not quit), so tests can call it.
@@ -340,7 +407,7 @@
   out("allow-list: ", if (is.null(allow_path)) "none" else allow_path,
       " (", nrow(allow), " row", if (nrow(allow) == 1L) "" else "s", ")")
 
-  units <- tryCatch(.cso_scan_store(store_path), error = function(e) e)
+  units <- tryCatch(.cso_scan_store(store_path, allow), error = function(e) e)
   if (inherits(units, "error")) {
     out("INDETERMINATE: could not read the store: ", conditionMessage(units))
     out("::VERIFY:SERIES_ORDER_STATUS:: 3")
@@ -349,11 +416,31 @@
 
   allow_key <- paste(allow$target, allow$path, sep = "\r")
   unit_key <- paste(units$target, units$path, sep = "\r")
-  allowed <- units$status %in% c("FAIL", "INDETERMINATE") & unit_key %in% allow_key
-  units$status[allowed] <- "ALLOW-LISTED"
-  unused <- allow[!(allow_key %in% unit_key[allowed]), , drop = FALSE]
+  has_index <- nzchar(allow$index)
 
-  for (st in c("FAIL", "INDETERMINATE", "ALLOW-LISTED")) {
+  # A row naming a table the store does not hold (or an index row whose table
+  # was not reached) is stale: INDETERMINATE, naming the row.
+  stale <- (!(allow_key %in% unit_key)) |
+    (has_index & !(allow_key %in% attr(units, "indexed")))
+  if (any(stale)) {
+    st_rows <- allow[stale, , drop = FALSE]
+    units <- rbind(units, data.frame(
+      target = st_rows$target, path = st_rows$path, status = "INDETERMINATE",
+      key = "none", n_rows = NA_integer_, n_groups = NA_integer_,
+      detail = paste0("allow-list row matches no table in the store (stale row): ",
+                      st_rows$target, " / ", st_rows$path),
+      stringsAsFactors = FALSE))
+  }
+
+  exempt_key <- allow_key[!has_index]
+  allowed <- units$status %in% c("FAIL", "INDETERMINATE") &
+    paste(units$target, units$path, sep = "\r") %in% exempt_key &
+    !startsWith(units$detail, "allow-list row ")
+  allowed_key <- paste(units$target, units$path, sep = "\r")[allowed]
+  units$status[allowed] <- "ALLOW-LISTED"
+  unused <- allow[!has_index & !stale & !(allow_key %in% allowed_key), , drop = FALSE]
+
+  for (st in c("FAIL", "INDETERMINATE")) {
     sel <- units[units$status == st, , drop = FALSE]
     for (i in seq_len(nrow(sel))) {
       out("[", st, "] target=", sel$target[[i]], " path=", sel$path[[i]],
@@ -364,6 +451,16 @@
     out("[UNUSED-ALLOW] target=", unused$target[[i]], " path=", unused$path[[i]],
         " matched no failing or undecided unit (", unused$reason[[i]], ")")
   }
+  exempt_rows <- allow[!has_index & allow_key %in% allowed_key, , drop = FALSE]
+  if (nrow(exempt_rows)) {
+    cat_of <- ifelse(grepl(":", exempt_rows$reason, fixed = TRUE),
+                     sub(":.*$", "", exempt_rows$reason), "uncategorised")
+    tab <- table(cat_of)
+    out("ALLOW-LISTED BY REASON: ",
+        paste0(names(tab), "=", as.integer(tab), collapse = ", "))
+  }
+  n_indexed <- sum(has_index & !stale)
+  if (n_indexed) out("CHECKED VIA ALLOW-LIST INDEX: ", n_indexed)
 
   n <- function(s) sum(units$status == s)
   out("COUNTS: PASS=", n("PASS"), " FAIL=", n("FAIL"),
