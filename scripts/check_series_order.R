@@ -12,16 +12,19 @@
 # its sort, shows up here after the build.
 #
 # It is a TRIPWIRE, not a proof. It reads the stored objects of a targets
-# store (read-only) and checks that the column named `date` (Date or POSIXct)
-# of every table is strictly increasing, within each series when the table
-# holds several. A table whose order is wrong in a way that keeps dates
-# increasing, or whose index column is not named `date`, is not covered.
+# store (read-only) and checks that the date column (any Date or POSIXct
+# column; see below for several) of every table is strictly increasing, within
+# each series when the table holds several. A table whose order is wrong in a
+# way that keeps dates increasing is not covered, nor is a month stored as text.
 #
 # CLASSIFICATION, per stored target (type stem or branch):
 #   * format "file" / "file_fast" target ............ N/A  (no table to read)
 #   * NULL or not a data frame / list of data frames  N/A
 #   * data frame (or a data frame one list level down; path is
-#     "<target>$<element>") with no Date/POSIXct column named `date`: N/A
+#     "<target>$<element>") with no Date/POSIXct column: N/A
+#   * several Date/POSIXct columns: the one named `date` is the index; if none
+#     is named `date` the table is N/A when it has one row, else INDETERMINATE
+#     ("several date columns, none named date"): the gate does not guess
 #   * otherwise the table is examined, NA dates ignored:
 #       - dates unique: ONE series. Strictly increasing, else FAIL.
 #       - dates repeat: a PANEL. The key is the smallest set (up to 3) of
@@ -40,8 +43,9 @@
 #
 # USAGE:
 #   Rscript scripts/check_series_order.R [STORE] [--allow=FILE]
-#     STORE   targets store directory (default: docs/_targets)
-#     --allow allow-list file (default: data/series_order_allow.tsv)
+#     STORE   targets store directory (default: <repo root>/docs/_targets)
+#     --allow allow-list file (default: <repo root>/data/series_order_allow.tsv)
+#   The repo root is the parent of scripts/, so the defaults work from any cwd.
 #
 # EXIT CODES (the repo's checks-must-distinguish-unknown convention):
 #   0  PASS   at least one table examined, none FAIL, none INDETERMINATE
@@ -59,6 +63,17 @@
 # The logic lives in `.cso_*` functions and the check only RUNS when this file
 # is the Rscript entry point (sys.nframe() == 0), so tests can source() it,
 # the same pattern as scripts/check_pkg_staleness.R.
+
+# Repo root = parent of the directory holding this script, so the default store
+# and allow-list do not depend on the current directory. Run as
+# `Rscript <path>/check_series_order.R` the path is in --file=; when source()d
+# (tests) fall back to the source file, then to the working directory.
+.cso_repo_root <- function() {
+  f <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+  if (!length(f)) f <- tryCatch(sys.frame(1)$ofile, error = function(e) NULL)
+  if (is.null(f) || !length(f) || !nzchar(f[[1L]])) return(getwd())
+  normalizePath(file.path(dirname(f[[1L]]), ".."), mustWork = FALSE)
+}
 
 .cso_index_col <- "date"
 .cso_max_key_size <- 3L
@@ -111,15 +126,43 @@
   NULL
 }
 
+# Which column is the table's series date? Every Date/POSIXct column is a
+# candidate: none -> N/A; one -> that one; several -> the one named `date`;
+# several with none named `date` -> N/A for a one-row table (nothing to order),
+# else INDETERMINATE (guessing which is the index would be a silent pass or a
+# false FAIL, e.g. date_min/date_max of a summary).
+# Returns list(status = NA or a status, col, detail).
+.cso_pick_date_col <- function(df) {
+  cols <- names(df)[vapply(df, .cso_is_datelike, logical(1))]
+  if (!length(cols)) {
+    return(list(status = "N/A", col = NA_character_,
+                detail = "no Date/POSIXct column"))
+  }
+  if (length(cols) == 1L) {
+    return(list(status = NA_character_, col = cols, detail = ""))
+  }
+  if (.cso_index_col %in% cols) {
+    return(list(status = NA_character_, col = .cso_index_col, detail = ""))
+  }
+  if (nrow(df) <= 1L) {
+    return(list(status = "N/A", col = NA_character_,
+                detail = "one row, several date columns"))
+  }
+  list(status = "INDETERMINATE", col = NA_character_, detail = paste0(
+    "several date columns, none named date: ", paste(cols, collapse = ", ")))
+}
+
 # Check one table. Returns list(status, key, n_rows, n_groups, detail).
 # status is one of "PASS", "FAIL", "INDETERMINATE", "N/A".
-.cso_check_table <- function(df, date_col = .cso_index_col) {
+.cso_check_table <- function(df, date_col = NULL) {
   res <- function(status, key = "none", n_groups = 0L, detail = "") {
     list(status = status, key = key, n_rows = nrow(df),
          n_groups = n_groups, detail = detail)
   }
-  if (!(date_col %in% names(df)) || !.cso_is_datelike(df[[date_col]])) {
-    return(res("N/A", detail = "no Date/POSIXct column named `date`"))
+  if (is.null(date_col)) {
+    dc <- .cso_pick_date_col(df)
+    if (!is.na(dc$status)) return(res(dc$status, detail = dc$detail))
+    date_col <- dc$col
   }
   d_all <- as.numeric(df[[date_col]])
   keep <- which(!is.na(d_all))
@@ -278,8 +321,8 @@
 }
 
 # Run the gate. RETURNS an exit status (does not quit), so tests can call it.
-.cso_main <- function(store_path = here::here("docs", "_targets"),
-                      allow_path = here::here("data", "series_order_allow.tsv")) {
+.cso_main <- function(store_path = file.path(.cso_repo_root(), "docs", "_targets"),
+                      allow_path = file.path(.cso_repo_root(), "data", "series_order_allow.tsv")) {
   out <- function(...) cat(..., "\n", sep = "")
   out("=== scripts/check_series_order.R (#1233) ===")
   if (!dir.exists(store_path)) {
@@ -348,7 +391,7 @@
 
 .cso_parse_args <- function(args) {
   store <- NULL
-  allow <- here::here("data", "series_order_allow.tsv")
+  allow <- file.path(.cso_repo_root(), "data", "series_order_allow.tsv")
   for (a in args) {
     if (startsWith(a, "--allow=")) {
       allow <- sub("^--allow=", "", a)
@@ -360,7 +403,7 @@
       .cso_usage_abort(paste0("unexpected extra argument: ", a))
     }
   }
-  list(store = if (is.null(store)) here::here("docs", "_targets") else store,
+  list(store = if (is.null(store)) file.path(.cso_repo_root(), "docs", "_targets") else store,
        allow = allow)
 }
 

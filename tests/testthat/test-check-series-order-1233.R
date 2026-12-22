@@ -246,3 +246,58 @@ test_that("the checked-in allow-list parses and every row has a reason", {
   expect_identical(names(al), c("target", "path", "reason"))
   expect_true(all(nzchar(trimws(al$reason))))
 })
+
+test_that("the date column may have any name: a swapped POSIXct `ts` column fails", {
+  st <- make_store(c(
+    'targets::tar_target(ts_ok, data.frame(ts = as.POSIXct("2024-01-01", tz = "UTC") + 3600 * 0:3, x = 1:4))',
+    'targets::tar_target(ts_bad, data.frame(ts = as.POSIXct("2024-01-01", tz = "UTC") + 3600 * c(0, 2, 1, 3), x = 1:4))'
+  ))
+  r <- run_gate(st)
+  expect_identical(r$status, 1L)
+  expect_match(r$text, "\\[FAIL\\] target=ts_bad")
+  expect_match(r$text, "PASS=1 FAIL=1")
+})
+
+test_that("several date columns: `date` is the index, else INDETERMINATE, one row N/A", {
+  st <- make_store(c(
+    # `date` named: used even though date_min is also a date column
+    'targets::tar_target(named, data.frame(date = as.Date("2024-01-01") + 0:2,
+                                           date_min = as.Date("2023-01-01")))',
+    'targets::tar_target(named_bad, data.frame(date = as.Date("2024-01-01") + c(1, 0, 2),
+                                               date_min = as.Date("2023-01-01")))',
+    # none named `date`, several rows: the gate does not guess
+    'targets::tar_target(ambiguous, data.frame(start = as.Date("2024-01-01") + 0:2,
+                                               end = as.Date("2024-02-01") + 0:2))',
+    # none named `date`, one row: nothing to order
+    'targets::tar_target(summary_row, data.frame(date_min = as.Date("2024-01-01"),
+                                                 date_max = as.Date("2024-02-01")))'
+  ))
+  r <- run_gate(st)
+  expect_identical(r$status, 1L)
+  expect_match(r$text, "\\[FAIL\\] target=named_bad")
+  expect_match(r$text, "\\[INDETERMINATE\\] target=ambiguous .*several date columns, none named date")
+  expect_match(r$text, "COUNTS: PASS=1 FAIL=1 INDETERMINATE=1 N/A=1")
+})
+
+test_that("default store and allow-list resolve from the script, not the working directory", {
+  script <- here::here("scripts", "check_series_order.R")
+  repo <- normalizePath(here::here(), mustWork = TRUE)
+  elsewhere <- withr::local_tempdir()
+  st <- make_store('targets::tar_target(ok, data.frame(date = as.Date("2024-01-01") + 0:2))')
+  rscript <- file.path(R.home("bin"), "Rscript")
+  run_from_elsewhere <- function(args) {
+    withr::with_dir(elsewhere, suppressWarnings(system2(
+      rscript, c("--vanilla", shQuote(script), args), stdout = TRUE, stderr = TRUE)))
+  }
+
+  # Default allow-list: explicit scratch store, no --allow, cwd with no data/.
+  txt <- paste(run_from_elsewhere(shQuote(st)), collapse = "\n")
+  expect_match(txt, paste0("allow-list: ", file.path(repo, "data", "series_order_allow.tsv")),
+               fixed = TRUE)
+  expect_match(txt, "RESULT: PASS")
+
+  # Default store: no arguments at all.
+  txt2 <- paste(run_from_elsewhere(character()), collapse = "\n")
+  expect_false(grepl(elsewhere, txt2, fixed = TRUE))
+  expect_match(txt2, file.path(repo, "docs", "_targets"), fixed = TRUE)
+})
