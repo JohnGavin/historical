@@ -106,6 +106,7 @@ test_that("a duplicated date raises the classed duplicate-date error (#1233)", {
   )
   expect_error(sort_and_check_dates(pr, "test"),
                class = "backtest_dates_not_increasing")
+  expect_snapshot(error = TRUE, sort_and_check_dates(pr, "test"))
   ok <- sort_and_check_dates(pr[c(2, 1), ][1:2, ], "test")
   expect_identical(ok$date, as.Date(c("2024-01-01", "2024-01-02")))
 })
