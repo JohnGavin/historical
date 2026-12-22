@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-22 (leaderboard shows the levels in use, derived from their homes, Refs #1230)
+
+### Completed
+- `docs/leaderboard.qmd` now prints one line above the Full Period table with the verdict p cut-offs (keep below, fail above), the detection alpha and power, and the bootstrap interval level, draws and block length. Each is read from where it is set: `STRATEGY_VERDICT_RULE`, the formals of `hd_detection_power()`, and the `boot_params` target. New `hd_leaderboard_levels()` and two formatters (decimals for p/alpha, percents for levels/power/bounds) in `R/leaderboard_caption.R`.
+- Replaced the typed copies of those levels: three in `R/leaderboard_caption.R` (Detection and Sharpe CI bullets), the detection badge tooltips, the Sharpe CI warning tooltip, and the Robustness bootstrap headers and caption. No value and no target command changed; today's text is identical.
+- `historicaldata` is now loaded in the setup chunk (it was loaded at the Sharpe Comparison chunk, after first use).
+- Tests: new `tests/testthat/test-leaderboard-levels.R` (follows-the-home, today's-text equality, literal guard, call guard on `R/plan_leaderboard.R`); each falsified once (break, red, restore).
+
+### Known Limitations
+- `docs/avoid-worst-days.qmd` still types the same bootstrap settings (follow-up on #1230). Comments that restate numbers are left alone.
+- The page cannot be rendered in a worktree (no store); the early `load_all` move is the main render risk, to check after merge with `scripts/build.sh --render`.
+
 ## 2026-12-22 (crypto rescue test: PASS / FAIL / INDETERMINATE with no typed threshold, Refs #1230)
 
 ### Completed
