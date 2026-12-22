@@ -52,3 +52,6 @@ stk_exit_prices	stk_exit_prices			event-list: one row per index exit ticker, ord
 kalshi_markets	kalshi_markets			snapshot: one row per Kalshi market from a single fetch (fetched_at is one value); close_time is an attribute of each market
 shadow_avoid_worst	shadow_avoid_worst			event-list: one row per shadow trade over a grid of entry and exit offsets; trade_id order, entry_date repeats across offsets, not a time series
 fals_results_db	fals_results_db			results-registry: one row per falsification run and strategy (run_date is one value); start_date and end_date are the window each strategy was tested over
+cb_events	cb_events	activation_date	series_id	event-list: circuit-breaker trip events, arranged by series_id then activation_date in R/plan_circuit_breaker.R, so order is chronological within each series_id, not across them
+aw_clustering	aw_clustering$worst			ranked: the ten worst-return days sorted by ret_pct (worst first), not by date; a ranking, not a time series
+aw_clustering	aw_clustering$best			ranked: the ten best-return days sorted by ret_pct, not by date; a ranking, not a time series

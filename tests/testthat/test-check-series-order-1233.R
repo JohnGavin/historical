@@ -307,6 +307,109 @@ test_that("an unreadable stored object is INDETERMINATE", {
   expect_match(r$text, "\\[INDETERMINATE\\] target=lost")
 })
 
+test_that("an exempt allow row never excuses an unreadable or corrupt object (exit 3)", {
+  st <- make_store(c(
+    'targets::tar_target(win, data.frame(window_start = as.Date("2024-01-01") + c(5, 0),
+                                         window_end = as.Date("2024-03-01") + c(0, 5)))',
+    'targets::tar_target(ok, data.frame(date = as.Date("2024-01-01") + 0:2))'
+  ))
+  allow <- withr::local_tempfile(fileext = ".tsv")
+  writeLines(c(H, "win\twin\t\t\twindow-metrics: window summary, not a series"), allow)
+  # Control: the readable exempt table is ALLOW-LISTED and the gate passes.
+  expect_identical(run_gate(st, allow)$status, 0L)
+  # Missing object file.
+  file.remove(file.path(st, "objects", "win"))
+  r <- run_gate(st, allow)
+  expect_identical(r$status, 3L)
+  expect_match(r$text, "\\[INDETERMINATE\\] target=win path=win .*object unreadable")
+  # Corrupt object file.
+  writeLines("not an rds file", file.path(st, "objects", "win"))
+  r <- run_gate(st, allow)
+  expect_identical(r$status, 3L)
+  expect_match(r$text, "\\[INDETERMINATE\\] target=win")
+  expect_match(r$text, "ALLOW-LISTED=0")
+  expect_match(r$text, "\\[UNUSED-ALLOW\\] target=win")
+})
+
+test_that("an allow-list key that yields one row per group is INDETERMINATE and names the row", {
+  st <- make_store(c(
+    'targets::tar_target(t, data.frame(id = letters[1:6],
+                                       date = as.Date("2024-01-01") + c(1, 0, 3, 2, 5, 4)))'
+  ))
+  allow <- withr::local_tempfile(fileext = ".tsv")
+  writeLines(c(H, "t\tt\tdate\tid\tseries: per-row key"), allow)
+  r <- run_gate(st, allow)
+  expect_identical(r$status, 3L)
+  expect_match(r$text, "allow-list row t / t: key 'id' yields one row per group")
+  # A real grouping key on a scrambled table still FAILs (the key is not refused).
+  st2 <- make_store(c(
+    'targets::tar_target(p, data.frame(g = rep(c("a", "b"), each = 3),
+                                       date = as.Date("2024-01-01") + c(2, 1, 0, 0, 1, 2)))'
+  ))
+  writeLines(c(H, "p\tp\tdate\tg\tseries: panel"), allow)
+  expect_identical(run_gate(st2, allow)$status, 1L)
+})
+
+# scripts/build.sh cannot run here (nix, a real store, main checkout only), so
+# its status logic is exercised by extracting the blocks and running them in
+# bash with stub status variables. Refs #1233.
+build_lines <- readLines(here::here("scripts", "build.sh"))
+run_build_block <- function(first, last, vars) {
+  i <- which(grepl(first, build_lines))[[1L]]
+  j <- if (is.null(last)) length(build_lines) else
+    i + which(grepl(last, build_lines[-seq_len(i)]))[[1L]]
+  f <- withr::local_tempfile(fileext = ".sh", .local_envir = parent.frame())
+  writeLines(c("nix() { echo STUB-NIX-RAN; return 0; }", "RENDER=false",
+               "RENDER_RAN=false", "RENDER_STATUS=0", "PKGSTALE_EXAMINED=5",
+               sprintf("%s=%s", names(vars), unlist(vars)),
+               build_lines[i:j]), f)
+  out <- suppressWarnings(system2("bash", f, stdout = TRUE, stderr = TRUE))
+  list(status = attr(out, "status") %||% 0L, text = paste(out, collapse = "\n"))
+}
+clean <- list(TAR_MAKE_STATUS = 0, CHECK_STATUS = 0, CROSSCHECK_STATUS = 0,
+              PKGSTALE_STATUS = 0, SERIESORDER_STATUS = 0, SNAPSHOT_STATUS = 0,
+              DASHBOARD_STATUS = 0, REPO_ROOT = "/nonexistent")
+with_vars <- function(...) utils::modifyList(clean, list(...))
+
+test_that("build.sh: a series-order FAIL exits 1 and never prints PASS", {
+  r <- run_build_block("^echo \"=== scripts/build.sh: summary ===\"", NULL,
+                       with_vars(SERIESORDER_STATUS = 1))
+  expect_identical(r$status, 1L)
+  expect_match(r$text, "scripts/build.sh: FAIL")
+  expect_false(grepl("scripts/build.sh: PASS", r$text, fixed = TRUE))
+  # Control: all-clean statuses reach PASS (exit 0).
+  ok <- run_build_block("^echo \"=== scripts/build.sh: summary ===\"", NULL, clean)
+  expect_identical(ok$status, 0L)
+  expect_match(ok$text, "scripts/build.sh: PASS")
+})
+
+test_that("build.sh: undecided gate exits 2 only on an otherwise clean build", {
+  first <- "^echo \"=== scripts/build.sh: summary ===\""
+  r <- run_build_block(first, NULL, with_vars(SERIESORDER_STATUS = 3))
+  expect_identical(r$status, 2L)
+  expect_match(r$text, "BUILD DID NOT RUN")
+  for (bad in c("TAR_MAKE_STATUS", "CHECK_STATUS", "CROSSCHECK_STATUS")) {
+    v <- with_vars(SERIESORDER_STATUS = 3)
+    v[[bad]] <- 1
+    r <- run_build_block(first, NULL, v)
+    expect_identical(r$status, 1L, info = bad)
+    expect_match(r$text, "scripts/build.sh: FAIL", info = bad)
+    expect_match(r$text, "could not decide", info = bad)
+  }
+})
+
+test_that("build.sh: Step 2.5 snapshot is written only when the series-order gate is clean", {
+  first <- "^SNAPSHOT_STATUS=0$"
+  ok <- run_build_block(first, "^fi$", clean)
+  expect_match(ok$text, "STUB-NIX-RAN")
+  for (so in c(1, 2, 3)) {
+    r <- run_build_block(first, "^fi$", with_vars(SERIESORDER_STATUS = so))
+    expect_false(grepl("STUB-NIX-RAN", r$text, fixed = TRUE), info = so)
+    expect_match(r$text, "skipping metadata snapshot write")
+    expect_match(r$text, sprintf("series-order status %d", so), info = so)
+  }
+})
+
 test_that("a store with nothing to examine is INDETERMINATE, not a pass", {
   st <- make_store(c('targets::tar_target(a_number, 42)'))
   r <- run_gate(st)

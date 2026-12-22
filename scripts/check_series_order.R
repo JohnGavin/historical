@@ -33,7 +33,7 @@
 #         is unique per row would make every check vacuous, so it is refused).
 #         Strictly increasing within each key value, else FAIL.
 #         No such key: INDETERMINATE (the gate cannot say what a series is).
-#   * the object cannot be read: INDETERMINATE.
+#   * the object cannot be read: INDETERMINATE (never exemptable).
 #
 # ALLOW-LIST data/series_order_allow.tsv (columns target, path, index, key,
 # reason; tab separated; lines starting with # are comments). One row per table
@@ -42,11 +42,15 @@
 #   * index non-empty (key optional, comma separated for several columns): the
 #     table IS checked, using that Date/POSIXct column as the series index and
 #     that key. It is not an exemption: dates out of order are still a FAIL.
+#     A key that yields one row per group (>= 2 dated rows) compares nothing and
+#     is INDETERMINATE, naming the row.
 #     Use it for a table with several date columns, or a panel whose key cannot
 #     be inferred.
 #   * index empty: the table is exempt, counted as ALLOW-LISTED (a summary line
 #     gives the count per reason category). Applies only to a unit that would
-#     be FAIL or INDETERMINATE; a row that matches a unit that passes is
+#     be FAIL or shape-based INDETERMINATE from a table that WAS read; an
+#     unreadable object or a check that errored stays INDETERMINATE (exit 3)
+#     even with an exempt row. A row that matches a unit that passes is
 #     printed as unused.
 #   * a row whose (target, path) is not in the store, or an index row whose
 #     index or key column is missing from the table (or whose index is not a
@@ -166,7 +170,7 @@
 
 # Check one table. Returns list(status, key, n_rows, n_groups, detail).
 # status is one of "PASS", "FAIL", "INDETERMINATE", "N/A".
-.cso_check_table <- function(df, date_col = NULL, key_given = NULL) {
+.cso_check_table <- function(df, date_col = NULL, key_given = NULL, label = "") {
   res <- function(status, key = "none", n_groups = 0L, detail = "") {
     list(status = status, key = key, n_rows = nrow(df),
          n_groups = n_groups, detail = detail)
@@ -205,6 +209,13 @@
     )))
   }
   g <- .cso_key_codes(sub, key)
+  if (!is.null(key_given) && max(g) >= length(g)) {
+    # A key unique per row makes the order check vacuous (as for an inferred key).
+    return(res("INDETERMINATE", key = paste(key, collapse = "+"), detail = paste0(
+      label, "key '", paste(key, collapse = "+"),
+      "' yields one row per group (", length(g), " dated rows), so no order is compared"
+    )))
+  }
   ord <- order(g, seq_along(g))
   gs <- g[ord]
   ds <- dnum[ord]
@@ -311,7 +322,8 @@
                          paste(miss, collapse = ", "))))
     }
   }
-  .cso_check_table(df, date_col = idx, key_given = key)
+  .cso_check_table(df, date_col = idx, key_given = key,
+                   label = paste0("allow-list row ", row$target, " / ", row$path, ": "))
 }
 
 # Examine every target of a store. Returns a data frame, one row per unit:
@@ -323,12 +335,16 @@
   meta <- as.data.frame(targets::tar_meta(store = store_path))
   meta <- meta[meta$type %in% c("stem", "branch"), , drop = FALSE]
   rows <- list()
+  # exemptable: TRUE only for a result about a table that WAS read (a shape
+  # or order verdict). An unreadable object or a check that errored is never
+  # exemptable: an exempt allow-list row excuses a table's date layout, not an
+  # object nobody could read.
   add <- function(target, path, status, key = "none", n_rows = NA_integer_,
-                  n_groups = NA_integer_, detail = "") {
+                  n_groups = NA_integer_, detail = "", exemptable = FALSE) {
     rows[[length(rows) + 1L]] <<- data.frame(
       target = target, path = path, status = status, key = key,
       n_rows = n_rows, n_groups = n_groups, detail = detail,
-      stringsAsFactors = FALSE)
+      exemptable = exemptable, stringsAsFactors = FALSE)
   }
   for (i in seq_len(nrow(meta))) {
     nm <- meta$name[[i]]
@@ -368,10 +384,11 @@
         .cso_check_table(tb$df)
       }, error = function(e) {
         list(status = "INDETERMINATE", key = "none", n_rows = nrow(tb$df),
-             n_groups = NA_integer_,
+             n_groups = NA_integer_, exemptable = FALSE,
              detail = paste0("check errored: ", conditionMessage(e)))
       })
-      add(nm, tb$path, r$status, r$key, r$n_rows, r$n_groups, r$detail)
+      add(nm, tb$path, r$status, r$key, r$n_rows, r$n_groups, r$detail,
+          exemptable = !identical(r$exemptable, FALSE))
     }
     rm(obj, tabs)
   }
@@ -379,7 +396,8 @@
     data.frame(target = character(), path = character(),
                status = character(), key = character(),
                n_rows = integer(), n_groups = integer(),
-               detail = character(), stringsAsFactors = FALSE)
+               detail = character(), exemptable = logical(),
+               stringsAsFactors = FALSE)
   } else {
     do.call(rbind, rows)
   }
@@ -429,13 +447,13 @@
       key = "none", n_rows = NA_integer_, n_groups = NA_integer_,
       detail = paste0("allow-list row matches no table in the store (stale row): ",
                       st_rows$target, " / ", st_rows$path),
-      stringsAsFactors = FALSE))
+      exemptable = FALSE, stringsAsFactors = FALSE))
   }
 
   exempt_key <- allow_key[!has_index]
   allowed <- units$status %in% c("FAIL", "INDETERMINATE") &
-    paste(units$target, units$path, sep = "\r") %in% exempt_key &
-    !startsWith(units$detail, "allow-list row ")
+    units$exemptable &
+    paste(units$target, units$path, sep = "\r") %in% exempt_key
   allowed_key <- paste(units$target, units$path, sep = "\r")[allowed]
   units$status[allowed] <- "ALLOW-LISTED"
   unused <- allow[!has_index & !stale & !(allow_key %in% allowed_key), , drop = FALSE]

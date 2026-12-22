@@ -110,7 +110,10 @@
 # order -- the defect where duckplyr's join/summarise/distinct changed row
 # order -- which no errored-target or staleness check can see. Its exit 1
 # (FAIL) is this script's exit 1; its exit 2 or 3 (could not decide) is this
-# script's exit 2, as for Step 2c. A non-zero status also skips --render.
+# script's exit 2, as for Step 2c, but only when tar_make() and the other
+# checks were clean; with a definite failure the FAIL block reports it (exit 1)
+# and names the gate as undecided. A non-zero status also skips --render and
+# the Step 2.5 metadata snapshot write.
 #
 # MAIN CHECKOUT ONLY. A worktree has no targets store of its own and must
 # not build one that could race the main checkout's docs/_targets store (see
@@ -549,10 +552,11 @@ echo ""
 # is known to be stale would commit that target's WRONG build time as if it
 # were trustworthy -- exactly the CI-facing artefact #695 Check 3 relies on
 # entirely, so a stale package-derived value would look freshly verified to
-# CI when it is not.
+# CI when it is not. Also gated on Step 2d (#1233): a snapshot of a store whose
+# series order was rejected (or could not be verified) is not trustworthy.
 # ---------------------------------------------------------------------------
 SNAPSHOT_STATUS=0
-if [[ "$TAR_MAKE_STATUS" -eq 0 ]] && [[ "$CHECK_STATUS" -eq 0 ]] && [[ "$CROSSCHECK_STATUS" -eq 0 ]] && [[ "$PKGSTALE_STATUS" -eq 0 ]]; then
+if [[ "$TAR_MAKE_STATUS" -eq 0 ]] && [[ "$CHECK_STATUS" -eq 0 ]] && [[ "$CROSSCHECK_STATUS" -eq 0 ]] && [[ "$PKGSTALE_STATUS" -eq 0 ]] && [[ "$SERIESORDER_STATUS" -eq 0 ]]; then
   echo "--- Step 2.5: scripts/write_targets_meta_snapshot.R (#695 Check 3 CI gap) ---"
   set +e
   nix develop "$REPO_ROOT" --command Rscript scripts/write_targets_meta_snapshot.R
@@ -561,7 +565,7 @@ if [[ "$TAR_MAKE_STATUS" -eq 0 ]] && [[ "$CHECK_STATUS" -eq 0 ]] && [[ "$CROSSCH
   echo "--- write_targets_meta_snapshot.R exited $SNAPSHOT_STATUS ---"
   echo ""
 else
-  echo "--- Step 2.5: skipping metadata snapshot write -- build not clean (tar_make() exit $TAR_MAKE_STATUS, check_pipeline_errors.R exit $CHECK_STATUS, cross-check status $CROSSCHECK_STATUS, package-staleness status $PKGSTALE_STATUS) ---"
+  echo "--- Step 2.5: skipping metadata snapshot write -- build not clean (tar_make() exit $TAR_MAKE_STATUS, check_pipeline_errors.R exit $CHECK_STATUS, cross-check status $CROSSCHECK_STATUS, package-staleness status $PKGSTALE_STATUS, series-order status $SERIESORDER_STATUS) ---"
   echo "!!! A snapshot from a store with errored targets, a store the cross-check found reason to distrust, or a store with a known-stale package-consuming target -- would encode wrong build times -- not writing one. !!!"
   echo ""
 fi
@@ -631,7 +635,9 @@ if [[ "$PKGSTALE_STATUS" -eq 2 ]] || [[ "$PKGSTALE_STATUS" -eq 3 ]]; then
   exit 2
 fi
 
-if [[ "$SERIESORDER_STATUS" -eq 2 ]] || [[ "$SERIESORDER_STATUS" -eq 3 ]]; then
+# Only when there is no definite failure: a real tar_make()/check failure falls
+# through to the FAIL block below (exit 1), which reports the gate as undecided.
+if { [[ "$SERIESORDER_STATUS" -eq 2 ]] || [[ "$SERIESORDER_STATUS" -eq 3 ]]; } && [[ "$TAR_MAKE_STATUS" -eq 0 ]] && [[ "$CHECK_STATUS" -eq 0 ]] && [[ "$CROSSCHECK_STATUS" -eq 0 ]] && [[ "$PKGSTALE_STATUS" -eq 0 ]]; then
   echo "!!! check_series_order.R could not decide (#1233): bad arguments or no store"
   echo "!!! (exit 2), or an object it could not read / a panel it could not key / nothing"
   echo "!!! examined (exit 3, INDETERMINATE) -- see its [INDETERMINATE] lines above."
@@ -866,7 +872,10 @@ fi
 
 if [[ "$TAR_MAKE_STATUS" -ne 0 ]] || [[ "$CHECK_STATUS" -ne 0 ]] || [[ "$CROSSCHECK_STATUS" -ne 0 ]] || [[ "$PKGSTALE_STATUS" -ne 0 ]] || [[ "$SERIESORDER_STATUS" -ne 0 ]] || [[ "$SNAPSHOT_STATUS" -ne 0 ]] || [[ "$DASHBOARD_STATUS" -ne 0 ]]; then
   echo "=== scripts/build.sh: FAIL ==="
-  if [[ "$SERIESORDER_STATUS" -ne 0 ]]; then
+  if [[ "$SERIESORDER_STATUS" -eq 2 ]] || [[ "$SERIESORDER_STATUS" -eq 3 ]]; then
+    echo "Step 2d (#1233): scripts/check_series_order.R could not decide (exit"
+    echo "$SERIESORDER_STATUS) -- see its [INDETERMINATE] lines above. Undecided, not a pass."
+  elif [[ "$SERIESORDER_STATUS" -ne 0 ]]; then
     echo "Step 2d (#1233): scripts/check_series_order.R found one or more stored tables"
     echo "whose dates are not in order -- see the [FAIL] lines above (target, path,"
     echo "key, first bad row). Numbers computed from them depend on row order."
