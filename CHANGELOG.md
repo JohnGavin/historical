@@ -1,15 +1,17 @@
 # Changelog
 
-## 2026-12-21 (crypto rescue test: PASS / FAIL / INDETERMINATE from Sharpe uncertainty, Refs #1230)
+## 2026-12-22 (crypto rescue test: PASS / FAIL / INDETERMINATE with no typed threshold, Refs #1230)
 
 ### Completed
-- `crypto_rescue_test` no longer says `rescue_success = net_sharpe > 0`. New pure helper `crypto_sharpe_verdict()` (`R/crypto_momentum_helpers.R`) and new target `crypto_sharpe_inference` (one row per variant) give a verdict: PASS if the 95% block-bootstrap interval of the geometric Sharpe is above 0 and the deflated-Sharpe p-value is at most 0.05 (K from `strat_k_trials_logged`); else FAIL if the upper bound is below `crypto_mom_params$sharpe_min`; else INDETERMINATE. `rescue_success` is true only for a BTC-Adjusted PASS; the target also gains `verdict`.
-- `sharpe_min = 0.5` (geometric basis) is a placeholder: owner decision pending.
-- Expected after the next `scripts/build.sh` (computed read-only from the current store): Baseline interval -0.44..1.23, BTC-Adjusted -0.74..0.62, both INDETERMINATE at K = 20.
-- Tests: new `test-crypto-rescue-verdict-1230.R`. Falsified: changing the PASS rule to `sharpe_geo > 0` gives 2 failures (weak-positive and K tests); restored, 0 failures.
+- `crypto_rescue_test` no longer says `rescue_success = net_sharpe > 0`. Pure helpers `crypto_sharpe_verdict()` and `crypto_paired_gap()` (`R/crypto_momentum_helpers.R`) and target `crypto_sharpe_inference` (one row per variant) give a verdict: PASS if the block-bootstrap interval of the geometric Sharpe is above 0, the deflated-Sharpe p-value is at most `alpha`, and the strategy is not clearly worse than its alternative; FAIL if the interval is wholly below 0 or the paired gap to the alternative is clearly negative; else INDETERMINATE. `rescue_success` is true only for a BTC-Adjusted PASS.
+- Owner decision 2026-12-22: no hand-typed parameters. New target `inference_params` (`R/plan_inference_params.R`) is the one home for alpha (0.10), interval level (0.90), target power, draws, seed and minimum paired days; `crypto_sharpe_inference` and `crypto_rescue_test` read it, so a change rebuilds exactly those two. The "minimum Sharpe worth trading" constant (`sharpe_min`) is removed.
+- New columns: `mde_sharpe` (smallest detectable Sharpe at this history, approximate, symmetric interval assumed), `boot_half_width`, and the gap to the alternative (`alternative`, `gap_sharpe`, `gap_lo`, `gap_hi`, `gap_p_mean_diff`, `n_paired`, `gap_reason`). Baseline is compared with BTC buy-and-hold (simple return decides; the log-return leg is reported as `gap_*_btc_log`), BTC-Adjusted with Baseline. The gap is an arithmetic Sharpe, the interval a geometric one.
+- Hover explanations: glossary entries `mde_sharpe` and `gap_sharpe` plus a generic `hd_glossary_popover()`.
+- Tests: `test-crypto-rescue-verdict-1230.R` (alpha and level from arguments, gap-only FAIL, NA gap bound never PASS/FAIL, no numeric literal beyond 0/1/2 in the rule code, popovers). Six mutations each turn it red; restored, 0 failures.
 
 ### Known Limitations
-- Target results update only after `scripts/build.sh` in the main checkout. Uses the project-wide K (20) as a conservative hurdle; a crypto-family K is a later step. `net_ret` is a weighted sum of log returns compounded as simple, as the backtest does.
+- Not migrated here: `boot_params` (R/plan_bootstrap_ci.R), the leaderboard's detection power and the paired-test defaults still carry their own levels; moving them changes published verdicts (e.g. `(1 - 0.90) / 2` is 0.04999999999999999, not 0.05). Follow-up.
+- Target results update only after `scripts/build.sh` in the main checkout. Uses the project-wide K (20) as a conservative hurdle. `net_ret` is a weighted sum of log returns compounded as simple, as the backtest does.
 
 ## 2026-12-21 (crypto momentum windows in calendar days, Refs #1196)
 
