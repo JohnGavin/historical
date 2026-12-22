@@ -373,9 +373,13 @@ crypto_sharpe_verdict <- function(net_ret, periods_per_year, k_trials, alpha,
   gap_not_worse <- !alt_supplied || isTRUE(gap_hi >= 0)
   clearly_worse <- alt_supplied && isTRUE(gap_hi < 0)
 
-  verdict <- if (isTRUE(boot_lo > 0) && isTRUE(dsr_p <= alpha) && gap_not_worse) {
+  # A missing interval bound is unknown: it can never give PASS or FAIL through
+  # the interval path.
+  interval_known <- !anyNA(c(boot_lo, boot_hi))
+  verdict <- if (interval_known && isTRUE(boot_lo > 0) && isTRUE(dsr_p <= alpha) &&
+    gap_not_worse) {
     "PASS"
-  } else if (isTRUE(boot_hi < 0) || clearly_worse) {
+  } else if ((interval_known && isTRUE(boot_hi < 0)) || clearly_worse) {
     "FAIL"
   } else {
     "INDETERMINATE"
@@ -411,10 +415,13 @@ crypto_sharpe_verdict <- function(net_ret, periods_per_year, k_trials, alpha,
 #' @return Character scalar starting with `INDETERMINATE:`.
 crypto_indeterminate_text <- function(row, alpha) {
   alpha_txt <- sprintf("%.2f", alpha)
-  interval_ok <- isTRUE(row$boot_lo > 0)
+  interval_known <- !anyNA(c(row$boot_lo, row$boot_hi))
+  interval_ok <- interval_known && isTRUE(row$boot_lo > 0)
   parts <- character(0)
 
-  if (!interval_ok) {
+  if (!interval_known) {
+    parts <- c(parts, "the Sharpe interval could not be computed")
+  } else if (!interval_ok) {
     parts <- c(parts, sprintf(
       paste0(
         "not distinguishable from zero at this history (smallest ",

@@ -325,6 +325,17 @@ test_that("INDETERMINATE text: missing gap bound names the alternative and the r
   expect_no_match(txt, "not significant after allowing")
 })
 
+test_that("INDETERMINATE text: missing interval bound says it could not be computed", {
+  row <- verdict_of(make_ret(0.2, 2))
+  row$boot_lo <- NA_real_
+  row$mde_sharpe <- NA_real_
+  txt <- crypto_indeterminate_text(row, HOME$alpha)
+  expect_match(txt, "could not be computed", fixed = TRUE)
+  expect_no_match(txt, "not distinguishable", fixed = TRUE)
+  # whole word only: "INDETERMINATE" itself contains the letters NA
+  expect_no_match(txt, "\\bNA\\b")
+})
+
 test_that("the rescue target builds its INDETERMINATE text with the helper", {
   src <- paste(readLines(here::here("R/plan_crypto_momentum.R")), collapse = "\n")
   expect_match(src, "crypto_indeterminate_text(row, inference_params$alpha)", fixed = TRUE)
