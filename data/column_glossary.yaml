@@ -29,8 +29,9 @@ columns:
     title: "Smallest detectable Sharpe"
     short: >-
       The smallest Sharpe (compound growth over volatility) that this length
-      of history could tell apart from zero at the interval level, with
-      probability target_power. It is approximate and assumes a roughly
+      of history could tell apart from zero at the interval level, with the
+      probability set as target_power. The power and interval level are set in
+      the pipeline's inference parameters. It is approximate and assumes a roughly
       symmetric interval. With less history it gets larger, so an
       INDETERMINATE verdict may mean "not enough history to tell".
   gap_sharpe:

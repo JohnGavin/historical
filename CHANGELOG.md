@@ -9,6 +9,7 @@
 - Fix: the backtest `performance` table is not date-sorted (198 non-unit date steps in the current store), so the verdict bootstrap paired non-neighbouring days; `crypto_ordered_net_ret()` sorts by date first.
 - Hover explanations: glossary entries `mde_sharpe` and `gap_sharpe` plus a generic `hd_glossary_popover()`.
 - Tests: `test-crypto-rescue-verdict-1230.R` (alpha and level from arguments, gap-only FAIL, NA gap bound never PASS/FAIL, no numeric literal beyond 0/1/2 in the rule code, popovers). Six mutations each turn it red; restored, 0 failures.
+- roborev follow-up on PR #1231 (Refs #1230): the INDETERMINATE text now names the condition that blocked PASS (interval not above zero, deflated p above alpha, comparison not computed) through `crypto_indeterminate_text()`, every value read from the verdict row or `inference_params`; the `n_paired` test now proves pairing by date (partly overlapping, offset series, gap checked against a hand computation, positional pairing gives another gap); a missing gap bound with an interval wholly below zero is FAIL (tested); stale "Net Sharpe > 0" headers, the roxygen of `crypto_sharpe_verdict()`, two glossary phrases, a plan comment, the inner_join allow-list wording and the sort comment (cause: #1233) corrected.
 
 ### Known Limitations
 - Not migrated here: `boot_params` (R/plan_bootstrap_ci.R), the leaderboard's detection power and the paired-test defaults still carry their own levels; moving them changes published verdicts (e.g. `(1 - 0.90) / 2` is 0.04999999999999999, not 0.05). Follow-up.

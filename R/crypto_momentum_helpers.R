@@ -271,9 +271,10 @@ crypto_paired_gap <- function(strategy, alternative, alternative_label,
 #'   (the upper gap bound is not below 0). With no alternative supplied the gap
 #'   condition is dropped.
 #' * FAIL: the upper interval bound is below 0, or the upper gap bound is below 0.
-#' * INDETERMINATE: everything else. A missing interval bound, p-value or gap
-#'   bound never gives PASS or FAIL; when an alternative WAS supplied but its gap
-#'   bound is missing the verdict cannot be PASS (`gap_reason` says why).
+#' * INDETERMINATE: everything else. A missing interval bound or p-value never
+#'   gives PASS or FAIL. When an alternative WAS supplied but its gap bound is
+#'   missing, the verdict is never PASS and never FAIL through the gap path
+#'   (`gap_reason` says why); an interval wholly below zero still gives FAIL.
 #'
 #' `mde_sharpe` is the smallest detectable Sharpe: the smallest geometric Sharpe
 #' this history could tell apart from zero at `ci_level`, with probability
@@ -398,12 +399,67 @@ crypto_sharpe_verdict <- function(net_ret, periods_per_year, k_trials, alpha,
   )
 }
 
+#' Plain-English reason a verdict row is INDETERMINATE
+#'
+#' Names each condition that actually blocked PASS, in the order interval,
+#' deflated Sharpe, comparison. Every value is read from the verdict row (the
+#' one-row result of [crypto_sharpe_verdict()]) or from `alpha`; none is typed.
+#'
+#' @param row One-row result of [crypto_sharpe_verdict()].
+#' @param alpha Numeric. Significance level of the deflated-Sharpe leg
+#'   (`inference_params$alpha`).
+#' @return Character scalar starting with `INDETERMINATE:`.
+crypto_indeterminate_text <- function(row, alpha) {
+  alpha_txt <- sprintf("%.2f", alpha)
+  interval_ok <- isTRUE(row$boot_lo > 0)
+  parts <- character(0)
+
+  if (!interval_ok) {
+    parts <- c(parts, sprintf(
+      paste0(
+        "not distinguishable from zero at this history (smallest ",
+        "detectable Sharpe %.2f)"
+      ),
+      row$mde_sharpe
+    ))
+  }
+  if (!isTRUE(row$dsr_pvalue <= alpha)) {
+    parts <- c(parts, if (is.na(row$dsr_pvalue)) {
+      "the deflated-Sharpe p-value could not be computed"
+    } else {
+      sprintf(
+        "%snot significant after allowing for %d trials (deflated p %.3f > %s)",
+        if (interval_ok) "positive interval, but " else "",
+        as.integer(row$k_trials), row$dsr_pvalue, alpha_txt
+      )
+    })
+  }
+  if (!is.na(row$alternative) && !isTRUE(row$gap_hi >= 0)) {
+    parts <- c(parts, sprintf(
+      "comparison with %s could not be computed (%s)",
+      row$alternative, if (is.na(row$gap_reason)) "no reason given" else row$gap_reason
+    ))
+  }
+  if (length(parts) == 0L) {
+    parts <- "the evidence did not meet the PASS rule"
+  }
+
+  paste0(
+    "INDETERMINATE: ", paste(parts, collapse = "; "), ". This may mean too ",
+    "little history, not that the strategy is worthless. Do not proceed on ",
+    "this evidence."
+  )
+}
+
 #' Net returns of a backtest in calendar order
 #'
 #' The `performance` table of the backtests is not guaranteed to be sorted by
-#' date (rows added for rebalance costs can land out of order), and a block
-#' bootstrap or HAC estimate on an unsorted series pairs days that are not
-#' neighbours. Sort by date before any time-series inference.
+#' date, and a block bootstrap or HAC estimate on an unsorted series pairs days
+#' that are not neighbours. The cause is #1233: the pipeline attaches duckplyr,
+#' whose `left_join()` inside `apply_rebalance_costs()` does not keep row order
+#' (fixed separately in the PR for #1233). Keep this sort even after that fix:
+#' it makes the inference independent of the order of the input. Sort by date
+#' before any time-series inference.
 #'
 #' @param bt Backtest result: a list with `performance` holding `date` and `net_ret`.
 #' @return Numeric vector of `net_ret`, ordered by `date`.

@@ -5,9 +5,11 @@
 # (Issue #121) is not due to over-complication — the method itself is broken.
 #
 # Phase 1: Spot data only (2017-2026, liquid era post-ICO bubble)
-# Phase 2 (if Sharpe > 0): Add perps + funding rates
+# Phase 2 (if the rescue verdict is PASS): Add perps + funding rates
 #
-# Success criterion: Net Sharpe > 0 for at least one decomposed variant.
+# Success criterion (#1230): the decomposed variant's verdict is PASS: its
+# Sharpe interval lies above zero, its deflated-Sharpe p-value is at most alpha,
+# and it is not clearly worse than the Baseline. See crypto_sharpe_verdict().
 
 plan_crypto_momentum <- function() {
   list(
@@ -255,8 +257,10 @@ plan_crypto_momentum <- function() {
 
     # ── Sharpe inference: three-outcome verdict per variant (#1230) ────
     # Every level, draw count and seed comes from `inference_params`, the block
-    # length from `crypto_mom_params`: nothing is typed here, and changing a
-    # value rebuilds this target and `crypto_rescue_test` only.
+    # length from `crypto_mom_params`: nothing is typed here. A change to
+    # `inference_params` rebuilds only the inference targets (this one and
+    # `crypto_rescue_test`). `boot_block_days` lives in `crypto_mom_params`,
+    # which feeds every crypto target, so changing it rebuilds all of them.
     #
     # Alternative each variant is compared with (paired by date, same units):
     #   Baseline      vs BTC buy-and-hold (zero cost), the asset you would hold
@@ -393,15 +397,7 @@ plan_crypto_momentum <- function() {
             row$alternative, level_txt, row$gap_hi
           )
         },
-        sprintf(
-          paste0(
-            "INDETERMINATE: not distinguishable at this history; smallest ",
-            "detectable Sharpe %.2f. This may mean too little history, not ",
-            "that the strategy is worthless.%s Do not proceed on this evidence."
-          ),
-          row$mde_sharpe,
-          if (is.na(row$gap_reason)) "" else paste0(" Gap not computed: ", row$gap_reason, ".")
-        )
+        crypto_indeterminate_text(row, inference_params$alpha)
       )
 
       list(

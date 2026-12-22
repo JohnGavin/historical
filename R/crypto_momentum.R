@@ -14,7 +14,9 @@
 # (A third "residual-only" variant was removed: it was an alias of the
 # BTC-adjusted signal, not a separate measurement. Refs #1105.)
 #
-# Success criterion: Net Sharpe > 0 for the decomposed variant.
+# Success criterion (#1230): the decomposed variant's verdict is PASS (Sharpe
+# interval above zero, deflated-Sharpe p-value at most alpha, not clearly worse
+# than the Baseline); see crypto_sharpe_verdict().
 
 #' Calculate Crypto Returns
 #'

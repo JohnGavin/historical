@@ -239,18 +239,107 @@ test_that("an alternative supplied with a missing gap bound never gives PASS or 
 })
 
 test_that("crypto_paired_gap pairs by date, not by position", {
+  # Two series of equal length whose date ranges overlap only partly: the
+  # strategy covers days 0..399, the alternative days 100..499.
   s <- dated(make_ret(1, 9, n = 400L))
   alt <- dated(make_ret(1, 10, n = 400L))
-  alt <- alt[101:400, ]  # alternative starts 100 days later
+  alt$date <- alt$date + 100L
   g <- crypto_paired_gap(
     s, alt, "alt", periods_per_year = PPY, ci_level = HOME$ci_level,
     n_draws = HOME$n_draws, block_size = BLOCK, min_n = HOME$min_n,
     seed = HOME$seed
   )
+  common <- intersect(s$date, alt$date)
+  expect_equal(g$n_paired, length(common))
   expect_equal(g$n_paired, 300L)
   expect_true(is.na(g$gap_reason))
   expect_named(g, c("alternative", "gap_sharpe", "gap_lo", "gap_hi",
                     "gap_p_mean_diff", "n_paired", "gap_reason"))
+
+  paired <- function(a, b) {
+    hd_paired_sharpe_diff(
+      a = a, b = b, periods_per_year = PPY, block_size = BLOCK,
+      n_draws = HOME$n_draws, min_n = HOME$min_n, seed = HOME$seed,
+      conf = HOME$ci_level
+    )
+  }
+  # by hand on the intersected dates
+  by_date <- paired(s$ret[s$date %in% common], alt$ret[alt$date %in% common])
+  expect_equal(g$gap_sharpe, by_date$diff)
+  expect_equal(g$gap_lo, by_date$ci_lo)
+  expect_equal(g$gap_hi, by_date$ci_hi)
+  # pairing row by row (what a positional join would do) gives another gap
+  by_position <- paired(s$ret, alt$ret)
+  expect_false(isTRUE(all.equal(g$gap_sharpe, by_position$diff)))
+})
+
+# ── Interpretation text names the condition that blocked PASS ────────────────
+
+test_that("INDETERMINATE text: interval not above zero names the smallest detectable Sharpe", {
+  row <- verdict_of(make_ret(0.2, 2))
+  expect_equal(row$verdict, "INDETERMINATE")
+  txt <- crypto_indeterminate_text(row, HOME$alpha)
+  expect_match(txt, "^INDETERMINATE: ")
+  expect_match(txt, "not distinguishable from zero at this history", fixed = TRUE)
+  expect_match(txt, sprintf("smallest detectable Sharpe %.2f", row$mde_sharpe), fixed = TRUE)
+  # a series with no alternative never mentions a comparison
+  expect_no_match(txt, "comparison with")
+  # and the interval-only case does not claim a positive interval
+  expect_no_match(txt, "positive interval")
+})
+
+test_that("INDETERMINATE text: positive interval but deflated p above alpha names K, p and alpha", {
+  r <- make_ret(1.5, 4, n = 1000L)
+  strict <- 0.05
+  row <- verdict_of(r, k = 5L, alpha = strict)
+  expect_equal(row$verdict, "INDETERMINATE")
+  expect_gt(row$boot_lo, 0)
+  txt <- crypto_indeterminate_text(row, strict)
+  expect_match(
+    txt,
+    sprintf(
+      "positive interval, but not significant after allowing for 5 trials (deflated p %.3f > %.2f)",
+      row$dsr_pvalue, strict
+    ),
+    fixed = TRUE
+  )
+  expect_no_match(txt, "not distinguishable")
+  expect_no_match(txt, "comparison with")
+})
+
+test_that("INDETERMINATE text: missing gap bound names the alternative and the reason", {
+  s <- make_ret(3, 1)
+  g <- gap_of(s, s - 0.002)
+  g$gap_lo <- NA_real_
+  g$gap_hi <- NA_real_
+  g$gap_reason <- "too few observations: 3 (need at least 21)"
+  row <- verdict_of(s, gap = g)
+  expect_equal(row$verdict, "INDETERMINATE")
+  txt <- crypto_indeterminate_text(row, HOME$alpha)
+  expect_match(
+    txt,
+    "comparison with alt could not be computed (too few observations: 3 (need at least 21))",
+    fixed = TRUE
+  )
+  expect_no_match(txt, "not distinguishable")
+  expect_no_match(txt, "not significant after allowing")
+})
+
+test_that("the rescue target builds its INDETERMINATE text with the helper", {
+  src <- paste(readLines(here::here("R/plan_crypto_momentum.R")), collapse = "\n")
+  expect_match(src, "crypto_indeterminate_text(row, inference_params$alpha)", fixed = TRUE)
+})
+
+test_that("an interval wholly below zero is FAIL even when the gap bound is missing", {
+  s <- make_ret(-3, 3)
+  g <- gap_of(s, s - 0.002)
+  g$gap_lo <- NA_real_
+  g$gap_hi <- NA_real_
+  g$gap_reason <- "too few observations: 3 (need at least 21)"
+  out <- verdict_of(s, gap = g)
+  expect_lt(out$boot_hi, 0)
+  expect_true(is.na(out$gap_hi))
+  expect_equal(out$verdict, "FAIL")
 })
 
 test_that("too few paired days gives NA bounds and a reason, not an error", {
