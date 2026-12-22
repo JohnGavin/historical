@@ -212,12 +212,12 @@ apply_rebalance_costs <- function(portfolio_rets, turnover_calc, calendar_dates,
       dplyr::arrange(date)
   }
 
+  # Order-preserving lookup, not left_join(): under duckplyr a left_join does not
+  # keep the left table's row order, which scrambled the cumprod/cummax below
+  # (#1233). `match()` keeps `portfolio_rets` row for row.
   portfolio_rets <- portfolio_rets |>
-    dplyr::left_join(
-      charged |> dplyr::select(date = rebalance_date, turnover),
-      by = "date"
-    ) |>
     dplyr::mutate(
+      turnover = charged$turnover[match(date, charged$rebalance_date)],
       cost = dplyr::if_else(is.na(turnover), 0, turnover * cost_bps / 10000),
       net_ret = port_ret - cost
     )
