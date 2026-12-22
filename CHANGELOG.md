@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-22 (stop duckplyr replacing dplyr verbs pipeline-wide; date-order gate for stored series, Refs #1233)
+
+### Completed
+- `docs/_targets.R`: `"duckplyr"` removed from `tar_option_set(packages = ...)`. targets attaches every entry with `require()`, and attaching duckplyr overwrites 54 dplyr `*.data.frame` methods for the whole session; `left_join()`, `summarise(.by =)` and `distinct()` then lose row order. Nothing in `R/` or `docs/_targets.R` calls a duckplyr function unprefixed. The five library-path spots (`R/plan_stock_backtest.R` x3, `R/plan_universe_pit.R`, `R/plan_ltr_momentum.R`) only call `duckplyr::read_parquet_duckdb()`/`hd_sp500_equity_spans()` namespaced, which loads without attaching, and the joins and summaries there run after `collect()` on plain data frames; no change needed.
+- New `scripts/check_series_order.R` (tripwire, not proof): reads every stored target of a store (read-only) and checks the `date` column of each table (one list level down too) is strictly increasing, within each series for a panel (key inferred: smallest set of up to 3 non-numeric columns making key plus date unique). Exit 0 PASS / 1 FAIL / 2 usage / 3 INDETERMINATE. Allow-list `data/series_order_allow.tsv` (header only; every row needs a reason). `scripts/build.sh` runs it as Step 2d after `tar_make()` (FAIL -> build exit 1, 2 or 3 -> build exit 2, and a non-zero status skips `--render`).
+- Tests: `test-duckplyr-not-attached-1233.R` (real `docs/_targets.R` sourced in a fresh process, `targets:::load_packages()`, method owner read; positive control with `library(duckplyr)`; falsified by restoring `"duckplyr"`: FAIL 5) and `test-check-series-order-1233.R` (scratch stores; 45 expectations; 14 of 15 mutations of the script went red, the 15th is an equivalent mutant).
+- Run read-only against the current store the gate reports PASS=169 FAIL=34 INDETERMINATE=0 N/A=770 (203 tables examined, 26 s). That is the point: it stays red until the owner-approved full rebuild.
+
+### Known Limitations
+- Stored numbers change only after the full invalidation and rebuild (Step 3 of the plan, owner decision pending): targets has no cue that tracks `packages`.
+- The gate checks only a column named `date`; a series indexed by another column, or wrong in a way that keeps dates increasing, is not covered.
+- Open PR #1231 also edits `docs/_targets.R`; whichever merges second rebases.
+
 ## 2026-12-22 (crypto momentum: keep backtest rows in date order under duckplyr, Refs #1233)
 
 ### Completed

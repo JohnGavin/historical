@@ -104,6 +104,14 @@
 # `git push`es anything it produces -- publishing is a decision for a human
 # to review and commit, not something a build step should do unattended.
 #
+# STEP 2d (#1233): scripts/check_series_order.R is a tripwire over every stored
+# series: the `date` column of each stored table must be strictly increasing
+# (within each series for a panel). It catches a series stored out of date
+# order -- the defect where duckplyr's join/summarise/distinct changed row
+# order -- which no errored-target or staleness check can see. Its exit 1
+# (FAIL) is this script's exit 1; its exit 2 or 3 (could not decide) is this
+# script's exit 2, as for Step 2c. A non-zero status also skips --render.
+#
 # MAIN CHECKOUT ONLY. A worktree has no targets store of its own and must
 # not build one that could race the main checkout's docs/_targets store (see
 # .claude/CLAUDE.md "Verifying a change" and the worktree-location rule).
@@ -171,7 +179,8 @@
 #      (per check_pipeline_errors.R), tar_make()'s own log disagreed with a
 #      clean check_pipeline_errors.R verdict (Step 2b cross-check, #730), a
 #      package-consuming target was skipped in a run where
-#      packages/historicaldata/R changed (Step 2c, #753), the metadata
+#      packages/historicaldata/R changed (Step 2c, #753), a stored table has
+#      its dates out of order (Step 2d, check_series_order.R, #1233), the metadata
 #      snapshot could not be written (per write_targets_meta_snapshot.R --
 #      #695 Check 3 CI gap; see Step 2.5 above), a dead target reference or
 #      escalated staleness (per check_dashboard_freshness.R), and/or
@@ -193,7 +202,9 @@
 #      examined 0 targets and nothing verified covers the gap -- its own exit 3
 #      is mapped to THIS exit 2, not to this script's render-only exit 3; a
 #      labelled VACUOUS-PASS, exit 0 with `targets examined: 0` in the summary,
-#      is NOT this case), or check_dashboard_freshness.R
+#      is NOT this case), or check_series_order.R (#1233) exited 2 or 3 (bad
+#      arguments, no store, an unreadable object, a panel it could not key, or
+#      no table examined), or check_dashboard_freshness.R
 #      --data-staleness could not run its checks at all. Also returned
 #      immediately, before anything runs, for an unrecognised command-line
 #      flag. This is NOT a pass -- never treat it as one.
@@ -257,6 +268,7 @@ LOCKDIR=""
 TARMAKE_LOG=""
 DASHBOARD_LOG=""
 PKGSTALE_LOG=""
+SERIESORDER_STATUS=0
 _cleanup() {
   [[ -n "${PKGSTALE_LOG:-}" ]] && rm -f "$PKGSTALE_LOG"
   [[ -n "${LOCKDIR:-}" ]] && rm -rf "$LOCKDIR"
@@ -509,6 +521,25 @@ PKGSTALE_EXAMINED="${PKGSTALE_EXAMINED:-unknown}"
 echo ""
 
 # ---------------------------------------------------------------------------
+# Step 2d (#1233): scripts/check_series_order.R -- runs UNCONDITIONALLY, same
+# reasoning as Steps 2 and 2c. A tripwire over every stored series: the column
+# named `date` of every stored table must be strictly increasing (within each
+# series for a panel). It catches a series stored out of date order (the
+# duckplyr join/summarise/distinct row-order defect of #1233, or any later
+# cause), which no errored-target or staleness check can see. Exit 0 PASS,
+# 1 FAIL (a table is out of order), 2 usage, 3 INDETERMINATE (something could
+# not be decided, or nothing was examined); see that script's header comment
+# and data/series_order_allow.tsv for the allow-list (every row needs a reason).
+# ---------------------------------------------------------------------------
+echo "--- Step 2d: scripts/check_series_order.R (#1233) ---"
+set +e
+nix develop "$REPO_ROOT" --command Rscript scripts/check_series_order.R
+SERIESORDER_STATUS=$?
+set -e
+echo "--- check_series_order.R exited $SERIESORDER_STATUS ---"
+echo ""
+
+# ---------------------------------------------------------------------------
 # Step 2.5: scripts/write_targets_meta_snapshot.R (#695 Check 3 CI gap). See
 # the header comment above for why this is gated on Step 1 + Step 2 only,
 # and why it never commits/pushes. Also gated on Step 2b (#730): a snapshot
@@ -578,6 +609,7 @@ echo "check_pkg_staleness.R exit code (#753):            $PKGSTALE_STATUS (targe
 if [[ "$PKGSTALE_EXAMINED" == "0" ]]; then
   echo "  ^ 0 examined: Step 2c checked NOTHING (see its VACUOUS-PASS / INDETERMINATE line). Not evidence of freshness."
 fi
+echo "check_series_order.R exit code (#1233):            $SERIESORDER_STATUS"
 echo "write_targets_meta_snapshot.R exit code:           $SNAPSHOT_STATUS"
 echo "check_dashboard_freshness.R --data-staleness exit: $DASHBOARD_STATUS"
 echo ""
@@ -595,6 +627,14 @@ if [[ "$PKGSTALE_STATUS" -eq 2 ]] || [[ "$PKGSTALE_STATUS" -eq 3 ]]; then
   echo "!!! tar_progress() failed), or it examined 0 targets with nothing"
   echo "!!! demonstrably covering the gap (its exit 3, INDETERMINATE) -- see its"
   echo "!!! output above (#753)."
+  echo "!!! BUILD DID NOT RUN. This is NOT a pass.                                   !!!"
+  exit 2
+fi
+
+if [[ "$SERIESORDER_STATUS" -eq 2 ]] || [[ "$SERIESORDER_STATUS" -eq 3 ]]; then
+  echo "!!! check_series_order.R could not decide (#1233): bad arguments or no store"
+  echo "!!! (exit 2), or an object it could not read / a panel it could not key / nothing"
+  echo "!!! examined (exit 3, INDETERMINATE) -- see its [INDETERMINATE] lines above."
   echo "!!! BUILD DID NOT RUN. This is NOT a pass.                                   !!!"
   exit 2
 fi
@@ -644,10 +684,11 @@ RENDER_STATUS=0
 RENDER_RAN=false
 if [[ "$RENDER" == "true" ]]; then
   echo "--- Step 4: --render (#695) ---"
-  if [[ "$TAR_MAKE_STATUS" -ne 0 ]] || [[ "$CHECK_STATUS" -ne 0 ]] || [[ "$CROSSCHECK_STATUS" -ne 0 ]] || [[ "$PKGSTALE_STATUS" -ne 0 ]]; then
+  if [[ "$TAR_MAKE_STATUS" -ne 0 ]] || [[ "$CHECK_STATUS" -ne 0 ]] || [[ "$CROSSCHECK_STATUS" -ne 0 ]] || [[ "$PKGSTALE_STATUS" -ne 0 ]] || [[ "$SERIESORDER_STATUS" -ne 0 ]]; then
     echo "!!! Skipping --render: build was not clean (tar_make() exit $TAR_MAKE_STATUS,"
     echo "!!! check_pipeline_errors.R exit $CHECK_STATUS, cross-check status"
-    echo "!!! $CROSSCHECK_STATUS (#730), package-staleness status $PKGSTALE_STATUS (#753))."
+    echo "!!! $CROSSCHECK_STATUS (#730), package-staleness status $PKGSTALE_STATUS (#753),"
+    echo "!!! series-order status $SERIESORDER_STATUS (#1233))."
     echo "!!! Rendering from a store with errored targets, one the cross-check found"
     echo "!!! reason to distrust, or one serving a known-stale package-derived value --"
     echo "!!! would publish wrong numbers into HTML that looks fine -- strictly worse"
@@ -823,8 +864,13 @@ if [[ "$RENDER" == "true" ]]; then
   fi
 fi
 
-if [[ "$TAR_MAKE_STATUS" -ne 0 ]] || [[ "$CHECK_STATUS" -ne 0 ]] || [[ "$CROSSCHECK_STATUS" -ne 0 ]] || [[ "$PKGSTALE_STATUS" -ne 0 ]] || [[ "$SNAPSHOT_STATUS" -ne 0 ]] || [[ "$DASHBOARD_STATUS" -ne 0 ]]; then
+if [[ "$TAR_MAKE_STATUS" -ne 0 ]] || [[ "$CHECK_STATUS" -ne 0 ]] || [[ "$CROSSCHECK_STATUS" -ne 0 ]] || [[ "$PKGSTALE_STATUS" -ne 0 ]] || [[ "$SERIESORDER_STATUS" -ne 0 ]] || [[ "$SNAPSHOT_STATUS" -ne 0 ]] || [[ "$DASHBOARD_STATUS" -ne 0 ]]; then
   echo "=== scripts/build.sh: FAIL ==="
+  if [[ "$SERIESORDER_STATUS" -ne 0 ]]; then
+    echo "Step 2d (#1233): scripts/check_series_order.R found one or more stored tables"
+    echo "whose dates are not in order -- see the [FAIL] lines above (target, path,"
+    echo "key, first bad row). Numbers computed from them depend on row order."
+  fi
   if [[ "$CHECK_STATUS" -ne 0 ]]; then
     echo "One or more targets errored -- see the [ERROR] list above."
   fi

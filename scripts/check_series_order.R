@@ -64,6 +64,11 @@
 .cso_max_key_size <- 3L
 .cso_max_key_candidates <- c(`1` = Inf, `2` = 12L, `3` = 8L)
 
+# Usage problems (exit 2) are a classed error, caught by the entry point.
+.cso_usage_abort <- function(msg) {
+  cli::cli_abort("{msg}", class = "cso_usage_error", call = NULL)
+}
+
 .cso_is_datelike <- function(x) inherits(x, c("Date", "POSIXct"))
 
 # Dense integer codes for one vector (NA is a value of its own).
@@ -193,23 +198,20 @@
                       reason = character(), stringsAsFactors = FALSE)
   if (is.null(path)) return(empty)
   if (!file.exists(path)) {
-    stop(structure(class = c("cso_usage_error", "error", "condition"), list(
-      message = paste0("allow-list file not found: ", path), call = NULL)))
+    .cso_usage_abort(paste0("allow-list file not found: ", path))
   }
   al <- utils::read.delim(path, sep = "\t", quote = "", comment.char = "#",
                           colClasses = "character", stringsAsFactors = FALSE,
                           na.strings = character(), blank.lines.skip = TRUE)
   if (!identical(names(al), c("target", "path", "reason"))) {
-    stop(structure(class = c("cso_usage_error", "error", "condition"), list(
-      message = paste0("allow-list header must be target<TAB>path<TAB>reason: ",
-                       path), call = NULL)))
+    .cso_usage_abort(paste0(
+      "allow-list header must be target<TAB>path<TAB>reason: ", path))
   }
   no_reason <- which(!nzchar(trimws(al$reason)))
   if (length(no_reason)) {
-    stop(structure(class = c("cso_usage_error", "error", "condition"), list(
-      message = paste0("allow-list row(s) without a reason (every entry must ",
-                       "say why): ", paste(no_reason, collapse = ", "),
-                       " in ", path), call = NULL)))
+    .cso_usage_abort(paste0(
+      "allow-list row(s) without a reason (every entry must say why): ",
+      paste(no_reason, collapse = ", "), " in ", path))
   }
   al
 }
@@ -351,13 +353,11 @@
     if (startsWith(a, "--allow=")) {
       allow <- sub("^--allow=", "", a)
     } else if (startsWith(a, "--")) {
-      stop(structure(class = c("cso_usage_error", "error", "condition"), list(
-        message = paste0("unknown option: ", a), call = NULL)))
+      .cso_usage_abort(paste0("unknown option: ", a))
     } else if (is.null(store)) {
       store <- a
     } else {
-      stop(structure(class = c("cso_usage_error", "error", "condition"), list(
-        message = paste0("unexpected extra argument: ", a), call = NULL)))
+      .cso_usage_abort(paste0("unexpected extra argument: ", a))
     }
   }
   list(store = if (is.null(store)) here::here("docs", "_targets") else store,
