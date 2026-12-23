@@ -1005,6 +1005,20 @@ test_that("without --out the report is as before: no file, same table and status
   plain <- .quiet_main(c("report", paste0("--dir=", s$hl)))
   expect_equal(plain$rc, 0L)
   expect_equal(list.files(s$hl, pattern = "quality"), character())
+  # the printed counts table and the exit code, with and without --out, on the same stage
+  printed <- function(args) {
+    rc <- NULL
+    lines <- capture.output(suppressMessages(rc <- .main_report(args, now = .now)))
+    list(rc = rc, lines = lines)
+  }
+  without <- printed(c("report", paste0("--dir=", s$hl)))
+  with <- printed(.report_args(s))
+  expect_true(file.exists(s$out))
+  expect_gt(length(without$lines), 5L)
+  expect_true(any(grepl("Q1 gaps", without$lines, fixed = TRUE)))
+  expect_identical(with$lines, without$lines)
+  expect_identical(with$rc, without$rc)
+  expect_identical(without$rc, 0L)
 })
 
 # What counts as a report-mode shell call: a call to system2/system/processx/callr whose arguments,

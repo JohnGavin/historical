@@ -105,6 +105,18 @@ hl_qr_apply_delisted <- function(rows, flags, is_spot = FALSE) {
   rows
 }
 
+# The status and reason of a set of per-market rows (non-empty): any FAIL is FAIL, else any
+# INDETERMINATE is INDETERMINATE, else PASS; `shown` rows never decide. The reason counts match
+# hl_q_result(): "n of N market(s) failed|undecided", N counting every row.
+hl_qr_rows_verdict <- function(pm) {
+  st <- if (any(pm$status == "FAIL")) "FAIL" else
+    if (any(pm$status == "INDETERMINATE")) "INDETERMINATE" else "PASS"
+  why <- if (st == "PASS") "" else
+    sprintf("%d of %d market(s) %s", sum(pm$status == st), nrow(pm),
+            if (st == "FAIL") "failed" else "undecided")
+  list(status = st, reason = why)
+}
+
 # `frames`: a named list, one list(data, why) per table of HL_GATE_BARS (as hl_gate_read()
 # returns it: `why` non-NULL = the table could not be read). `q7`: NULL or function(keep) that
 # returns a check result or aborts; `q8`: NULL or function() likewise. A NULL check is NOT RUN.
@@ -227,7 +239,9 @@ hl_quality_report <- function(frames, now, q7 = NULL, q8 = NULL, keep_results = 
         record("Q9 pair age", t, grain, "NOT RUN", conditionMessage(age))
       } else {
         pm <- hl_qr_apply_delisted(age$per_market, flags[[t]], is_spot = startsWith(t, "spot"))
-        record("Q9 pair age", t, grain, age$status, age$reason, pm, expected = markets)
+        # the entry's status and reason come from the rows AFTER the delisted flag was applied
+        sr <- if (nrow(pm) == 0L) list(status = age$status, reason = age$reason) else hl_qr_rows_verdict(pm)
+        record("Q9 pair age", t, grain, sr$status, sr$reason, pm, expected = markets)
       }
     }
     ex <- tryCatch(sum(hl_q3_bar_consistency(d, grain, exempt_untraded = TRUE)$per_market$n_exempted),

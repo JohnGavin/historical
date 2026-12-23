@@ -213,3 +213,54 @@ test_that("the report adds Q9 pair age to the results only: no counts row, statu
   g <- Filter(function(e) e$check_id == "Q9P" && e$scope == "perp_4h", gone$results)[[1]]
   expect_equal(g$status, "NOT RUN")
 })
+
+test_that("the Q9 pair age entry follows the rows AFTER the delisted flag, not the check before it", {
+  stale <- function(d) { i <- d$coin == "BTC"; d$time[i] <- d$time[i] - 10 * 86400; d }
+  fr <- .frames(list(perp_hourly = stale))
+  entry <- function(fl) {
+    r <- .report(fr, keep_results = TRUE, flags = list(perp_hourly = fl))
+    Filter(function(e) e$check_id == "Q9P" && e$scope == "perp_hourly", r$results)[[1]]
+  }
+  fl <- function(btc, eth = FALSE) {
+    list(data = data.frame(market = c("BTC", "ETH"), is_delisted = c(btc, eth),
+                           pair_name = NA_character_, stringsAsFactors = FALSE), why = NULL)
+  }
+  # the only stale market is delisted: not FAIL
+  delisted <- entry(fl(TRUE))
+  expect_equal(delisted$status, "PASS")
+  expect_equal(delisted$reason, "")
+  expect_equal(delisted$per_market$status[delisted$per_market$market == "BTC"], "shown")
+  # the stale market has no flag: INDETERMINATE, counts match
+  noflag <- entry(NULL)
+  expect_equal(noflag$status, "INDETERMINATE")
+  expect_equal(noflag$reason, "1 of 2 market(s) undecided")
+  # one live stale market: FAIL
+  live <- entry(fl(FALSE))
+  expect_equal(live$status, "FAIL")
+  expect_equal(live$reason, "1 of 2 market(s) failed")
+  # a FAIL outranks an undecided market
+  both <- hl_qr_rows_verdict(data.frame(status = c("FAIL", "INDETERMINATE", "shown", "PASS")))
+  expect_equal(both$status, "FAIL")
+  expect_equal(both$reason, "1 of 4 market(s) failed")
+  # the job-log counts and the exit status do not move with the flag
+  expect_identical(.report(fr, keep_results = TRUE, flags = list(perp_hourly = fl(TRUE)))$counts,
+                   .report(fr, keep_results = FALSE)$counts)
+  expect_equal(.report(fr, keep_results = TRUE, flags = list(perp_hourly = fl(FALSE)))$status, 0L)
+  # a table with no bars keeps its INDETERMINATE "no bars" entry
+  empty <- .report(.frames(list(perp_hourly = function(d) d[0, ])), keep_results = TRUE)
+  e <- Filter(function(e) e$check_id == "Q9P" && e$scope == "perp_hourly", empty$results)[[1]]
+  expect_equal(e$status, "INDETERMINATE")
+  expect_equal(e$reason, "no bars")
+  expect_snapshot(print(data.frame(flag = c("delisted", "none", "live"),
+                                   status = c(delisted$status, noflag$status, live$status),
+                                   reason = c(delisted$reason, noflag$reason, live$reason)),
+                        row.names = FALSE))
+})
+
+test_that("the results of a clean report: one entry per check and scope, with its status", {
+  r <- .report(keep_results = TRUE)
+  tab <- data.frame(check_id = vapply(r$results, function(e) e$check_id, character(1)),
+                    scope = vapply(r$results, function(e) e$scope, character(1)),
+                    status = vapply(r$results, function(e) e$status, character(1)))
+  expect_snapshot(print(tab, row.names = FALSE))
+})
