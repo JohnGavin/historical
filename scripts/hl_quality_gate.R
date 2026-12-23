@@ -61,6 +61,7 @@ suppressPackageStartupMessages({
 source(.gate_find("scripts", "hl_history_guard.R"))
 source(.gate_find("R", "hl_quality.R"))
 source(.gate_find("R", "hl_quality_report.R"))
+source(.gate_find("R", "hl_quality_results.R"))
 source(.gate_find("R", "validate_perp_daily.R"))
 
 # The bar tables and their grain (HL_GATE_BARS) are in R/hl_quality_report.R: one home.
@@ -251,11 +252,8 @@ hl_gate_run <- function(dir, exceptions_path, now = Sys.time()) {
        undecided = as.character(undecided), other = as.character(other), rows = rows)
 }
 
-# The run this gate belongs to: the same id the report step reads, else "local".
-.gate_run_id <- function() {
-  id <- Sys.getenv("GITHUB_RUN_ID")
-  if (nzchar(id)) id else "local"
-}
+# The run this gate belongs to: the same id the report step reads (one home, R/hl_quality_results.R).
+.gate_run_id <- function() hl_qr_run_id()
 
 # `build` returns list(tables, markets); the result adds the run id. An error is kept as
 # list(why = <message>) (it is the rows that fail, never the verdict).
