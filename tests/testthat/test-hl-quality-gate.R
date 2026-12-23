@@ -683,3 +683,25 @@ test_that("this file makes no report-mode call except through the two stubbed wr
   expect_equal(sum(grepl("gate_main[(]", src) & grepl("\"report\"", src)), 0L)
   expect_equal(sum(grepl("[.]gate_main[(]args, now = now, q8_reader", src)), 1L)
 })
+
+# ── Pin: today's publish decision, recorded before the results-file refactor (Refs #1099) ──
+# These two snapshots must stay green, unedited, through every later commit of the PR that
+# adds the quality results file: what the weekly job publishes or withholds must not move.
+
+test_that("pin: hl_gate_run's five fields on a pass, a fail and an undecided stage", {
+  five <- function(r) r[c("status", "violations", "counts", "undecided", "other")]
+  pass <- .run(.stage())
+  fail <- .run(.stage(list(perp_hourly = .bad_price(5))))
+  undecided <- .run(.stage(list(perp_4h = function(d) NULL)))
+  expect_equal(c(pass$status, fail$status, undecided$status), c(0L, 1L, 3L))
+  expect_snapshot({
+    print(five(pass))
+    print(five(fail))
+    print(five(undecided))
+  })
+})
+
+test_that("pin: the step-summary table of the report on the fresh fixture stage", {
+  r <- .report(.fresh_stage(), now = .now, worker_js = .worker())
+  expect_snapshot(cat(hl_gate_markdown(r$counts), sep = "\n"))
+})
