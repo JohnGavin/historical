@@ -635,9 +635,11 @@ if [[ "$PKGSTALE_STATUS" -eq 2 ]] || [[ "$PKGSTALE_STATUS" -eq 3 ]]; then
   exit 2
 fi
 
-# Only when there is no definite failure: a real tar_make()/check failure falls
-# through to the FAIL block below (exit 1), which reports the gate as undecided.
-if { [[ "$SERIESORDER_STATUS" -eq 2 ]] || [[ "$SERIESORDER_STATUS" -eq 3 ]]; } && [[ "$TAR_MAKE_STATUS" -eq 0 ]] && [[ "$CHECK_STATUS" -eq 0 ]] && [[ "$CROSSCHECK_STATUS" -eq 0 ]] && [[ "$PKGSTALE_STATUS" -eq 0 ]]; then
+# Only when there is no definite failure: a real tar_make()/check failure, or a
+# definite dashboard failure (DASHBOARD_STATUS 1, e.g. a dead target reference),
+# falls through to the FAIL block below (exit 1), which reports the gate as
+# undecided too. DASHBOARD_STATUS 2 (undecided) still exits 2 here or just below.
+if { [[ "$SERIESORDER_STATUS" -eq 2 ]] || [[ "$SERIESORDER_STATUS" -eq 3 ]]; } && [[ "$TAR_MAKE_STATUS" -eq 0 ]] && [[ "$CHECK_STATUS" -eq 0 ]] && [[ "$CROSSCHECK_STATUS" -eq 0 ]] && [[ "$PKGSTALE_STATUS" -eq 0 ]] && [[ "$DASHBOARD_STATUS" -ne 1 ]]; then
   echo "!!! check_series_order.R could not decide (#1233): bad arguments or no store"
   echo "!!! (exit 2), or an object it could not read / a panel it could not key / nothing"
   echo "!!! examined (exit 3, INDETERMINATE) -- see its [INDETERMINATE] lines above."

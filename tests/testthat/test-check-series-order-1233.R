@@ -398,6 +398,26 @@ test_that("build.sh: undecided gate exits 2 only on an otherwise clean build", {
   }
 })
 
+test_that("build.sh: undecided gate does not mask a failed dashboard check", {
+  first <- "^echo \"=== scripts/build.sh: summary ===\""
+  # Definite dashboard failure + undecided gate: exit 1, both problems named.
+  for (so in c(2, 3)) {
+    r <- run_build_block(first, NULL, with_vars(SERIESORDER_STATUS = so, DASHBOARD_STATUS = 1))
+    expect_identical(r$status, 1L, info = as.character(so))
+    expect_match(r$text, "scripts/build.sh: FAIL", info = as.character(so))
+    expect_match(r$text, "could not decide", info = as.character(so))
+    expect_match(r$text, "Dashboard freshness found a problem", info = as.character(so))
+    expect_false(grepl("BUILD DID NOT RUN", r$text, fixed = TRUE), info = as.character(so))
+  }
+  # Undecided dashboard check + undecided gate: still exit 2.
+  r <- run_build_block(first, NULL, with_vars(SERIESORDER_STATUS = 3, DASHBOARD_STATUS = 2))
+  expect_identical(r$status, 2L)
+  expect_match(r$text, "BUILD DID NOT RUN")
+  # Clean dashboard + undecided gate: exit 2.
+  r <- run_build_block(first, NULL, with_vars(SERIESORDER_STATUS = 3, DASHBOARD_STATUS = 0))
+  expect_identical(r$status, 2L)
+})
+
 test_that("build.sh: Step 2.5 snapshot is written only when the series-order gate is clean", {
   first <- "^SNAPSHOT_STATUS=0$"
   ok <- run_build_block(first, "^fi$", clean)
