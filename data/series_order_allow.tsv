@@ -1,0 +1,57 @@
+# Series-order gate allow-list (scripts/check_series_order.R, Refs 1233). One row per table the gate cannot decide alone.
+# index set: the table is CHECKED on that Date/POSIXct column (key optional, comma separated). index empty: exempt.
+# reason is mandatory, written as <category>: <why>. A row naming a table absent from the store is INDETERMINATE (stale).
+target	path	index	key	reason
+mom_combined_returns	mom_combined_returns	as_of_date		monthly-return series: one row per signal date (as_of_date); exec_date is the same series shifted by the execution lag, so as_of_date is the index the series advances on
+mom_postpeak_returns	mom_postpeak_returns	as_of_date		monthly-return series: one row per signal date (as_of_date); exec_date is the same series shifted by the execution lag, so as_of_date is the index the series advances on
+mom_prepeak_returns	mom_prepeak_returns	as_of_date		monthly-return series: one row per signal date (as_of_date); exec_date is the same series shifted by the execution lag, so as_of_date is the index the series advances on
+mom_prepeak_random_peak_returns	mom_prepeak_random_peak_returns	as_of_date		monthly-return series: one row per signal date (as_of_date); exec_date is the same series shifted by the execution lag, so as_of_date is the index the series advances on
+fip_returns	fip_returns	as_of_date		monthly-return series: one row per signal date (as_of_date); exec_date is the same series shifted by the execution lag, so as_of_date is the index the series advances on
+mom_prepeak_signal_raw	mom_prepeak_signal_raw	as_of_date	ticker	signal panel: one row per ticker per signal date (as_of_date); formation_start, formation_end and peak_date are per-row look-back attributes, not the series index
+mom_prepeak_random_peak_signal	mom_prepeak_random_peak_signal	as_of_date	ticker	signal panel: one row per ticker per signal date (as_of_date); formation_start, formation_end and peak_date are per-row look-back attributes, not the series index
+spike_durations	spike_durations	start_date		event series: one row per VIX spike, chronological by start_date; end_date and peak_date are attributes of the spike
+spike_comparison	spike_comparison	start		period series: two chronological periods with their start and end dates; checked on start
+ltr_subperiod	ltr_subperiod	start		sub-period series: three consecutive sub-periods, chronological by start
+kalshi_events	kalshi_events	release_time		event series: one row per Kalshi event, chronological by release_time (release_date and snapshot_time are derived or repeat)
+kalshi_events_step2	kalshi_events_step2	release_time		event series: one row per Kalshi event, chronological by release_time (release_date and snapshot_time are derived or repeat)
+hl_cob_book_raw	hl_cob_book_raw$data			event-list: raw order-book levels appended in fetch order; several rows share one run_time within a dex, coin and n_sig_figs, so (key, time) is not unique and strict order is undefined; run_time is non-decreasing over the whole table (checked 2026-12-22), not a rebuilt series
+cb_vs_spy	cb_vs_spy	activation_date	series_id,fwd_days	event panel: one row per circuit-breaker series and forward horizon per activation_date
+vig_meta_cr_major	vig_meta_cr_major			ticker-metadata: one row per ticker with its first and last observed date (start_date, end_date) and static attributes; row order is by ticker, not by time
+vig_meta_lse_ftse_global	vig_meta_lse_ftse_global			ticker-metadata: one row per ticker with its first and last observed date (start_date, end_date) and static attributes; row order is by ticker, not by time
+vig_meta_cr_stable	vig_meta_cr_stable			ticker-metadata: one row per ticker with its first and last observed date (start_date, end_date) and static attributes; row order is by ticker, not by time
+vig_meta_lse_liquid	vig_meta_lse_liquid			ticker-metadata: one row per ticker with its first and last observed date (start_date, end_date) and static attributes; row order is by ticker, not by time
+vig_meta_lse_currency	vig_meta_lse_currency			ticker-metadata: one row per ticker with its first and last observed date (start_date, end_date) and static attributes; row order is by ticker, not by time
+vig_meta_lse_yield	vig_meta_lse_yield			ticker-metadata: one row per ticker with its first and last observed date (start_date, end_date) and static attributes; row order is by ticker, not by time
+vig_meta_eq_faang	vig_meta_eq_faang			ticker-metadata: one row per ticker with its first and last observed date (start_date, end_date) and static attributes; row order is by ticker, not by time
+vig_meta_cr_corr	vig_meta_cr_corr			ticker-metadata: one row per ticker with its first and last observed date (start_date, end_date) and static attributes; row order is by ticker, not by time
+vig_meta_eq_vol	vig_meta_eq_vol			ticker-metadata: one row per ticker with its first and last observed date (start_date, end_date) and static attributes; row order is by ticker, not by time
+vig_lse_coverage	vig_lse_coverage			ticker-metadata: one row per LSE ticker with its first and last observed date; row order is by ticker, not by time
+stk_universe_pit_spans	stk_universe_pit_spans			ticker-metadata: one row per ticker with first_date and last_date of point-in-time membership; row order is by ticker, not by time
+stk_universe_pit_presence	stk_universe_pit_presence			ticker-metadata: five-row spot check of named tickers (member_on is one date per ticker); not a time series
+ev_metrics	ev_metrics			window-metrics: one row per strategy and period with the window_start and window_end the metrics were computed over; a results table ordered by strategy, not a time series
+mf_metrics	mf_metrics			window-metrics: one row per strategy and period with the window_start and window_end the metrics were computed over; a results table ordered by strategy, not a time series
+aw_metrics	aw_metrics			window-metrics: one row per strategy and period with the window_start and window_end the metrics were computed over; a results table ordered by strategy, not a time series
+fip_comparison	fip_comparison			window-metrics: one row per strategy and period with the window_start and window_end the metrics were computed over; a results table ordered by strategy, not a time series
+aw_strategy_metrics	aw_strategy_metrics			window-metrics: one row per strategy and period with the window_start and window_end the metrics were computed over; a results table ordered by strategy, not a time series
+rafi_metrics	rafi_metrics			window-metrics: one row per strategy and period with the window_start and window_end the metrics were computed over; a results table ordered by strategy, not a time series
+mr_metrics	mr_metrics			window-metrics: one row per strategy and period with the window_start and window_end the metrics were computed over; a results table ordered by strategy, not a time series
+eur_ciss_results	eur_ciss_results			window-metrics: one row per strategy and period with the window_start and window_end the metrics were computed over; a results table ordered by strategy, not a time series
+eur_results	eur_results			window-metrics: one row per strategy and period with the window_start and window_end the metrics were computed over; a results table ordered by strategy, not a time series
+rsc_metrics	rsc_metrics			window-metrics: one row per strategy and period with the window_start and window_end the metrics were computed over; a results table ordered by strategy, not a time series
+eur_comparison	eur_comparison			window-metrics: one row per strategy and period with the window_start and window_end the metrics were computed over; a results table ordered by strategy, not a time series
+leaderboard	leaderboard			window-metrics: one row per strategy and period with the window_start and window_end the metrics were computed over; a results table ordered by strategy, not a time series
+wfc_all_summary	wfc_all_summary			window-metrics: two-row walk-forward summary, one row per strategy; is_end, oos_start, oos_end and computed_on are the same for the whole table
+ecb_summary	ecb_summary			window-metrics: one row per ECB series with its first and last observation date (from_date, to_date); ordered by series, not by time
+structural_breaks_summary	structural_breaks_summary			window-metrics: one row per strategy with post_break_start; a summary ordered by strategy, not a time series
+hl_cob_windows_tbl	hl_cob_windows_tbl			window-metrics: one row per dex, coin and window with its start and end; a window definition table
+hl_cob_funding_stats_tbl	hl_cob_funding_stats_tbl			window-metrics: one row per dex, coin and window with funding statistics over that window; a results table
+hl_cost_of_beta	hl_cost_of_beta			window-metrics: one row per dex and coin with cost statistics over a window (start, end) and a parameter fetch time; not a time series
+stk_current_member_trimmed	stk_current_member_trimmed			window-metrics: three-row table of symbols with their dropped_from and dropped_to window; not a time series
+stk_exit_corp_actions	stk_exit_corp_actions			event-list: one row per corporate action (effective_date and process_date); a lookup of actions, order carries no calculation
+stk_exit_prices	stk_exit_prices			event-list: one row per index exit ticker, ordered by index_exit_date with ties; a lookup of exit prices, no order-dependent calculation
+kalshi_markets	kalshi_markets			snapshot: one row per Kalshi market from a single fetch (fetched_at is one value); close_time is an attribute of each market
+shadow_avoid_worst	shadow_avoid_worst			event-list: one row per shadow trade over a grid of entry and exit offsets; trade_id order, entry_date repeats across offsets, not a time series
+fals_results_db	fals_results_db			results-registry: one row per falsification run and strategy (run_date is one value); start_date and end_date are the window each strategy was tested over
+cb_events	cb_events	activation_date	series_id	event-list: circuit-breaker trip events, arranged by series_id then activation_date in R/plan_circuit_breaker.R, so order is chronological within each series_id, not across them
+aw_clustering	aw_clustering$worst			ranked: the ten worst-return days sorted by ret_pct (worst first), not by date; a ranking, not a time series
+aw_clustering	aw_clustering$best			ranked: the ten best-return days sorted by ret_pct, not by date; a ranking, not a time series
