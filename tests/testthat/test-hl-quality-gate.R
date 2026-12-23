@@ -879,3 +879,156 @@ test_that("isolation: when the row building aborts, the five fields and the exit
   expect_equal(g$rc, 1L)
   expect_equal(g$rows$why, "boom: row building")        # written as it is: the report shows NOT RUN
 })
+
+# ── The report step writes the quality results file (Refs #1099) ─────────────────────────────
+# The gate step runs by Rscript (it reads no network); the report step runs in process through the
+# stubbed Q8 reader, so no test reaches the network.
+
+# A stage root with a `hyperliquid` folder holding the fresh bar tables, and an outside work folder.
+.results_stage <- function(env = parent.frame()) {
+  root <- withr::local_tempdir(.local_envir = env)
+  hl <- file.path(root, "hyperliquid")
+  dir.create(hl)
+  src <- .fresh_stage(env = env)
+  file.copy(file.path(src, list.files(src)), hl)
+  list(root = root, hl = hl, out = file.path(hl, HLQ_RESULTS_FILE), tmp = withr::local_tempdir(.local_envir = env))
+}
+.listing <- function(root) list.files(root, recursive = TRUE, all.files = TRUE, include.dirs = TRUE)
+.gate_by_rscript <- function(dir, rows_out, env = parent.frame()) {
+  script <- here::here("scripts", "hl_quality_gate.R")
+  out <- system2(file.path(R.home("bin"), "Rscript"),
+                 c(shQuote(script), "gate", shQuote(paste0("--dir=", dir)),
+                   shQuote(paste0("--exceptions=", .tsv(env = env))), shQuote(paste0("--rows-out=", rows_out))),
+                 stdout = TRUE, stderr = TRUE)
+  attr(out, "status") %||% 0L
+}
+.report_args <- function(s, rows = NULL, bars = "published", tmp = s$tmp, out = s$out) {
+  c("report", paste0("--dir=", s$hl), paste0("--out=", out), paste0("--tmp-dir=", tmp),
+    paste0("--bars=", bars), if (!is.null(rows)) paste0("--gate-rows=", rows))
+}
+.quiet_main <- function(args) {
+  rc <- NULL
+  msgs <- character()
+  capture.output(rc <- withCallingHandlers(
+    .main_report(args, now = .now),
+    message = function(m) { msgs <<- c(msgs, conditionMessage(m)); invokeRestart("muffleMessage") }))
+  list(rc = rc, msgs = msgs)
+}
+
+test_that("gate --rows-out by Rscript, then report --out in process, gives a file the reader accepts", {
+  withr::local_envvar(GITHUB_RUN_ID = "5150")
+  s <- .results_stage()
+  rows <- file.path(withr::local_tempdir(), "rows.rds")
+  expect_equal(.gate_by_rscript(s$hl, rows), 0L)
+  expect_true(file.exists(rows))
+  g <- .quiet_main(.report_args(s, rows))
+  expect_equal(g$rc, 0L)
+  x <- hl_qr_read(s$out, reader = hl_qr_reader_arrow)
+  expect_equal(x$state, "ok", info = x$reason)
+  expect_equal(unique(x$data$run_id), "5150")
+  expect_equal(unique(x$data$bars_state), "published")
+  expect_setequal(unique(x$data$row_kind), c("check", "table_column"))
+  gate <- x$data[x$data$check_id %in% "GATE", ]
+  expect_equal(nrow(gate), 8L)
+  expect_true(all(gate$status == "PASS"))
+  expect_equal(list.files(s$tmp), character())
+  expect_equal(list.files(s$hl, pattern = "tmp|part"), character())
+})
+
+test_that("a withheld week says so in the file", {
+  s <- .results_stage()
+  g <- .quiet_main(.report_args(s, bars = "withheld"))
+  expect_equal(g$rc, 0L)
+  expect_equal(unique(hl_qr_read(s$out, reader = hl_qr_reader_arrow)$data$bars_state), "withheld")
+})
+
+test_that("without --gate-rows the gate checks are NOT RUN in the file, never PASS", {
+  s <- .results_stage()
+  .quiet_main(.report_args(s))
+  d <- hl_qr_read(s$out, reader = hl_qr_reader_arrow)$data
+  gate <- d[d$check_id %in% c("Q2", "Q3", "G_NA", "G_FUTURE", "GATE"), ]
+  expect_true(all(gate$status == "NOT RUN"))
+  expect_match(gate$reason[1], "the gate did not finish")
+})
+
+test_that("a rows file from another run, or an unreadable one, is NOT RUN", {
+  s <- .results_stage()
+  withr::local_envvar(GITHUB_RUN_ID = "1")
+  rows <- file.path(withr::local_tempdir(), "rows.rds")
+  .gate_by_rscript(s$hl, rows)
+  withr::local_envvar(GITHUB_RUN_ID = "2")
+  .quiet_main(.report_args(s, rows))
+  d <- hl_qr_read(s$out, reader = hl_qr_reader_arrow)$data
+  expect_true(all(d$status[d$check_id %in% "GATE"] == "NOT RUN"))
+  expect_match(d$reason[d$check_id %in% "GATE"][1], "belong to run 1, not 2")
+  junk <- withr::local_tempfile(); writeLines("not rds", junk)
+  s2 <- .results_stage()
+  .quiet_main(.report_args(s2, junk))
+  d2 <- hl_qr_read(s2$out, reader = hl_qr_reader_arrow)$data
+  expect_match(d2$reason[d2$check_id %in% "GATE"][1], "could not be built: unreadable")
+})
+
+test_that("a write that fails is exit 3 and leaves the stage exactly as it was", {
+  s <- .results_stage()
+  before <- .listing(s$root)
+  # a temporary folder that does not exist
+  g <- .quiet_main(.report_args(s, tmp = file.path(s$tmp, "nope")))
+  expect_equal(g$rc, 3L)
+  expect_match(paste(g$msgs, collapse = "\n"), "the results file was not written")
+  expect_equal(.listing(s$root), before)
+  # a temporary folder inside the stage
+  inside <- file.path(s$root, "work"); dir.create(inside)
+  g2 <- .quiet_main(.report_args(s, tmp = inside))
+  expect_equal(g2$rc, 3L)
+  expect_equal(.listing(s$root), c(before, "work"))
+  # a validator fault planted through a stubbed builder
+  orig <- get("hl_qr_build", envir = globalenv())
+  .replace_global("hl_qr_build", function(...) { x <- orig(...); x$status[1] <- "PASSED"; x })
+  g3 <- .quiet_main(.report_args(s))
+  expect_equal(g3$rc, 3L)
+  expect_match(paste(g3$msgs, collapse = "\n"), "outside its vocabulary")
+  expect_equal(.listing(s$root), c(before, "work"))
+  expect_equal(list.files(s$tmp), character())
+})
+
+test_that("usage: a bad --bars is 2 with or without --out; --out needs --bars and --tmp-dir", {
+  s <- .results_stage()
+  expect_equal(.quiet_main(c("report", paste0("--dir=", s$hl), "--bars=maybe"))$rc, 2L)
+  expect_equal(.quiet_main(.report_args(s, bars = "maybe"))$rc, 2L)
+  expect_equal(.quiet_main(c("report", paste0("--dir=", s$hl), paste0("--out=", s$out)))$rc, 2L)
+  expect_equal(.quiet_main(c("report", paste0("--dir=", s$hl), paste0("--out=", s$out), "--bars=published"))$rc, 2L)
+  expect_false(file.exists(s$out))
+})
+
+test_that("without --out the report is as before: no file, same table and status", {
+  s <- .results_stage()
+  plain <- .quiet_main(c("report", paste0("--dir=", s$hl)))
+  expect_equal(plain$rc, 0L)
+  expect_equal(list.files(s$hl, pattern = "quality"), character())
+})
+
+# What counts as a report-mode shell call: a call to system2/system/processx/callr whose arguments,
+# joined, carry the word "report" as a string. Walks parsed calls, so a call split over several
+# lines is found as one call.
+.shell_report_calls <- function(exprs) {
+  n <- 0L
+  walk <- function(e) {
+    if (is.call(e)) {
+      fn <- paste(deparse(e[[1]]), collapse = "")
+      if (grepl("(^|::)(system2|system|run|processx|r|r_bg)$", fn) && any(grepl("\"report\"", deparse(e)))) n <<- n + 1L
+      for (a in as.list(e)) if (!missing(a)) walk(a)
+    }
+  }
+  for (e in exprs) walk(e)
+  n
+}
+
+test_that("no test file of the quality code runs `report` through a shell, one line or several", {
+  one <- parse(text = "system2('Rscript', c(script, \"report\", dir))", keep.source = FALSE)
+  many <- parse(text = "system2(\n  file.path(R.home('bin'), 'Rscript'),\n  c(script,\n    \"report\",\n    dir))", keep.source = FALSE)
+  expect_equal(.shell_report_calls(one), 1L)
+  expect_equal(.shell_report_calls(many), 1L)
+  files <- list.files(testthat::test_path(), pattern = "^test-hl-.*[.]R$", full.names = TRUE)
+  expect_true(length(files) >= 4L)
+  for (f in files) expect_equal(.shell_report_calls(parse(f, keep.source = FALSE)), 0L, info = basename(f))
+})

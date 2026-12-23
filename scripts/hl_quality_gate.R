@@ -546,10 +546,32 @@ hl_gate_report <- function(dir, now = Sys.time(), worker_js = .gate_worker_js(),
   flags <- if (keep_results) {
     stats::setNames(lapply(HL_GATE_BARS$table, function(t) hl_gate_read_flags(dir, t)), HL_GATE_BARS$table)
   }
-  hl_quality_report(frames, now,
-                    q7 = function(keep) hl_gate_q7(keep, worker_js),
-                    q8 = function() hl_gate_q8(dir, q8_reader, now, total_s = q8_total_s),
-                    keep_results = keep_results, flags = flags)
+  out <- hl_quality_report(frames, now,
+                           q7 = function(keep) hl_gate_q7(keep, worker_js),
+                           q8 = function() hl_gate_q8(dir, q8_reader, now, total_s = q8_total_s),
+                           keep_results = keep_results, flags = flags)
+  out$flags <- flags
+  out
+}
+
+# The rows the gate step saved (--rows-out), or NULL when there is no file, or list(why) when it
+# cannot be read: the results file then shows the gate checks as NOT RUN, never as a pass.
+.gate_read_rows <- function(path) {
+  if (is.na(path) || !file.exists(path)) return(NULL)
+  tryCatch(readRDS(path), error = function(e) list(why = paste("unreadable:", conditionMessage(e))))
+}
+
+# The results file of the report step: build, validate, write. Aborts on any failure.
+# Bar tables are read from `dir`, the other tables from the folder of `out`.
+.gate_write_results <- function(r, dir, out, tmp_dir, bars, gate_rows_file, now) {
+  paths <- stats::setNames(
+    file.path(ifelse(HL_HIST_TABLES$table %in% HL_GATE_BARS$table, dir, dirname(out)),
+              paste0(HL_HIST_TABLES$table, ".parquet")),
+    HL_HIST_TABLES$table)
+  when <- stats::setNames(HL_HIST_TABLES$when, HL_HIST_TABLES$table)
+  x <- hl_qr_build(r, .gate_read_rows(gate_rows_file), r$flags, hl_qr_table_columns(paths, when),
+                   hl_qr_meta(bars, now))
+  hl_qr_write(x, out, tmp_dir)
 }
 
 hl_gate_markdown <- function(counts) {
@@ -563,9 +585,10 @@ hl_gate_markdown <- function(counts) {
 
 # ── Command line ────────────────────────────────────────────────────
 .gate_usage <- paste0("usage: hl_quality_gate.R gate --dir=D [--exceptions=F] [--rows-out=F] | ",
-                      "withhold --dir=D --old-marker=F [--keep=K] | report --dir=D")
+                      "withhold --dir=D --old-marker=F [--keep=K] | report --dir=D [--gate-rows=F --out=F --tmp-dir=D --bars=published|withheld]")
 .gate_required <- list(gate = "dir", withhold = c("dir", "old-marker"), report = "dir")
-.gate_optional <- list(gate = c("exceptions", "rows-out"), withhold = "keep")
+.gate_optional <- list(gate = c("exceptions", "rows-out"), withhold = "keep",
+                       report = c("gate-rows", "out", "tmp-dir", "bars"))
 
 .gate_main <- function(args = commandArgs(trailingOnly = TRUE), now = Sys.time(),
                        q8_reader = hl_gate_q8_hf_reader()) {
@@ -624,12 +647,32 @@ hl_gate_markdown <- function(counts) {
     return(r$status)
   }
   # report
-  r <- hl_gate_report(val[["dir"]], now, q8_reader = q8_reader)
+  bars <- get("bars"); out <- get("out"); tmp_dir <- get("tmp-dir")
+  if (!is.na(bars) && !bars %in% HLQ_BARS_STATES) {
+    message(.gate_usage, "\n--bars must be one of: ", paste(HLQ_BARS_STATES, collapse = ", "))
+    return(2L)
+  }
+  if (!is.na(out) && (is.na(bars) || is.na(tmp_dir))) {
+    message(.gate_usage, "\n--out needs --bars and --tmp-dir")
+    return(2L)
+  }
+  r <- hl_gate_report(val[["dir"]], now, q8_reader = q8_reader, keep_results = !is.na(out))
   md <- hl_gate_markdown(r$counts)
   cat(md, sep = "\n")
   summary_file <- Sys.getenv("GITHUB_STEP_SUMMARY")
   if (nzchar(summary_file)) cat(md, file = summary_file, sep = "\n", append = TRUE)
   if (r$status != 0L) message("INDETERMINATE: a check could not run (see NOT RUN)")
+  if (!is.na(out)) {
+    # After the table and the step summary, as without --out; one guard; never 0 on a failure.
+    err <- tryCatch({
+      .gate_write_results(r, val[["dir"]], out, tmp_dir, bars, get("gate-rows"), now)
+      NULL
+    }, error = function(e) e)
+    if (inherits(err, "error")) {
+      message("INDETERMINATE: the results file was not written: ", conditionMessage(err))
+      return(3L)
+    }
+  }
   r$status
 }
 
