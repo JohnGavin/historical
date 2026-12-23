@@ -92,7 +92,7 @@
 #'   detection levels in use, default `hd_detection_power`; NULL when the
 #'   package is not loaded.
 #' @return One-row list: `interval_level`, `ci_lo`, `ci_hi`, `n_draws`,
-#'   `block_size`, `verdict_keep_p`, `verdict_fail_p`, `detection_alpha`,
+#'   `block_size`, `verdict_keep_p`, `verdict_fail_p`, `verdict_fail_net_cagr`, `detection_alpha`,
 #'   `detection_power`. Any value that cannot be read is NA_real_.
 #' @noRd
 hd_leaderboard_levels <- function(
@@ -112,6 +112,7 @@ hd_leaderboard_levels <- function(
     block_size      = .lv_num(bp$block_size),
     verdict_keep_p  = .lv_num(rule$keep_dsr_p_below),
     verdict_fail_p  = .lv_num(rule$fail_dsr_p_above),
+    verdict_fail_net_cagr = .lv_num(rule$fail_net_cagr_below),
     detection_alpha = .lv_formal(detection_fn, "alpha"),
     detection_power = .lv_formal(detection_fn, "target_power")
   )
@@ -148,9 +149,11 @@ hd_fmt_percent <- function(x) {
 #' @noRd
 hd_leaderboard_levels_line <- function(lv) {
   paste0(
-    "Settings in use for this table: the verdict needs a deflated-Sharpe p below ",
-    hd_fmt_decimal(lv$verdict_keep_p), " to keep a strategy and above ",
-    hd_fmt_decimal(lv$verdict_fail_p), " to fail it; detection power assumes alpha ",
+    "Settings in use for this table: a strategy is kept only with a deflated-Sharpe p below ",
+    hd_fmt_decimal(lv$verdict_keep_p), "; it fails when its net CAGR (compound annual growth rate) is below ",
+    hd_fmt_decimal(lv$verdict_fail_net_cagr), " and its p is above ",
+    hd_fmt_decimal(lv$verdict_fail_p),
+    ", or when it is a hindsight or no-alpha result whatever its p; detection power assumes alpha ",
     hd_fmt_decimal(lv$detection_alpha), " at ", hd_fmt_percent(lv$detection_power),
     " power; intervals are ", hd_fmt_percent(lv$interval_level),
     " block-bootstrap (", .lv_count(lv$n_draws), " draws, ",

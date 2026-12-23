@@ -66,6 +66,7 @@ test_that("(1) levels, line and caption follow their homes", {
   rule <- STRATEGY_VERDICT_RULE
   rule$keep_dsr_p_below <- 0.01
   rule$fail_dsr_p_above <- 0.7
+  rule$fail_net_cagr_below <- -0.02
   stub <- function(alpha = 0.025, target_power = 0.9) NULL
   lv <- hd_leaderboard_levels(bp, rule = rule, detection_fn = stub)
 
@@ -74,12 +75,15 @@ test_that("(1) levels, line and caption follow their homes", {
   expect_equal(lv$block_size, 6)
   expect_equal(lv$verdict_keep_p, 0.01)
   expect_equal(lv$verdict_fail_p, 0.7)
+  expect_equal(lv$verdict_fail_net_cagr, -0.02)
   expect_equal(lv$detection_alpha, 0.025)
   expect_equal(lv$detection_power, 0.9)
 
   line <- hd_leaderboard_levels_line(lv)
-  expect_match(line, "below 0.01 ", fixed = TRUE)
-  expect_match(line, "above 0.7 ", fixed = TRUE)
+  expect_match(line, "p below 0.01;", fixed = TRUE)
+  expect_match(line, "net CAGR (compound annual growth rate) is below -0.02 and its p is above 0.7,",
+               fixed = TRUE)
+  expect_match(line, "hindsight or no-alpha result whatever its p", fixed = TRUE)
   expect_match(line, "alpha 0.025 at 90% power", fixed = TRUE)
   expect_match(line, "80% block-bootstrap (777 draws, 6-month blocks)", fixed = TRUE)
 
@@ -87,6 +91,22 @@ test_that("(1) levels, line and caption follow their homes", {
   expect_match(txt, "alpha=0.025 one-sided, 90% power", fixed = TRUE)
   expect_match(txt, "whose 80% CI spans zero", fixed = TRUE)
   expect_match(txt, "[80% block-bootstrap CI lo, hi] (777 draws, 6-month blocks", fixed = TRUE)
+})
+
+test_that("(1) each failure cut-off changes the line on its own", {
+  base <- hd_leaderboard_levels_line(hd_leaderboard_levels(NULL, detection_fn = NULL))
+  r1 <- STRATEGY_VERDICT_RULE
+  r1$fail_net_cagr_below <- r1$fail_net_cagr_below - 0.125
+  l1 <- hd_leaderboard_levels_line(hd_leaderboard_levels(NULL, rule = r1, detection_fn = NULL))
+  expect_false(identical(l1, base))
+  expect_match(l1, paste0("below ", hd_fmt_decimal(r1$fail_net_cagr_below), " and its p"),
+               fixed = TRUE)
+  r2 <- STRATEGY_VERDICT_RULE
+  r2$fail_dsr_p_above <- r2$fail_dsr_p_above + 0.125
+  l2 <- hd_leaderboard_levels_line(hd_leaderboard_levels(NULL, rule = r2, detection_fn = NULL))
+  expect_false(identical(l2, base))
+  expect_match(l2, paste0("its p is above ", hd_fmt_decimal(r2$fail_dsr_p_above), ","),
+               fixed = TRUE)
 })
 
 test_that("(1) a level that cannot be read prints 'not available', never a number", {
@@ -114,17 +134,25 @@ test_that("(2) at today's values the derived text equals the text published befo
   expect_identical(hd_fmt_percent(lv$ci_hi), "95%")
   expect_identical(hd_fmt_decimal(lv$verdict_keep_p), "0.05")
   expect_identical(hd_fmt_decimal(lv$verdict_fail_p), "0.5")
+  expect_identical(hd_fmt_decimal(lv$verdict_fail_net_cagr), "0")
   expect_identical(
     paste0(.lv_count(lv$n_draws), " draws, block=", .lv_count(lv$block_size), "m"),
     "1000 draws, block=3m"
   )
+  # Built from the rule and the real levels, not from typed numbers.
+  r <- STRATEGY_VERDICT_RULE
   expect_identical(
     hd_leaderboard_levels_line(lv),
     paste0(
-      "Settings in use for this table: the verdict needs a deflated-Sharpe p below ",
-      "0.05 to keep a strategy and above 0.5 to fail it; detection power assumes ",
-      "alpha 0.05 at 80% power; intervals are 90% block-bootstrap ",
-      "(1000 draws, 3-month blocks)."
+      "Settings in use for this table: a strategy is kept only with a deflated-Sharpe p below ",
+      hd_fmt_decimal(r$keep_dsr_p_below),
+      "; it fails when its net CAGR (compound annual growth rate) is below ",
+      hd_fmt_decimal(r$fail_net_cagr_below), " and its p is above ",
+      hd_fmt_decimal(r$fail_dsr_p_above),
+      ", or when it is a hindsight or no-alpha result whatever its p; detection power assumes ",
+      "alpha ", hd_fmt_decimal(lv$detection_alpha), " at ", hd_fmt_percent(lv$detection_power),
+      " power; intervals are ", hd_fmt_percent(lv$interval_level), " block-bootstrap (",
+      .lv_count(lv$n_draws), " draws, ", .lv_count(lv$block_size), "-month blocks)."
     )
   )
   txt <- .lv_caption_text(lv)
@@ -148,7 +176,9 @@ test_that("(2) at today's values the derived text equals the text published befo
   "80% power",
   "5%, 95%",
   "[0-9]+ draws",
-  "block=[0-9]+m"
+  "block=[0-9]+m",
+  "p is above [0-9]",
+  "net CAGR \\(compound annual growth rate\\) is below -?[0-9]"
 )
 
 test_that("(3) no typed copy of a level in the caption builder or the page", {
@@ -172,8 +202,8 @@ test_that("(3) the literal guard itself catches a typed level", {
 
 # ---- (4) call guard --------------------------------------------------------
 
-test_that("(4) plan_leaderboard.R calls hd_detection_power() without alpha/target_power", {
-  exprs <- parse(here::here("R/plan_leaderboard.R"), keep.source = FALSE)
+# One walker: every hd_detection_power() call in a list of expressions.
+.lv_find_calls <- function(exprs) {
   calls <- list()
   walk <- function(e) {
     if (is.call(e)) {
@@ -182,6 +212,12 @@ test_that("(4) plan_leaderboard.R calls hd_detection_power() without alpha/targe
     }
   }
   for (e in exprs) walk(e)
+  calls
+}
+
+test_that("(4) plan_leaderboard.R calls hd_detection_power() without alpha/target_power", {
+  exprs <- parse(here::here("R/plan_leaderboard.R"), keep.source = FALSE)
+  calls <- .lv_find_calls(exprs)
   expect_gte(length(calls), 1L)  # the call was found (else the guard is blind)
   for (cl in calls) {
     expect_false(any(c("alpha", "target_power") %in% names(cl)))
@@ -189,14 +225,8 @@ test_that("(4) plan_leaderboard.R calls hd_detection_power() without alpha/targe
 })
 
 test_that("(4) the call guard's walker finds a passed alpha", {
-  e <- quote(f(hd_detection_power(sharpe_annual = 1, alpha = 0.01)))
-  found <- NULL
-  walk <- function(x) {
-    if (is.call(x)) {
-      if (identical(x[[1]], quote(hd_detection_power))) found <<- x
-      for (k in Filter(is.call, as.list(x))) walk(k)
-    }
-  }
-  walk(e)
-  expect_true("alpha" %in% names(found))
+  e <- expression(f(hd_detection_power(sharpe_annual = 1, alpha = 0.01)))
+  calls <- .lv_find_calls(e)
+  expect_length(calls, 1L)
+  expect_true("alpha" %in% names(calls[[1]]))
 })
