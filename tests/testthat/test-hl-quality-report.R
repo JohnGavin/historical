@@ -119,3 +119,97 @@ test_that("a label outside HLQ_CHECKS aborts, and every label of the report is l
   expect_false(anyDuplicated(HLQ_CHECKS$label) > 0L)
   expect_true(all(HLQ_CHECKS$role %in% c("gate", "report", "shown")))
 })
+
+# ── Q9 pair age and the delisted flag (Refs #1099) ─────────────────────────────
+
+.pnow <- as.POSIXct("2026-01-10 00:00:00", tz = "UTC")
+.pbars <- function(grain, last, coin = "M") {
+  step <- HLQ_STEP_SECS[[grain]]
+  tt <- last - (2:0) * step
+  d <- data.frame(coin = coin, stringsAsFactors = FALSE)[rep(1L, 3L), , drop = FALSE]
+  if (grain == "1d") d$date <- as.Date(tt) else d$time <- tt
+  d
+}
+
+test_that("pair age: exactly 9 days old is PASS, one bar step older is FAIL, at every grain", {
+  for (g in c("1d", "4h", "1h", "15m")) {
+    step <- HLQ_STEP_SECS[[g]]
+    edge <- hl_q9_pair_age(.pbars(g, .pnow - 9 * 86400), g, .pnow)
+    expect_equal(edge$per_market$status, "PASS", info = g)
+    expect_equal(edge$per_market$age_days, 9, info = g)
+    older <- hl_q9_pair_age(.pbars(g, .pnow - 9 * 86400 - step), g, .pnow)
+    expect_equal(older$per_market$status, "FAIL", info = g)
+    expect_true(older$per_market$stale, info = g)
+    expect_match(older$per_market$reason, "^stale: last bar [0-9.]+ days old", info = g)
+  }
+  expect_equal(HLQ_PAIR_STALE_MAX_DAYS, 9)
+})
+
+test_that("pair age: a newest bar that opens after now is FAIL, and is not 'stale'", {
+  for (g in c("1d", "1h")) {
+    r <- hl_q9_pair_age(.pbars(g, .pnow + 86400), g, .pnow)
+    expect_equal(r$per_market$status, "FAIL", info = g)
+    expect_false(r$per_market$stale, info = g)
+    expect_match(r$per_market$reason, "after now", info = g)
+  }
+})
+
+test_that("pair age: a bad `now` is a usage error, not a result", {
+  expect_error(hl_q9_pair_age(.pbars("1h", .pnow), "1h", "2026-01-10"), class = "hl_quality_bad_input")
+  expect_error(hl_q9_pair_age(.pbars("1h", .pnow), "1h", as.POSIXct(NA)), class = "hl_quality_bad_input")
+})
+
+.stale_rows <- function() {
+  hl_q9_pair_age(rbind(.pbars("1h", .pnow - 10 * 86400, "OLD"), .pbars("1h", .pnow, "NEW")),
+                 "1h", .pnow)$per_market
+}
+.flags <- function(old_delisted) {
+  list(data = data.frame(market = c("OLD", "NEW"), is_delisted = c(old_delisted, FALSE),
+                         pair_name = c("OLD/USDC", "NEW/USDC"), stringsAsFactors = FALSE), why = NULL)
+}
+
+test_that("a stale delisted market is shown; a stale live one stays FAIL; no flag is INDETERMINATE, never PASS", {
+  rows <- .stale_rows()
+  expect_equal(rows$status[rows$market == "OLD"], "FAIL")
+  delisted <- hl_qr_apply_delisted(rows, .flags(TRUE))
+  expect_equal(delisted$status[delisted$market == "OLD"], "shown")
+  expect_match(delisted$reason[delisted$market == "OLD"], "^delisted; last bar 2025-12-31$")
+  expect_equal(delisted$status[delisted$market == "NEW"], "PASS")
+  live <- hl_qr_apply_delisted(rows, .flags(FALSE))
+  expect_equal(live$status[live$market == "OLD"], "FAIL")
+  expect_equal(live$pair_name[live$market == "OLD"], "OLD/USDC")
+  spot <- hl_qr_apply_delisted(rows, .flags(FALSE), is_spot = TRUE)
+  expect_match(spot$reason[spot$market == "OLD"], "spot pairs carry no delisted flag")
+  none <- hl_qr_apply_delisted(rows, list(data = NULL, why = "perp_hourly: has no is_delisted column"))
+  expect_equal(none$status[none$market == "OLD"], "INDETERMINATE")
+  expect_match(none$reason[none$market == "OLD"], "has no is_delisted column")
+  expect_equal(none$status[none$market == "NEW"], "PASS")
+  absent <- hl_qr_apply_delisted(rows, list(data = .flags(TRUE)$data[2, ], why = NULL))
+  expect_equal(absent$status[absent$market == "OLD"], "INDETERMINATE")
+  noflag <- hl_qr_apply_delisted(rows, NULL)
+  expect_equal(noflag$status[noflag$market == "OLD"], "INDETERMINATE")
+  expect_equal(noflag$status[noflag$market == "NEW"], "PASS")
+})
+
+test_that("the report adds Q9 pair age to the results only: no counts row, status unchanged", {
+  stale <- function(d) { i <- d$coin == "BTC"; d$time[i] <- d$time[i] - 10 * 86400; d }
+  fr <- .frames(list(perp_hourly = stale))
+  fl <- list(perp_hourly = list(data = data.frame(market = c("BTC", "ETH"), is_delisted = c(TRUE, FALSE),
+                                                  pair_name = NA_character_, stringsAsFactors = FALSE),
+                                why = NULL))
+  on <- .report(fr, keep_results = TRUE, flags = fl)
+  off <- .report(fr, keep_results = FALSE)
+  expect_false("Q9 pair age" %in% on$counts$check)
+  expect_identical(on$counts, off$counts)
+  expect_identical(on$status, off$status)
+  e <- Filter(function(e) e$check_id == "Q9P" && e$scope == "perp_hourly", on$results)[[1]]
+  expect_equal(e$per_market$status[e$per_market$market == "BTC"], "shown")
+  expect_equal(e$per_market$status[e$per_market$market == "ETH"], "PASS")
+  # the other tables have no flag read here: still PASS (fresh), never an error
+  d <- Filter(function(e) e$check_id == "Q9P" && e$scope == "perp_daily", on$results)[[1]]
+  expect_true(all(d$per_market$status == "PASS"))
+  # a table that could not be read has a NOT RUN Q9P entry
+  gone <- .report(.frames(list(perp_4h = function(d) NULL)), keep_results = TRUE)
+  g <- Filter(function(e) e$check_id == "Q9P" && e$scope == "perp_4h", gone$results)[[1]]
+  expect_equal(g$status, "NOT RUN")
+})

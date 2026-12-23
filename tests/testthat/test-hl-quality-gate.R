@@ -705,3 +705,29 @@ test_that("pin: the step-summary table of the report on the fresh fixture stage"
   r <- .report(.fresh_stage(), now = .now, worker_js = .worker())
   expect_snapshot(cat(hl_gate_markdown(r$counts), sep = "\n"))
 })
+
+# ── hl_gate_read_flags: the delisted flag and the pair name, one row per market (Refs #1099) ──
+
+test_that("the newest row of a market decides its delisted flag; no is_delisted column gives a reason", {
+  old_true <- function(d) {
+    d$is_delisted <- d$coin == "BTC" & d$time < max(d$time)
+    d$pair_name <- paste0(d$coin, "/USDC")
+    d
+  }
+  r <- hl_gate_read_flags(.stage(list(perp_hourly = old_true)), "perp_hourly")
+  expect_null(r$why)
+  expect_equal(nrow(r$data), 2L)
+  expect_false(r$data$is_delisted[r$data$market == "BTC"])
+  expect_equal(r$data$pair_name[r$data$market == "BTC"], "BTC/USDC")
+  new_true <- function(d) { d$is_delisted <- d$coin == "BTC" & d$time == max(d$time); d }
+  r2 <- hl_gate_read_flags(.stage(list(perp_hourly = new_true)), "perp_hourly")
+  expect_true(r2$data$is_delisted[r2$data$market == "BTC"])
+  expect_true(is.na(r2$data$pair_name[1]))                 # no pair_name column: NA, not an error
+  none <- hl_gate_read_flags(.stage(), "perp_hourly")
+  expect_null(none$data)
+  expect_match(none$why, "perp_hourly: has no is_delisted column")
+  expect_match(hl_gate_read_flags(.stage(list(perp_4h = function(d) NULL)), "perp_4h")$why, "the file is missing")
+  dir <- .stage()
+  writeLines("not parquet", file.path(dir, "spot_hourly.parquet"))
+  expect_match(hl_gate_read_flags(dir, "spot_hourly")$why, "unreadable")
+})

@@ -66,6 +66,40 @@ hlq_check_id <- function(label) {
 # The markets a table is judged on: its coins, no NA.
 hlq_markets_of <- function(d) unique(as.character(d$coin[!is.na(d$coin)]))
 
+# Q9 pair age rows against the delisted flag (a pure function). `rows`: the per_market of
+# hl_q9_pair_age(). `flags`: list(data, why) as hl_gate_read_flags() returns it, data = market,
+# is_delisted, pair_name, or NULL. Only a stale market needs the flag: a delisted one becomes
+# `shown` (never decides), a market with no flag becomes INDETERMINATE with the reason (never
+# PASS), a live one stays FAIL. The status `shown` is set here, not in the check, because
+# hl_q_result() allows PASS, FAIL and INDETERMINATE only.
+hl_qr_apply_delisted <- function(rows, flags, is_spot = FALSE) {
+  if (nrow(rows) == 0L) return(rows)
+  fl <- if (is.null(flags)) NULL else flags$data
+  why <- if (is.null(flags)) "no delisted flag was read" else flags$why
+  rows$pair_name <- rows$market
+  if (!is.null(fl) && "pair_name" %in% names(fl)) {
+    pn <- fl$pair_name[match(rows$market, fl$market)]
+    rows$pair_name <- ifelse(is.na(pn) | !nzchar(pn), rows$market, pn)
+  }
+  for (i in which(rows$stale %in% TRUE)) {
+    day <- format(rows$last_bar[i], "%Y-%m-%d", tz = "UTC")
+    flag <- if (is.null(fl)) NA else fl$is_delisted[match(rows$market[i], fl$market)]
+    if (is.na(flag)) {
+      rows$status[i] <- "INDETERMINATE"
+      rows$n_problem[i] <- 0L
+      rows$reason[i] <- paste0("stale (last bar ", day, ") and no delisted flag: ",
+                               if (is.null(fl)) why %||% "the flag was not read" else "none for this market")
+    } else if (isTRUE(flag)) {
+      rows$status[i] <- "shown"
+      rows$n_problem[i] <- 0L
+      rows$reason[i] <- paste0("delisted; last bar ", day)
+    } else if (is_spot) {
+      rows$reason[i] <- paste0(rows$reason[i], "; spot pairs carry no delisted flag")
+    }
+  }
+  rows
+}
+
 # `frames`: a named list, one list(data, why) per table of HL_GATE_BARS (as hl_gate_read()
 # returns it: `why` non-NULL = the table could not be read). `q7`: NULL or function(keep) that
 # returns a check result or aborts; `q8`: NULL or function() likewise. A NULL check is NOT RUN.
@@ -73,7 +107,8 @@ hlq_markets_of <- function(d) unique(as.character(d$coin[!is.na(d$coin)]))
 # the table of the job log; results (only with `keep_results`) is a list of one entry per check
 # and scope, for the quality results file. Collecting results never adds a counts row and never
 # changes the status.
-hl_quality_report <- function(frames, now, q7 = NULL, q8 = NULL, keep_results = FALSE) {
+hl_quality_report <- function(frames, now, q7 = NULL, q8 = NULL, keep_results = FALSE,
+                              flags = NULL) {
   rows <- list()
   results <- list()
   failed <- FALSE
@@ -131,6 +166,7 @@ hl_quality_report <- function(frames, now, q7 = NULL, q8 = NULL, keep_results = 
                    "Q9 freshness", "exempted untraded bars")) {
         not_run(ck, t, got$why)
       }
+      record("Q9 pair age", t, grain, "NOT RUN", got$why)   # results only: no counts row
       next
     }
     d <- got$data
@@ -179,6 +215,16 @@ hl_quality_report <- function(frames, now, q7 = NULL, q8 = NULL, keep_results = 
     }
     run("Q9 freshness", t, hl_q9_freshness(d, grain, through, max_lag_steps = lag_max),
         function(r) r$reason)
+    if (keep_results) {
+      # Q9 pair age: in the results file only. It adds no counts row and never sets `failed`.
+      age <- tryCatch(hl_q9_pair_age(d, grain, now), error = function(e) e)
+      if (inherits(age, "error")) {
+        record("Q9 pair age", t, grain, "NOT RUN", conditionMessage(age))
+      } else {
+        pm <- hl_qr_apply_delisted(age$per_market, flags[[t]], is_spot = startsWith(t, "spot"))
+        record("Q9 pair age", t, grain, age$status, age$reason, pm, expected = markets)
+      }
+    }
     ex <- tryCatch(sum(hl_q3_bar_consistency(d, grain, exempt_untraded = TRUE)$per_market$n_exempted),
                    error = function(e) e)
     if (inherits(ex, "error")) {

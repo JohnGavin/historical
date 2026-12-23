@@ -105,6 +105,29 @@ hl_gate_read <- function(dir, table, cols) {
   list(data = d, why = NULL)
 }
 
+# A separate small read for the delisted flag and the pair name (not in the report's narrow frames):
+# one row per market, the newest bar's row decides (old rows carry the flag of an older run).
+# Returns list(data, why); `why` non-NULL = no flag could be read for this table.
+hl_gate_read_flags <- function(dir, table) {
+  path <- file.path(dir, paste0(table, ".parquet"))
+  no <- function(why) list(data = NULL, why = paste0(table, ": ", why))
+  tcol <- if (.gate_grain(table) == "1d") "date" else "time"
+  if (!file.exists(path)) return(no("the file is missing"))
+  d <- tryCatch(as.data.frame(arrow::read_parquet(
+    path, col_select = dplyr::any_of(c("coin", tcol, "is_delisted", "pair_name")))),
+    error = function(e) e)
+  if (inherits(d, "error")) return(no(paste("unreadable:", conditionMessage(d))))
+  if (!"is_delisted" %in% names(d)) return(no("has no is_delisted column"))
+  if (!all(c("coin", tcol) %in% names(d))) return(no("lacks coin or the bar time"))
+  d <- d[!is.na(d$coin) & !is.na(d[[tcol]]), , drop = FALSE]
+  d <- d[order(d$coin, d[[tcol]]), , drop = FALSE]
+  d <- d[!duplicated(d$coin, fromLast = TRUE), , drop = FALSE]
+  list(data = data.frame(
+    market = as.character(d$coin), is_delisted = as.logical(d$is_delisted),
+    pair_name = if ("pair_name" %in% names(d)) as.character(d$pair_name) else rep(NA_character_, nrow(d)),
+    stringsAsFactors = FALSE), why = NULL)
+}
+
 .gate_cols <- function(table) {
   c("coin", if (.gate_grain(table) == "1d") "date" else "time", HL_GATE_VALUE_COLS)
 }
@@ -425,10 +448,13 @@ hl_gate_report <- function(dir, now = Sys.time(), worker_js = .gate_worker_js(),
                            keep_results = FALSE) {
   frames <- stats::setNames(lapply(HL_GATE_BARS$table, function(t) hl_gate_read(dir, t, .gate_cols(t))),
                             HL_GATE_BARS$table)
+  flags <- if (keep_results) {
+    stats::setNames(lapply(HL_GATE_BARS$table, function(t) hl_gate_read_flags(dir, t)), HL_GATE_BARS$table)
+  }
   hl_quality_report(frames, now,
                     q7 = function(keep) hl_gate_q7(keep, worker_js),
                     q8 = function() hl_gate_q8(dir, q8_reader, now, total_s = q8_total_s),
-                    keep_results = keep_results)
+                    keep_results = keep_results, flags = flags)
 }
 
 hl_gate_markdown <- function(counts) {
