@@ -43,6 +43,11 @@ HLQ_GATE_RULE_CHECK <- c(
   low_not_positive = "Q3", volume_negative = "Q3",
   duplicate_key = "Q2", na_value = "G_NA", future_date = "G_FUTURE")
 
+# The kinds of reason a table can fail to publish, in rank order (the highest ranking is the
+# `detail_class` of the gate verdict row): an open rule violation, another message of
+# validate_perp_daily(), a table or row that could not be judged.
+HLQ_GATE_REASON_KINDS <- c("rule", "other", "undecided")
+
 # The check id of a label of the job-log table. A label that is not listed is a mistake in the
 # code, not a result: it aborts.
 hlq_check_id <- function(label) {

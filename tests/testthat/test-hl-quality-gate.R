@@ -731,3 +731,151 @@ test_that("the newest row of a market decides its delisted flag; no is_delisted 
   writeLines("not parquet", file.path(dir, "spot_hourly.parquet"))
   expect_match(hl_gate_read_flags(dir, "spot_hourly")$why, "unreadable")
 })
+
+# ── Gate rows: every reason the gate can block, for the quality results file (Refs #1099) ──
+
+# `gate --rows-out`, in process (the gate reads no network). Returns the exit status, the rows
+# the gate saved (NULL when no file) and the messages it printed.
+.gate_rows_run <- function(dir, exceptions = .tsv(env = parent.frame()), now = .now, rows_out = NULL,
+                           env = parent.frame()) {
+  out <- withr::local_tempdir(.local_envir = env)
+  f <- rows_out %||% file.path(out, "rows.rds")
+  msgs <- character()
+  rc <- NULL
+  capture.output(rc <- withCallingHandlers(
+    .gate_main(c("gate", paste0("--dir=", dir), paste0("--exceptions=", exceptions),
+                 paste0("--rows-out=", f)), now = now),
+    message = function(m) { msgs <<- c(msgs, conditionMessage(m)); invokeRestart("muffleMessage") }))
+  list(rc = rc, rows = if (file.exists(f)) readRDS(f), msgs = msgs, file = f)
+}
+.mrow <- function(rows, scope, check, market) {
+  m <- rows$markets
+  m[m$scope == scope & m$check_id == check & m$market == market, ]
+}
+.vrow <- function(rows, scope) rows$tables[rows$tables$scope == scope, ]
+
+test_that("every gate rule maps to exactly one gate check", {
+  expect_setequal(names(HLQ_GATE_RULE_CHECK), HL_GATE_RULES)
+  expect_true(all(HLQ_GATE_RULE_CHECK %in% HLQ_CHECKS$check_id[HLQ_CHECKS$role == "gate"]))
+})
+
+test_that("a clean stage saves rows: exit 0, the run id, every verdict PASS", {
+  withr::local_envvar(GITHUB_RUN_ID = "424242")
+  g <- .gate_rows_run(.stage())
+  expect_equal(g$rc, 0L)
+  expect_equal(g$rows$run_id, "424242")
+  expect_setequal(g$rows$tables$scope, HL_GATE_BARS$table)
+  expect_true(all(g$rows$tables$status == "PASS"))
+  expect_true(all(is.na(g$rows$tables$detail_class)))
+  expect_setequal(unique(g$rows$markets$check_id), c("Q2", "Q3", "G_NA", "G_FUTURE"))
+  expect_equal(nrow(g$rows$markets), 8L * 4L * 2L)   # eight tables, four checks, two markets
+  expect_true(all(g$rows$markets$status == "PASS"))
+})
+
+test_that("a staged duplicate bar: exit 1, rows saved, the Q2 market row FAIL, the verdict FAIL kind rule", {
+  g <- .gate_rows_run(.stage(list(perp_15m = function(d) rbind(d, d[1, ]))))
+  expect_equal(g$rc, 1L)
+  expect_false(is.null(g$rows))
+  expect_equal(.mrow(g$rows, "perp_15m", "Q2", "BTC")$status, "FAIL")
+  expect_equal(.mrow(g$rows, "perp_15m", "Q2", "BTC")$n_open, 1L)
+  expect_equal(.mrow(g$rows, "perp_15m", "Q2", "ETH")$status, "PASS")
+  v <- .vrow(g$rows, "perp_15m")
+  expect_equal(c(v$status, v$detail_class), c("FAIL", "rule"))
+  expect_match(v$reason, "open violations: Q2 x 1")
+  expect_true(all(g$rows$tables$status[g$rows$tables$scope != "perp_15m"] == "PASS"))
+})
+
+test_that("a NA close is a G_NA FAIL; a bar dated tomorrow is a G_FUTURE FAIL", {
+  g <- .gate_rows_run(.stage(list(perp_hourly = function(d) { d$close[2] <- NA; d })))
+  expect_equal(g$rc, 1L)
+  expect_equal(.mrow(g$rows, "perp_hourly", "G_NA", "BTC")$status, "FAIL")
+  expect_equal(.mrow(g$rows, "perp_hourly", "Q3", "BTC")$status, "INDETERMINATE")   # Q3 could not decide it
+  expect_equal(.mrow(g$rows, "perp_hourly", "G_NA", "ETH")$status, "PASS")
+  g2 <- .gate_rows_run(.stage(list(perp_daily = function(d) { d$date[1] <- .today + 1L; d })))
+  expect_equal(g2$rc, 1L)
+  expect_equal(.mrow(g2$rows, "perp_daily", "G_FUTURE", "BTC")$status, "FAIL")
+  expect_equal(.vrow(g2$rows, "perp_daily")$detail_class, "rule")
+})
+
+test_that("a perp_daily only validate_perp_daily rejects is a verdict FAIL of kind other, with no market row FAIL", {
+  g <- .gate_rows_run(.stage(list(perp_daily = function(d) { d$dex[1] <- NA_character_; d })))
+  expect_equal(g$rc, 1L)
+  v <- .vrow(g$rows, "perp_daily")
+  expect_equal(c(v$status, v$detail_class), c("FAIL", "other"))
+  expect_false(any(g$rows$markets$status == "FAIL"))
+})
+
+test_that("a missing table: exit 3, rows saved, the verdict INDETERMINATE kind undecided, no market rows", {
+  g <- .gate_rows_run(.stage(list(perp_4h = function(d) NULL)))
+  expect_equal(g$rc, 3L)
+  v <- .vrow(g$rows, "perp_4h")
+  expect_equal(c(v$status, v$detail_class), c("INDETERMINATE", "undecided"))
+  expect_match(v$reason, "perp_4h: the file is missing")
+  expect_false("perp_4h" %in% g$rows$markets$scope)
+})
+
+test_that("a failing rule outranks an undecided table: kind rule, and the reason keeps both", {
+  g <- .gate_rows_run(.stage(list(perp_hourly = function(d) { d$time[2] <- NA; d$close[3] <- NA; d })))
+  expect_equal(g$rc, 1L)
+  v <- .vrow(g$rows, "perp_hourly")
+  expect_equal(c(v$status, v$detail_class), c("FAIL", "rule"))
+  expect_match(v$reason, "open violations")
+  expect_match(v$reason, "without a market or a bar time")
+})
+
+test_that("an unusable exceptions file: exit 3 and eight INDETERMINATE verdicts", {
+  dir <- .stage()
+  g <- .gate_rows_run(dir, exceptions = file.path(dir, "no-such.tsv"))
+  expect_equal(g$rc, 3L)
+  expect_equal(nrow(g$rows$tables), 8L)
+  expect_true(all(g$rows$tables$status == "INDETERMINATE"))
+  expect_true(all(g$rows$tables$detail_class == "undecided"))
+  expect_match(g$rows$tables$reason[1], "exceptions file")
+  expect_equal(nrow(g$rows$markets), 0L)
+})
+
+test_that("a listed exception is PASS with n_excepted 1", {
+  line <- "perp_daily\tBTC\t2026-01-02\tlow_above_open_or_close\tplanted"
+  g <- .gate_rows_run(.stage(list(perp_daily = .bad_price(5))), .tsv(line))
+  expect_equal(g$rc, 0L)
+  m <- .mrow(g$rows, "perp_daily", "Q3", "BTC")
+  expect_equal(c(m$status, m$n_excepted, m$n_open), c("PASS", 1, 0))
+  expect_match(m$reason, "1 listed exception")
+  expect_equal(.vrow(g$rows, "perp_daily")$status, "PASS")
+})
+
+test_that("--rows-out inside --dir is a usage error and writes nothing", {
+  dir <- .stage()
+  inside <- file.path(dir, "rows.rds")
+  g <- .gate_rows_run(dir, rows_out = inside)
+  expect_equal(g$rc, 2L)
+  expect_false(file.exists(inside))
+  expect_match(paste(g$msgs, collapse = "\n"), "must not be inside --dir")
+})
+
+test_that("a rows file that cannot be written leaves the gate's exit status alone", {
+  nowhere <- file.path(withr::local_tempdir(), "no", "such", "folder", "rows.rds")
+  ok <- .gate_rows_run(.stage(), rows_out = nowhere)
+  expect_equal(ok$rc, 0L)
+  expect_false(file.exists(nowhere))
+  expect_match(paste(ok$msgs, collapse = "\n"), "the gate rows were not written")
+  bad <- .gate_rows_run(.stage(list(perp_hourly = .bad_price(5))), rows_out = nowhere)
+  expect_equal(bad$rc, 1L)
+})
+
+test_that("isolation: when the row building aborts, the five fields and the exit status do not move", {
+  five <- function(r) r[c("status", "violations", "counts", "undecided", "other")]
+  fixtures <- list(pass = .stage(), fail = .stage(list(perp_hourly = .bad_price(5))),
+                   undecided = .stage(list(perp_4h = function(d) NULL)))
+  real <- lapply(fixtures, .run)
+  .replace_global("hl_gate_rows", function(per) stop("boom: row building"))
+  stubbed <- lapply(fixtures, .run)
+  expect_identical(lapply(stubbed, five), lapply(real, five))
+  expect_equal(vapply(stubbed, function(r) r$status, integer(1)), c(pass = 0L, fail = 1L, undecided = 3L))
+  expect_equal(stubbed$fail$rows$why, "boom: row building")
+  expect_null(stubbed$fail$rows$tables)
+  expect_false(is.null(real$fail$rows$tables))
+  g <- .gate_rows_run(fixtures$fail)
+  expect_equal(g$rc, 1L)
+  expect_equal(g$rows$why, "boom: row building")        # written as it is: the report shows NOT RUN
+})

@@ -164,8 +164,12 @@ hl_gate_table <- function(dir, table, exceptions, now) {
   today <- as.Date(format(now, "%Y-%m-%d", tz = "UTC"))
   counts <- data.frame(table = table, rows = NA_integer_, exempted_untraded = NA_integer_,
                        na_rows = NA_integer_, excepted = NA_integer_, stringsAsFactors = FALSE)
-  res <- function(violations = .gate_no_violations(), undecided = character(), other = character()) {
-    list(violations = violations, counts = counts, undecided = undecided, other = other)
+  # q2, q3 (their per_market), found (every violation) and listed (which are excepted) are only
+  # carried out, never built here: a bug in row building must not be able to withhold the bars.
+  res <- function(violations = .gate_no_violations(), undecided = character(), other = character(),
+                  q2 = NULL, q3 = NULL, found = NULL, listed = NULL) {
+    list(violations = violations, counts = counts, undecided = undecided, other = other,
+         q2 = q2, q3 = q3, found = found, listed = listed)
   }
   cols <- .gate_cols(table)
   if (table == "perp_daily") cols <- union(cols, PERP_DAILY_REQUIRED_COLS)
@@ -219,14 +223,15 @@ hl_gate_table <- function(dir, table, exceptions, now) {
       if (inherits(err, "perp_daily_invalid")) other <- msg else undecided <- c(undecided, msg)
     }
   }
-  res(open, undecided, other)
+  res(open, undecided, other, q2 = q2$per_market, q3 = q3$per_market, found = v, listed = is_listed)
 }
 
 hl_gate_run <- function(dir, exceptions_path, now = Sys.time()) {
   ex <- tryCatch(hl_gate_exceptions(exceptions_path), error = function(e) e)
   if (inherits(ex, "error")) {
     return(list(status = 3L, violations = .gate_no_violations(), counts = NULL,
-                undecided = conditionMessage(ex), other = character()))
+                undecided = conditionMessage(ex), other = character(),
+                rows = .gate_guarded_rows(function() hl_gate_rows_unusable(conditionMessage(ex)))))
   }
   per <- lapply(HL_GATE_BARS$table, function(t) {
     tryCatch(hl_gate_table(dir, t, ex, now), error = function(e) {
@@ -239,8 +244,100 @@ hl_gate_run <- function(dir, exceptions_path, now = Sys.time()) {
   other <- unlist(lapply(per, `[[`, "other"))
   status <- if (nrow(violations) > 0L || length(other) > 0L) 1L else
     if (length(undecided) > 0L) 3L else 0L
+  # The rows for the quality results file are built AFTER the status, in their own guard: an
+  # error there is kept as `why` and changes nothing above.
+  rows <- .gate_guarded_rows(function() hl_gate_rows(stats::setNames(per, HL_GATE_BARS$table)))
   list(status = status, violations = violations, counts = dplyr::bind_rows(lapply(per, `[[`, "counts")),
-       undecided = as.character(undecided), other = as.character(other))
+       undecided = as.character(undecided), other = as.character(other), rows = rows)
+}
+
+# The run this gate belongs to: the same id the report step reads, else "local".
+.gate_run_id <- function() {
+  id <- Sys.getenv("GITHUB_RUN_ID")
+  if (nzchar(id)) id else "local"
+}
+
+# `build` returns list(tables, markets); the result adds the run id. An error is kept as
+# list(why = <message>) (it is the rows that fail, never the verdict).
+.gate_guarded_rows <- function(build) {
+  tryCatch(c(list(run_id = .gate_run_id()), build()), error = function(e) list(why = conditionMessage(e)))
+}
+
+# One verdict row per table and one row per market and gate check, for the quality results file.
+# `per`: the per-table pieces hl_gate_table() returns, named by table. A table whose checks could
+# not run (no q2) has a verdict row of INDETERMINATE (kind undecided) and no market rows.
+# A market is FAIL when it has an open (not excepted) violation of the check's rules; else
+# INDETERMINATE when Q2 or Q3 themselves could not decide it; else PASS.
+hl_gate_rows <- function(per) {
+  ids <- HLQ_CHECKS$check_id[HLQ_CHECKS$role == "gate" & grepl("market", HLQ_CHECKS$levels, fixed = TRUE)]
+  mk <- list(); vd <- list()
+  for (t in names(per)) {
+    p <- per[[t]]
+    n_open_total <- if (is.null(p$found)) 0L else sum(!p$listed)
+    if (!is.null(p$q2)) {
+      chk <- unname(HLQ_GATE_RULE_CHECK[p$found$rule])
+      for (id in ids) {
+        own <- switch(id, Q2 = p$q2, Q3 = p$q3, NULL)
+        markets <- as.character(p$q2$market)
+        lv <- factor(markets, levels = unique(markets))
+        n_all <- as.integer(table(factor(p$found$market[chk %in% id], levels = levels(lv))))[as.integer(lv)]
+        n_open <- as.integer(table(factor(p$found$market[chk %in% id & !p$listed], levels = levels(lv))))[as.integer(lv)]
+        own_st <- if (is.null(own)) rep("PASS", length(markets)) else own$status[match(markets, own$market)]
+        own_why <- if (is.null(own)) rep("", length(markets)) else own$reason[match(markets, own$market)]
+        st <- ifelse(n_open > 0L, "FAIL", ifelse(own_st %in% "INDETERMINATE", "INDETERMINATE", "PASS"))
+        why <- ifelse(n_open > 0L, sprintf("%d open violation(s)", n_open),
+                      ifelse(st == "INDETERMINATE", own_why,
+                             ifelse(n_all > n_open, sprintf("%d listed exception(s)", n_all - n_open), "")))
+        mk[[length(mk) + 1L]] <- data.frame(
+          scope = t, check_id = id, market = markets, status = st, n_open = n_open,
+          n_excepted = n_all - n_open, reason = why, stringsAsFactors = FALSE)
+      }
+    }
+    kinds <- c(rule = n_open_total > 0L, other = length(p$other) > 0L, undecided = length(p$undecided) > 0L)
+    open <- if (is.null(p$found)) NULL else p$found[!p$listed, , drop = FALSE]
+    parts <- c(
+      if (kinds[["rule"]]) {
+        by <- table(unname(HLQ_GATE_RULE_CHECK[open$rule]))
+        paste0("open violations: ", paste(names(by), as.integer(by), sep = " x ", collapse = ", "))
+      },
+      p$other, p$undecided)
+    vd[[length(vd) + 1L]] <- data.frame(
+      scope = t,
+      status = if (kinds[["rule"]] || kinds[["other"]]) "FAIL" else if (kinds[["undecided"]]) "INDETERMINATE" else "PASS",
+      detail_class = if (any(kinds)) HLQ_GATE_REASON_KINDS[which(kinds[HLQ_GATE_REASON_KINDS])[1]] else NA_character_,
+      reason = paste(parts, collapse = "; "), stringsAsFactors = FALSE)
+  }
+  list(tables = dplyr::bind_rows(vd),
+       markets = if (length(mk) > 0L) dplyr::bind_rows(mk) else .gate_no_market_rows())
+}
+
+.gate_no_market_rows <- function() {
+  data.frame(scope = character(), check_id = character(), market = character(), status = character(),
+             n_open = integer(), n_excepted = integer(), reason = character(), stringsAsFactors = FALSE)
+}
+
+# The exceptions file could not be used: no table was judged, every table is INDETERMINATE.
+hl_gate_rows_unusable <- function(message) {
+  list(tables = data.frame(scope = HL_GATE_BARS$table, status = "INDETERMINATE", detail_class = "undecided",
+                           reason = message, stringsAsFactors = FALSE),
+       markets = .gate_no_market_rows())
+}
+
+# Saved as a temporary file in the same folder, then renamed. A failure is a message: the verdict
+# on the bars must not depend on report plumbing (the report then shows NOT RUN).
+.gate_write_rows <- function(rows, path) {
+  tmp <- tempfile(pattern = "hl_gate_rows_", tmpdir = dirname(path), fileext = ".tmp")
+  err <- tryCatch({
+    saveRDS(rows, tmp)
+    if (!isTRUE(file.rename(tmp, path))) cli::cli_abort(c("x" = "could not rename the temporary file to {.file {path}}"))
+    NULL
+  }, error = function(e) e, warning = function(w) w)
+  if (inherits(err, "condition")) {
+    unlink(tmp)
+    message("the gate rows were not written: ", conditionMessage(err))
+    return(invisible(FALSE))
+  }
+  invisible(TRUE)
 }
 
 # ── withhold ────────────────────────────────────────────────────────
@@ -467,10 +564,10 @@ hl_gate_markdown <- function(counts) {
 }
 
 # ── Command line ────────────────────────────────────────────────────
-.gate_usage <- paste0("usage: hl_quality_gate.R gate --dir=D [--exceptions=F] | ",
+.gate_usage <- paste0("usage: hl_quality_gate.R gate --dir=D [--exceptions=F] [--rows-out=F] | ",
                       "withhold --dir=D --old-marker=F [--keep=K] | report --dir=D")
 .gate_required <- list(gate = "dir", withhold = c("dir", "old-marker"), report = "dir")
-.gate_optional <- list(gate = "exceptions", withhold = "keep")
+.gate_optional <- list(gate = c("exceptions", "rows-out"), withhold = "keep")
 
 .gate_main <- function(args = commandArgs(trailingOnly = TRUE), now = Sys.time(),
                        q8_reader = hl_gate_q8_hf_reader()) {
@@ -493,6 +590,15 @@ hl_gate_markdown <- function(counts) {
   if (cmd == "gate") {
     ex <- get("exceptions")
     if (is.na(ex)) ex <- do.call(.gate_find, as.list(HL_GATE_EXCEPTIONS))
+    rows_out <- get("rows-out")
+    if (!is.na(rows_out)) {
+      stage <- normalizePath(val[["dir"]], mustWork = FALSE)
+      target <- file.path(normalizePath(dirname(rows_out), mustWork = FALSE), basename(rows_out))
+      if (startsWith(target, paste0(stage, .Platform$file.sep))) {
+        message(.gate_usage, "\n--rows-out must not be inside --dir (a stray file there blocks the publish)")
+        return(2L)
+      }
+    }
     r <- hl_gate_run(val[["dir"]], ex, now = now)
     if (!is.null(r$counts) && nrow(r$counts) > 0L) print(r$counts, row.names = FALSE)
     if (nrow(r$violations) > 0L) {
@@ -506,6 +612,7 @@ hl_gate_markdown <- function(counts) {
     for (m in r$undecided) message("INDETERMINATE: ", m)
     message(c("PASS: the bar tables may be published", "FAIL: a bar breaks a rule",
               "", "INDETERMINATE: the bar tables could not be judged")[r$status + 1L])
+    if (!is.na(rows_out)) .gate_write_rows(r$rows, rows_out)
     return(r$status)
   }
   if (cmd == "withhold") {
