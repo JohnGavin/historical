@@ -257,17 +257,21 @@ hl_q_rel_equal <- function(a, b, tol) {
   abs(a - b) <= tol * pmax(abs(a), abs(b))
 }
 
+# The four comparisons of Q4, one home (the quality results file reads their ids and parents).
+HLQ_Q4_COMPARISONS <- data.frame(
+  id = c("volume 15m -> 1h", "volume 1h -> 1d", "volume 15m -> 1d", "daily high = max hourly high"),
+  child = c("15m", "1h", "15m", "1h"),
+  parent = c("1h", "1d", "1d", "1d"),
+  what = c("vol", "vol", "vol", "hi"),
+  stringsAsFactors = FALSE
+)
+
 hl_q4_grains <- function(bars_15m = NULL, bars_1h = NULL, bars_1d = NULL) {
   need <- c("high", "volume_base")
   g <- list(`15m` = if (!is.null(bars_15m)) hl_q_prepare(bars_15m, "15m", need),
             `1h` = if (!is.null(bars_1h)) hl_q_prepare(bars_1h, "1h", need),
             `1d` = if (!is.null(bars_1d)) hl_q_prepare(bars_1d, "1d", need))
-  comps <- list(
-    list(id = "volume 15m -> 1h", child = "15m", parent = "1h", what = "vol"),
-    list(id = "volume 1h -> 1d", child = "1h", parent = "1d", what = "vol"),
-    list(id = "volume 15m -> 1d", child = "15m", parent = "1d", what = "vol"),
-    list(id = "daily high = max hourly high", child = "1h", parent = "1d", what = "hi")
-  )
+  comps <- lapply(seq_len(nrow(HLQ_Q4_COMPARISONS)), function(i) as.list(HLQ_Q4_COMPARISONS[i, ]))
   rows <- list(); det <- list()
   unt_buckets <- 0L; unt_markets <- character()
   for (cp in comps) {

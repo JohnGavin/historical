@@ -60,15 +60,10 @@ suppressPackageStartupMessages({
 # The seed marker's name (HL_HIST_MARKER) is the history guard's: one home.
 source(.gate_find("scripts", "hl_history_guard.R"))
 source(.gate_find("R", "hl_quality.R"))
+source(.gate_find("R", "hl_quality_report.R"))
 source(.gate_find("R", "validate_perp_daily.R"))
 
-# The bar tables and their grain. One home.
-HL_GATE_BARS <- data.frame(
-  table = c("perp_daily", "perp_hourly", "perp_15m", "perp_4h",
-            "spot_daily", "spot_hourly", "spot_15m", "spot_4h"),
-  grain = c("1d", "1h", "15m", "4h", "1d", "1h", "15m", "4h"),
-  stringsAsFactors = FALSE
-)
+# The bar tables and their grain (HL_GATE_BARS) are in R/hl_quality_report.R: one home.
 HL_GATE_VALUE_COLS <- c("open", "high", "low", "close", "volume_base")
 HL_GATE_RULES <- c("low_above_open_or_close", "high_below_open_or_close", "low_above_high",
                    "low_not_positive", "volume_negative", "na_value", "duplicate_key",
@@ -266,12 +261,7 @@ hl_gate_withhold <- function(dir, old_marker, keep = NA_character_) {
 }
 
 # ── report ──────────────────────────────────────────────────────────
-.gate_count_row <- function(check, table, result, note = "", counts = NULL) {
-  n <- function(nm) if (is.null(counts)) NA_integer_ else as.integer(counts[[nm]])
-  data.frame(check = check, table = table, result = result, n_markets = n("n_markets"),
-             n_pass = n("n_pass"), n_fail = n("n_fail"), n_undecided = n("n_indeterminate"),
-             note = note, stringsAsFactors = FALSE)
-}
+# .gate_count_row (one row of the counts table) is in R/hl_quality_report.R.
 
 # The collector's worker file lists the stablecoin pairs (`COINS`, their one home). NA when it
 # cannot be found, which makes the Q7 row NOT RUN; the NA carries why (the paths tried) in attr "why".
@@ -425,128 +415,20 @@ hl_gate_q8 <- function(dir, reader, now, total_s = HL_GATE_Q8_TOTAL_S,
   hl_q8_trades_vs_bars(bars$data, trades, as.data.frame(dplyr::bind_rows(ledgers)), window)
 }
 
-# Returns list(status, counts). Every check that cannot run is a "NOT RUN" row and status 3.
-# Q10, Q5, Q7 and Q8 are shown, never blocking: only an error that stops a check makes it NOT RUN.
-# `q8_reader` serves Q8's published files (see hl_gate_q8_hf_reader); tests pass a stub.
+# Returns list(status, counts, results). Every check that cannot run is a "NOT RUN" row and
+# status 3. The checks themselves are hl_quality_report() (R/hl_quality_report.R); this reads the
+# eight tables and hands Q7 and Q8 their inputs. Q10, Q5, Q7 and Q8 are shown, never blocking:
+# only an error that stops a check makes it NOT RUN. `q8_reader` serves Q8's published files (see
+# hl_gate_q8_hf_reader); tests pass a stub. `keep_results` also returns the per-market results.
 hl_gate_report <- function(dir, now = Sys.time(), worker_js = .gate_worker_js(),
-                           q8_reader = hl_gate_q8_hf_reader(), q8_total_s = HL_GATE_Q8_TOTAL_S) {
-  rows <- list()
-  failed <- FALSE
-  add <- function(row) rows[[length(rows) + 1L]] <<- row
-  run <- function(check, table, expr, note) {
-    r <- tryCatch(expr, error = function(e) e)
-    if (inherits(r, "error")) {
-      failed <<- TRUE
-      add(.gate_count_row(check, table, "NOT RUN", conditionMessage(r)))
-    } else {
-      add(.gate_count_row(check, table, r$status, note(r), r$counts))
-    }
-  }
-  not_run <- function(check, table, why) {
-    failed <<- TRUE
-    add(.gate_count_row(check, table, "NOT RUN", why))
-  }
-  now_s <- as.numeric(now)
-  # One listing boundary per venue, from its daily table (Q10, and the exclusion before Q1, Q5).
-  daily <- list(); first_traded <- list(); ft_why <- list()
-  for (venue in c("perp", "spot")) {
-    t <- paste0(venue, "_daily")
-    daily[[t]] <- hl_gate_read(dir, t, .gate_cols(t))
-    if (is.null(daily[[t]]$why)) {
-      ft <- tryCatch(hl_q_first_traded_day(daily[[t]]$data), error = function(e) e)
-      if (inherits(ft, "error")) ft_why[[venue]] <- conditionMessage(ft) else first_traded[[venue]] <- ft
-    } else {
-      ft_why[[venue]] <- daily[[t]]$why
-    }
-  }
-  keep <- list()                         # the grains Q4 and Q7 use
-  for (t in HL_GATE_BARS$table) {
-    grain <- .gate_grain(t)
-    got <- if (t %in% names(daily)) daily[[t]] else hl_gate_read(dir, t, .gate_cols(t))
-    if (!is.null(got$why)) {
-      for (ck in c("Q1 gaps", "Q10 pre-listing bars", "Q5 stale prices", "Q6 zero-volume bars",
-                   "Q9 freshness", "exempted untraded bars")) {
-        not_run(ck, t, got$why)
-      }
-      next
-    }
-    d <- got$data
-    ft <- first_traded[[sub("_.*$", "", t)]]
-    dd <- d; excl <- "pre-listing bars not excluded"
-    if (is.null(ft)) {
-      not_run("Q10 pre-listing bars", t,
-              paste0("the daily table of this venue is unavailable: ",
-                     ft_why[[sub("_.*$", "", t)]] %||% "no reason recorded"))
-    } else {
-      dropped <- tryCatch(hl_q_drop_prelisting(d, grain, ft), error = function(e) e)
-      # Markets with no bar left after the drop vanish from Q1 and Q5; Q10 says how many.
-      wholly <- 0L
-      if (!inherits(dropped, "error")) {
-        dd <- dropped; excl <- "pre-listing bars excluded"
-        wholly <- length(setdiff(unique(d$coin), unique(dd$coin)))
-      } else {
-        excl <- paste0("pre-listing bars not excluded: ", conditionMessage(dropped))
-      }
-      run("Q10 pre-listing bars", t, hl_q10_prelisting(d, grain, ft),
-          function(r) paste0(sprintf("%d bar(s) in %d market(s)", sum(r$per_market$n_prelisting),
-                                     sum(r$per_market$n_prelisting > 0L)),
-                             if (wholly > 0L) sprintf(", %d market(s) wholly pre-listing", wholly) else ""))
-    }
-    run("Q1 gaps", t, hl_q1_gaps(dd, grain),
-        function(r) sprintf("%d missing bar(s); %s", sum(r$details$n_missing), excl))
-    run("Q5 stale prices", t, hl_q5_stale_prices(dd, grain),
-        function(r) sprintf("shown, not blocking: %d run(s) over the market's own limit; %s",
-                            sum(r$details$exceeds), excl))
-    run("Q6 zero-volume bars", t, hl_q6_zero_volume(d, grain),
-        function(r) sprintf("%d of %d bar(s) have zero volume", sum(r$per_market$n_zero), nrow(d)))
-    if (grain == "1d") {
-      through <- as.Date(format(now, "%Y-%m-%d", tz = "UTC")) - 1L
-      lag_max <- HLQ_FRESH_MAX_LAG_STEPS
-    } else {
-      step <- HLQ_STEP_SECS[[grain]]
-      through <- as.POSIXct(floor(now_s / step) * step, origin = "1970-01-01", tz = "UTC")
-      lag_max <- 86400 / step            # 24 hours' worth of bars
-    }
-    run("Q9 freshness", t, hl_q9_freshness(d, grain, through, max_lag_steps = lag_max),
-        function(r) r$reason)
-    ex <- tryCatch(sum(hl_q3_bar_consistency(d, grain, exempt_untraded = TRUE)$per_market$n_exempted),
-                   error = function(e) e)
-    if (inherits(ex, "error")) {
-      not_run("exempted untraded bars", t, conditionMessage(ex))
-    } else {
-      add(.gate_count_row("exempted untraded bars", t, "shown", sprintf("%d bar(s)", ex)))
-    }
-    if (grain %in% c("15m", "1h", "1d")) {
-      cols <- c("coin", if (grain == "1d") "date" else "time", "high", "volume_base",
-                if (startsWith(t, "spot")) c("low", "close"))
-      keep[[t]] <- d[cols]
-    }
-  }
-  for (venue in c("perp", "spot")) {
-    tabs <- paste0(venue, c("_15m", "_hourly", "_daily"))
-    label <- paste(venue, "15m/1h/1d")
-    miss <- setdiff(tabs, names(keep))
-    if (length(miss) > 0L) {
-      not_run("Q4 grains agree", label, paste("unavailable:", paste(miss, collapse = ", ")))
-      next
-    }
-    run("Q4 grains agree", label, hl_q4_grains(keep[[tabs[1]]], keep[[tabs[2]]], keep[[tabs[3]]]),
-        function(r) "counts are market x comparison")
-  }
-  run("Q7 peg outliers", "spot 15m/1h/1d", hl_gate_q7(keep, worker_js), function(r) {
-    pm <- r$per_market
-    sprintf("%d data-error day(s), %d real-depeg day(s); not judged: %d absent, %d not 1:1, %d not cross-checkable",
-            sum(pm$n_problem[pm$kind == "judged"]), sum(pm$n_real_depeg_days, na.rm = TRUE),
-            sum(pm$kind == "absent"), sum(pm$kind == "not_1to1"),
-            sum(pm$kind == "judged" & pm$status == "INDETERMINATE"))
-  })
-  run("Q8 trades vs bars", "spot 15m", hl_gate_q8(dir, q8_reader, now, total_s = q8_total_s), function(r) {
-    pm <- r$per_market
-    sprintf("%d bar(s) compared, %d differ; shortfall %d, excess %d, no trades %d, not collected %d (the %d whole UTC days before the newest ledger)",
-            sum(pm$judged), sum(pm$failed), sum(pm$shortfall), sum(pm$excess), sum(pm$no_trades),
-            sum(pm$not_collected), HLQ_Q8_WINDOW_DAYS)
-  })
-  list(status = if (failed) 3L else 0L, counts = dplyr::bind_rows(rows))
+                           q8_reader = hl_gate_q8_hf_reader(), q8_total_s = HL_GATE_Q8_TOTAL_S,
+                           keep_results = FALSE) {
+  frames <- stats::setNames(lapply(HL_GATE_BARS$table, function(t) hl_gate_read(dir, t, .gate_cols(t))),
+                            HL_GATE_BARS$table)
+  hl_quality_report(frames, now,
+                    q7 = function(keep) hl_gate_q7(keep, worker_js),
+                    q8 = function() hl_gate_q8(dir, q8_reader, now, total_s = q8_total_s),
+                    keep_results = keep_results)
 }
 
 hl_gate_markdown <- function(counts) {
