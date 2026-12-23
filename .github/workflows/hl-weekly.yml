@@ -255,8 +255,10 @@ jobs:
         id: gate
         timeout-minutes: 30
         run: |
+          # hl_work is outside the stage: the gate rows and the results file are written here first
+          mkdir -p hl_work
           rc=0
-          Rscript scripts/hl_quality_gate.R gate --dir=hf_stage/hyperliquid || rc=$?
+          Rscript scripts/hl_quality_gate.R gate --dir=hf_stage/hyperliquid --rows-out=hl_work/hl_gate_rows.rds || rc=$?
           if [ "$rc" -eq 0 ]; then
             echo "bars=ok" >> "$GITHUB_OUTPUT"
             exit 0
@@ -266,13 +268,17 @@ jobs:
           echo "bars=withheld" >> "$GITHUB_OUTPUT"
 
       # Never blocks. In a withheld week it reads the kept copy, so the report still sees the bars.
+      # It also writes the per-market results (hyperliquid/quality_results.parquet) into the stage:
+      # built in hl_work, outside the stage, and moved in only when whole and valid. If it fails the
+      # file is simply absent from this publish and last week's stays on Hugging Face.
       - name: Quality report
         continue-on-error: true
         timeout-minutes: 30
         run: |
           dir=hf_stage/hyperliquid
-          if [ -d hl_stage_full ]; then dir=hl_stage_full/hyperliquid; fi
-          Rscript scripts/hl_quality_gate.R report --dir="$dir"
+          bars=published
+          if [ -d hl_stage_full ]; then dir=hl_stage_full/hyperliquid; bars=withheld; fi
+          Rscript scripts/hl_quality_gate.R report --dir="$dir" --gate-rows=hl_work/hl_gate_rows.rds --out=hf_stage/hyperliquid/quality_results.parquet --tmp-dir=hl_work --bars="$bars"
 
       # The only step that sees HF_TOKEN.
       - name: Publish to Hugging Face (one commit)
