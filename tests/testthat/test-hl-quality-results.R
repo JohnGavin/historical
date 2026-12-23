@@ -133,6 +133,45 @@ test_that("gate rows that are unusable, or from another run, give NOT RUN, never
   expect_match(.build(gate = .gate_rows("999"))$reason[.build(gate = .gate_rows("999"))$check_id %in% "GATE"][1], "run 999")
 })
 
+test_that("a gate check with no row for a table gets a table-level row, never PASS", {
+  ids <- c("Q2", "Q3", "G_NA", "G_FUTURE", "GATE")
+  complete <- function(x) {
+    for (t in HL_GATE_BARS$table) {
+      for (id in ids) {
+        r <- x[x$check_id %in% id & x$scope == t & x$row_kind == "check", ]
+        expect_gt(nrow(r), 0L)
+      }
+    }
+  }
+  # the exceptions file was unusable: no market rows at all
+  g1 <- .gate_rows()
+  g1$markets <- g1$markets[0, ]
+  x1 <- .build(gate = g1)
+  complete(x1)
+  b1 <- x1[x1$check_id %in% c("Q2", "Q3", "G_NA", "G_FUTURE"), ]
+  expect_equal(nrow(b1), 8L * 4L)
+  expect_false(any(b1$status == "PASS"))
+  expect_true(all(b1$level == "table"))
+  expect_silent(hl_qr_validate(x1))
+  # one table could not be judged: its market rows are gone and its GATE row says why
+  g2 <- .gate_rows()
+  g2$markets <- g2$markets[g2$markets$scope != "perp_4h", ]
+  i <- g2$tables$scope == "perp_4h"
+  g2$tables$status[i] <- "NOT RUN"
+  g2$tables$reason[i] <- "perp_4h: the file is missing"
+  x2 <- .build(gate = g2)
+  complete(x2)
+  b2 <- x2[x2$check_id %in% c("Q2", "Q3", "G_NA", "G_FUTURE") & x2$scope == "perp_4h", ]
+  expect_equal(nrow(b2), 4L)
+  expect_true(all(b2$status == "NOT RUN"))
+  expect_match(b2$reason, "perp_4h: the file is missing", fixed = TRUE)
+  # rows the gate did produce are unchanged
+  other <- x2[x2$check_id %in% c("Q2", "Q3", "G_NA", "G_FUTURE") & x2$scope != "perp_4h", ]
+  expect_true(all(other$status == "PASS" & other$level == "market"))
+  expect_snapshot(print(b2[order(b2$check_id), c("check_id", "scope", "level", "status", "reason")],
+                        row.names = FALSE))
+})
+
 test_that("the builder, the arrow reader and the writer agree: ok, and equal frames", {
   x <- .build()
   stage <- withr::local_tempdir()
@@ -148,6 +187,14 @@ test_that("the builder, the arrow reader and the writer agree: ok, and equal fra
   expect_equal(back$data, x)
   # the numbers are never rounded
   expect_identical(back$data$value[back$data$row_kind == "depeg_day"], 55.69999999999964)
+  # the default reader, on the same local file: same state, same data
+  dflt <- hl_qr_read(path)
+  expect_equal(dflt$state, "ok")
+  expect_equal(dflt$data, back$data)
+  # the file's columns and their types, as a reader sees them
+  expect_snapshot(print(data.frame(column = names(back$data),
+                                   type = vapply(back$data, function(v) class(v)[1], character(1)),
+                                   row.names = NULL), row.names = FALSE))
 })
 
 test_that("each fault gives 'invalid' with its own message", {
@@ -193,6 +240,13 @@ test_that("the writer refuses a temporary folder inside the stage, or absent, an
   after <- list.files(stage, recursive = TRUE, all.files = TRUE, include.dirs = TRUE)
   expect_equal(after, c(before, "work"))
   expect_false(file.exists(path))
+  # the abort messages, with the temporary folders scrubbed
+  msg <- function(...) cat(conditionMessage(tryCatch(hl_qr_write(...), error = function(e) e)), "\n")
+  scrub <- function(l) gsub("(/[^ \"]*)+", "<path>", l)
+  expect_snapshot({
+    msg(x, path, inside)
+    msg(x, path, file.path(withr::local_tempdir(), "nope"))
+  }, transform = scrub)
 })
 
 test_that("a rename that fails deletes the temporary file and aborts", {

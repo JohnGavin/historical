@@ -1,3 +1,57 @@
+# a gate check with no row for a table gets a table-level row, never PASS
+
+    Code
+      print(b2[order(b2$check_id), c("check_id", "scope", "level", "status", "reason")],
+      row.names = FALSE)
+    Output
+       check_id   scope level  status
+       G_FUTURE perp_4h table NOT RUN
+           G_NA perp_4h table NOT RUN
+             Q2 perp_4h table NOT RUN
+             Q3 perp_4h table NOT RUN
+                                                                      reason
+       the gate saved no result for this check: perp_4h: the file is missing
+       the gate saved no result for this check: perp_4h: the file is missing
+       the gate saved no result for this check: perp_4h: the file is missing
+       the gate saved no result for this check: perp_4h: the file is missing
+
+# the builder, the arrow reader and the writer agree: ok, and equal frames
+
+    Code
+      print(data.frame(column = names(back$data), type = vapply(back$data, function(v)
+        class(v)[1], character(1)), row.names = NULL), row.names = FALSE)
+    Output
+                column      type
+        schema_version   integer
+                run_id character
+         code_revision character
+             judged_at   POSIXct
+            bars_state character
+              row_kind character
+              check_id character
+                  role character
+                 scope character
+                 grain character
+           market_type character
+                 level character
+                market character
+             pair_name character
+            comparison character
+                status character
+             n_problem   integer
+                reason character
+          detail_class character
+              last_bar   POSIXct
+                 value   numeric
+            value_name character
+                   day      Date
+            grains_out character
+       column_position   integer
+           column_name character
+           column_type character
+                n_rows   numeric
+             first_bar   POSIXct
+
 # each fault gives 'invalid' with its own message
 
     Code
@@ -18,4 +72,16 @@
       i all extra: "extra"
       x quality results: column n_problem must be integer, not <numeric>
       x quality results: column status is NA in 1 row that must carry it (check)
+
+# the writer refuses a temporary folder inside the stage, or absent, and leaves the stage as it was
+
+    Code
+      msg(x, path, inside)
+    Output
+      x the temporary folder '<path> is inside the stage '<path>
+      i a stray file in the stage would block the whole publish 
+    Code
+      msg(x, path, file.path(withr::local_tempdir(), "nope"))
+    Output
+      x the temporary folder '<path> does not exist 
 

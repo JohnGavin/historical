@@ -1,5 +1,6 @@
-# The quality results file of the Hyperliquid tables: its schema, builder, validator, writer and
-# reader (Refs #1099). One file, `hyperliquid/quality_results.parquet`, replaced each weekly run.
+# The quality results file of the Hyperliquid tables: its schema, builder, validator and reader
+# (Refs #1099). The writer, `hl_qr_write()`, lives in `scripts/hl_quality_gate.R`.
+# One file, `hyperliquid/quality_results.parquet`, replaced each weekly run.
 # One validator serves the writer and every reader. Needs R/hl_quality.R and
 # R/hl_quality_report.R sourced first (the check list and the status words). The job runs this
 # with arrow and dplyr only: duckplyr is called by name inside one reader the job never uses.
@@ -274,6 +275,24 @@ hl_qr_build <- function(report, gate_rows, flags, table_columns, meta) {
       grain = HL_GATE_BARS$grain[match(tb$scope, HL_GATE_BARS$table)],
       market_type = .hlq_market_type(tb$scope), level = "table", status = tb$status,
       reason = tb$reason, detail_class = tb$detail_class, stringsAsFactors = FALSE))
+    # A gate check with no row at all for a table (the table could not be judged, or the
+    # exceptions file was unusable): one table-level row, never PASS, carrying the GATE reason.
+    have <- c(paste(mk$check_id, mk$scope, sep = "\r"), paste("GATE", tb$scope, sep = "\r"))
+    g <- expand.grid(check_id = gate_ids, scope = HL_GATE_BARS$table, stringsAsFactors = FALSE)
+    g <- g[!paste(g$check_id, g$scope, sep = "\r") %in% have, , drop = FALSE]
+    if (nrow(g) > 0L) {
+      i <- match(g$scope, tb$scope)
+      gst <- tb$status[i]
+      grs <- tb$reason[i]
+      grs <- ifelse(is.na(grs) | !nzchar(grs), "", paste0(": ", grs))
+      add("check", data.frame(
+        check_id = g$check_id, role = "gate", scope = g$scope,
+        grain = HL_GATE_BARS$grain[match(g$scope, HL_GATE_BARS$table)],
+        market_type = .hlq_market_type(g$scope), level = "table",
+        status = ifelse(!is.na(gst) & gst == "NOT RUN", "NOT RUN", "INDETERMINATE"),
+        reason = paste0("the gate saved no result for this check", grs),
+        stringsAsFactors = FALSE))
+    }
   } else {
     why <- if (is.list(gate_rows) && !is.null(gate_rows$why)) {
       paste0("the gate rows could not be built: ", gate_rows$why)
