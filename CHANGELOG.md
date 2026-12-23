@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-23 (leaderboard settings line states the real Failed rule, Refs #1230)
+
+### Completed
+- The settings line above the Full Period table said a deflated-Sharpe p above the fail cut-off fails a strategy. The real rule (`.sv_one()` in `R/strategy_verdict.R`) also needs net CAGR (compound annual growth rate) below its own threshold, and a hindsight (not tradeable) or no-alpha falsification result fails whatever p is (roborev 18110). The line now says exactly that, every number read from `STRATEGY_VERDICT_RULE` via `hd_leaderboard_levels()` (new field `verdict_fail_net_cagr`).
+- Tests (`tests/testthat/test-leaderboard-levels.R`): today's-text expectation is built from the rule, not typed numbers; each fail cut-off changed alone changes the line; the literal guard covers the new text; one shared walker helper (`.lv_find_calls`) serves both call-guard tests, so the self-check exercises the real walker. Falsified: a typed value in the line turned 3 checks red, a non-recursing walker turned 3 red; restored, 0 failures.
+- No other copy of the wrong claim exists in `docs/leaderboard.qmd`, its tooltips or the caption.
+
+### Known Limitations
+- The page was not rendered (a worktree has no store); the text change shows after the next render.
+
 ## 2026-12-22 (stop duckplyr replacing dplyr verbs pipeline-wide; date-order gate for stored series, Refs #1233)
 
 ### Completed
