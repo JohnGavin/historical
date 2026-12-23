@@ -2,6 +2,7 @@ testthat::local_edition(3)
 source(here::here("R", "hl_quality.R"))
 source(here::here("R", "hl_quality_report.R"))
 source(here::here("R", "hl_quality_results.R"))
+source(here::here("scripts", "hl_quality_gate.R"))   # hl_qr_write lives with the job script
 
 # The quality results file: schema, builder, validator, writer, reader (Refs #1099).
 # No network: frames are built here, the file goes to a temporary folder.

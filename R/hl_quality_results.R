@@ -353,38 +353,6 @@ hl_qr_validate <- function(x) {
   x
 }
 
-# ── Writer ─────────────────────────────────────────────────────────────────────────────────────
-# Validate, write to a temporary file in `tmp_dir` (outside the stage that is published), read it
-# back and validate again, then rename it into place. At no moment does a partial or *.tmp file
-# exist under the stage. If the rename fails the temporary file is deleted and this aborts: there
-# is no copy fallback, because a half-copied file would be published.
-hl_qr_write <- function(x, path, tmp_dir) {
-  hl_qr_validate(x)
-  if (!is.character(tmp_dir) || length(tmp_dir) != 1L || is.na(tmp_dir) || !dir.exists(tmp_dir)) {
-    cli::cli_abort(c("x" = "the temporary folder {.file {tmp_dir}} does not exist"))
-  }
-  stage <- normalizePath(dirname(dirname(path)), mustWork = FALSE)
-  tmp_norm <- normalizePath(tmp_dir, mustWork = FALSE)
-  if (identical(tmp_norm, stage) || startsWith(tmp_norm, paste0(stage, .Platform$file.sep))) {
-    cli::cli_abort(c("x" = "the temporary folder {.file {tmp_dir}} is inside the stage {.file {stage}}",
-                     "i" = "a stray file in the stage would block the whole publish"))
-  }
-  tmp <- tempfile(tmpdir = tmp_dir, fileext = ".parquet")
-  ok <- FALSE
-  on.exit(if (!ok) unlink(tmp), add = TRUE)
-  arrow::write_parquet(x, tmp)
-  back <- hl_qr_validate(.hlq_normalise(hl_qr_reader_arrow(tmp)))
-  if (!identical(nrow(back), nrow(x))) {
-    cli::cli_abort(c("x" = "the file read back has {nrow(back)} row{?s}, not {nrow(x)}"))
-  }
-  if (!isTRUE(suppressWarnings(file.rename(tmp, path)))) {
-    cli::cli_abort(c("x" = "could not move the results file into {.file {path}}",
-                     "i" = "no copy fallback: a half-copied file would be published"))
-  }
-  ok <- TRUE
-  invisible(path)
-}
-
 # ── Reader ─────────────────────────────────────────────────────────────────────────────────────
 hl_qr_reader_duckplyr <- function(s) dplyr::collect(duckplyr::read_parquet_duckdb(s))
 hl_qr_reader_arrow <- function(s) as.data.frame(arrow::read_parquet(s))
