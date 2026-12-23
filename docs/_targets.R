@@ -10,7 +10,19 @@
 library(targets)
 
 tar_option_set(
-  packages = c("dplyr", "duckplyr", "ggplot2", "tidyr", "scales", "DT", "rlang", "cli", "RcppRoll"),
+  # "duckplyr" is deliberately NOT listed here (#1233). targets attaches every
+  # entry of `packages` with require() before each target builds, and attaching
+  # duckplyr runs its .onAttach(), which overwrites 54 dplyr *.data.frame
+  # methods for the whole session. Under duckplyr left_join(), summarise(.by=)
+  # and distinct() can return rows in a different order than dplyr, so dated
+  # series were stored out of date order (32 stored targets). No target here
+  # calls a duckplyr function unprefixed; code that needs duckplyr calls
+  # duckplyr:: (loading the namespace does not overwrite anything). targets has
+  # no cue that tracks `packages`, so changing this list needs a full
+  # invalidation (tar_invalidate(everything())) to take effect on stored values.
+  # Guarded by tests/testthat/test-duckplyr-not-attached-1233.R and
+  # scripts/check_series_order.R.
+  packages = c("dplyr", "ggplot2", "tidyr", "scales", "DT", "rlang", "cli", "RcppRoll"),
   # `imports` (#753): tell `targets` to treat every object in the
   # historicaldata namespace as trackable, the same way it already tracks
   # functions defined via the source() calls below. Do NOT add
