@@ -71,35 +71,140 @@ hlq_check_id <- function(label) {
 # The markets a table is judged on: its coins, no NA.
 hlq_markets_of <- function(d) unique(as.character(d$coin[!is.na(d$coin)]))
 
-# Q9 pair age rows against the delisted flag (a pure function). `rows`: the per_market of
-# hl_q9_pair_age(). `flags`: list(data, why) as hl_gate_read_flags() returns it, data = market,
-# is_delisted, pair_name, or NULL. Only a stale market needs the flag: a delisted one becomes
-# `shown` (never decides), a market with no flag becomes INDETERMINATE with the reason (never
-# PASS), a live one stays FAIL. The status `shown` is set here, not in the check, because
-# hl_q_result() allows PASS, FAIL and INDETERMINATE only.
-hl_qr_apply_delisted <- function(rows, flags, is_spot = FALSE) {
+# Q9 pair age rows against the exchange's own last bar (a pure function; #1239). `rows`: the
+# per_market of hl_q9_pair_age() of one table of grain `grain`. `flags`: list(data, why) as
+# hl_gate_read_flags() returns it (data = market, is_delisted, pair_name), or NULL. `exchange`:
+# list(data, why) as hl_gate_read_exchange() returns it, or NULL (= no record was read); data has
+# one row per listed market and interval (instrument_type, coin, interval, is_delisted, outcome,
+# exchange_last, asked_at, reason). `now`: the judging time.
+#
+# One decision per pair, the first rule that matches (the status `shown` is set here, not in the
+# check, because hl_q_result() allows PASS, FAIL and INDETERMINATE only):
+#   1 our newest bar opens after now               FAIL
+#   2 no usable record                             INDETERMINATE  not_asked
+#   3 delisted (table flag or the record's)        shown          retired
+#   4 not in the exchange's list                   shown          retired
+#   5 no row for (pair, grain), row older than HLQ_EXCHANGE_ASKED_MAX_HOURS, outcome failed or
+#     not_asked, an unknown outcome word, or answered with no bar   INDETERMINATE  not_asked
+#   6 answered, exchange last bar E, ours L: E > L FAIL behind; E == L PASS quiet (age above
+#     HLQ_PAIR_STALE_MAX_DAYS) or current; E < L INDETERMINATE undecided
+#   7 empty reply (the exchange keeps a limited number of bars per interval): settled by the same
+#     pair's 1d row; none usable gives INDETERMINATE undecided; 1d later than ours is `shown` lost
+# No path ends in PASS when the truth is unknown. `detail_class` carries a word of HLQ_Q9P_CLASSES.
+# A pair the exchange answered for that our table lacks entirely is added as a FAIL row (behind).
+hl_qr_apply_exchange <- function(rows, flags, exchange, grain, now, is_spot = FALSE) {
   if (nrow(rows) == 0L) return(rows)
+  hl_q_check_grain(grain)
+  itype <- if (is_spot) "spot" else "perp"
   fl <- if (is.null(flags)) NULL else flags$data
-  why <- if (is.null(flags)) "no delisted flag was read" else flags$why
+  rec <- if (is.null(exchange)) NULL else exchange$data
+  why <- if (is.null(exchange)) "no exchange record was read" else exchange$why
+  if (is.null(why) && !is.data.frame(rec)) why <- "the exchange record holds no data"
+  usable <- is.null(why)
+  rt <- if (usable) rec[rec$instrument_type %in% itype, , drop = FALSE] else NULL
+  step <- HLQ_STEP_SECS[[grain]]
+  max_s <- HLQ_EXCHANGE_ASKED_MAX_HOURS * 3600
+  now_s <- as.numeric(now)
+  as_chr <- function(sec) format(as.POSIXct(sec, origin = "1970-01-01", tz = "UTC"),
+                                 if (grain == "1d") "%Y-%m-%d" else "%Y-%m-%d %H:%M", tz = "UTC")
+  as_day <- function(sec) format(as.POSIXct(sec, origin = "1970-01-01", tz = "UTC"), "%Y-%m-%d", tz = "UTC")
+  fresh <- function(r) !is.na(r$asked_at) && now_s - as.numeric(r$asked_at) <= max_s
+  row_of <- function(m, itv) rt[rt$coin %in% m & rt$interval %in% itv, , drop = FALSE]
+  res <- function(status, cls, reason) list(status = status, cls = cls, reason = reason)
+  not_asked <- function(reason) res("INDETERMINATE", "not_asked", reason)
+
   rows$pair_name <- rows$market
   if (!is.null(fl) && "pair_name" %in% names(fl)) {
     pn <- fl$pair_name[match(rows$market, fl$market)]
     rows$pair_name <- ifelse(is.na(pn) | !nzchar(pn), rows$market, pn)
   }
-  for (i in which(rows$stale %in% TRUE)) {
-    day <- format(rows$last_bar[i], "%Y-%m-%d", tz = "UTC")
-    flag <- if (is.null(fl)) NA else fl$is_delisted[match(rows$market[i], fl$market)]
-    if (is.na(flag)) {
-      rows$status[i] <- "INDETERMINATE"
-      rows$n_problem[i] <- 0L
-      rows$reason[i] <- paste0("stale (last bar ", day, ") and no delisted flag: ",
-                               if (is.null(fl)) why %||% "the flag was not read" else "none for this market")
-    } else if (isTRUE(flag)) {
-      rows$status[i] <- "shown"
-      rows$n_problem[i] <- 0L
-      rows$reason[i] <- paste0("delisted; last bar ", day)
-    } else if (is_spot) {
-      rows$reason[i] <- paste0(rows$reason[i], "; spot pairs carry no delisted flag")
+  rows$detail_class <- NA_character_
+
+  decide <- function(i) {
+    m <- rows$market[i]
+    L <- as.numeric(rows$last_bar[i])
+    day <- as_day(L)
+    if (isTRUE(rows$age_days[i] < 0)) return(res("FAIL", NA_character_, rows$reason[i]))        # 1
+    if (!usable) return(not_asked(why))                                                         # 2
+    flag <- if (is.null(fl)) NA else fl$is_delisted[match(m, fl$market)]
+    rec_del <- any(rt$is_delisted[rt$coin %in% m] %in% TRUE)
+    if (isTRUE(flag) || rec_del) {                                                              # 3
+      return(res("shown", "retired", paste0("retired: delisted; last bar ", day)))
+    }
+    if (!m %in% rt$coin) {                                                                      # 4
+      return(res("shown", "retired", paste0("retired: not in the exchange's list; last bar ", day)))
+    }
+    r <- row_of(m, grain)                                                                       # 5
+    if (nrow(r) == 0L) return(not_asked("the record has no row for this pair and interval"))
+    if (nrow(r) > 1L) return(not_asked("the record has more than one row for this pair and interval"))
+    if (!r$outcome %in% HLQ_ASK_OUTCOMES) {
+      return(not_asked(paste0("the record holds an unknown outcome word: ", r$outcome)))
+    }
+    if (r$outcome %in% c("failed", "not_asked")) {
+      return(not_asked(paste0("the exchange was not asked (", r$outcome, ")",
+                              if (!is.na(r$reason) && nzchar(r$reason)) paste0(": ", r$reason) else "")))
+    }
+    if (!fresh(r)) {
+      return(not_asked(sprintf("the record row is older than %s hours or has no time",
+                               HLQ_EXCHANGE_ASKED_MAX_HOURS)))
+    }
+    if (r$outcome == "answered") {                                                              # 6
+      E <- as.numeric(r$exchange_last)
+      if (is.na(E)) return(not_asked("the exchange's reply held only bars still in progress"))
+      if (E > L) {
+        n <- round((E - L) / step)
+        return(res("FAIL", "behind", sprintf("%d bar(s) behind the exchange (exchange %s, ours %s)",
+                                             as.integer(n), as_chr(E), as_chr(L))))
+      }
+      if (E < L) return(res("INDETERMINATE", "undecided", "our last bar is newer than the exchange's reply"))
+      if (isTRUE(rows$age_days[i] > HLQ_PAIR_STALE_MAX_DAYS)) {
+        return(res("PASS", "quiet", paste0("quiet since ", day)))
+      }
+      return(res("PASS", "current", ""))
+    }
+    # 7: outcome "empty"
+    d1 <- if (grain == "1d") rt[0, , drop = FALSE] else row_of(m, "1d")
+    ok1 <- nrow(d1) == 1L && d1$outcome %in% "answered" && !is.na(d1$exchange_last) && fresh(d1)
+    if (!ok1) {
+      return(res("INDETERMINATE", "undecided",
+                 "the exchange returned no bars for this interval and its daily record cannot settle it"))
+    }
+    day_l <- floor(L / 86400) * 86400
+    day_e <- as.numeric(d1$exchange_last)
+    if (day_e <= day_l) {
+      return(res("PASS", "quiet",
+                 paste0("quiet since ", day,
+                        " (judged at day resolution: the exchange no longer serves this interval that far back)")))
+    }
+    res("shown", "lost",
+        sprintf("bars between %s and %s are no longer served by the exchange (it keeps a limited number of bars per interval); see Q1",
+                as_chr(L), as_day(day_e)))
+  }
+
+  for (i in seq_len(nrow(rows))) {
+    d <- decide(i)
+    rows$status[i] <- d$status
+    rows$n_problem[i] <- as.integer(d$status == "FAIL")
+    rows$detail_class[i] <- d$cls
+    if (!(d$status == "FAIL" && is.na(d$cls))) rows$reason[i] <- d$reason
+  }
+
+  # A pair the exchange answered with bars that this table lacks entirely: a FAIL row.
+  if (usable) {
+    miss <- rt[rt$interval %in% grain & rt$outcome %in% "answered" & !is.na(rt$exchange_last) &
+                 !rt$is_delisted %in% TRUE & !rt$coin %in% rows$market &
+                 !is.na(rt$asked_at) & now_s - as.numeric(rt$asked_at) <= max_s, , drop = FALSE]
+    miss <- miss[!duplicated(miss$coin), , drop = FALSE]
+    if (nrow(miss) > 0L) {
+      add <- data.frame(
+        market = as.character(miss$coin), status = "FAIL", n_problem = 1L,
+        reason = sprintf("the exchange has bars (last %s) but this table has none for the pair",
+                         vapply(as.numeric(miss$exchange_last), as_chr, character(1))),
+        last_bar = as.POSIXct(rep(NA_real_, nrow(miss)), origin = "1970-01-01", tz = "UTC"),
+        age_days = NA_real_, stale = FALSE, pair_name = as.character(miss$coin),
+        detail_class = "behind", stringsAsFactors = FALSE)
+      rows <- rbind(rows[names(add)], add)
+      rownames(rows) <- NULL
     }
   }
   rows
@@ -120,12 +225,14 @@ hl_qr_rows_verdict <- function(pm) {
 # `frames`: a named list, one list(data, why) per table of HL_GATE_BARS (as hl_gate_read()
 # returns it: `why` non-NULL = the table could not be read). `q7`: NULL or function(keep) that
 # returns a check result or aborts; `q8`: NULL or function() likewise. A NULL check is NOT RUN.
+# `exchange`: list(data, why) of the fetch's exchange_last_bar.parquet (hl_gate_read_exchange), or
+# NULL (no record read): Q9 pair age is then INDETERMINATE for every pair, never PASS (#1239).
 # Returns list(status, counts, results): status 3 when any check could not run, else 0; counts is
 # the table of the job log; results (only with `keep_results`) is a list of one entry per check
 # and scope, for the quality results file. Collecting results never adds a counts row and never
 # changes the status.
 hl_quality_report <- function(frames, now, q7 = NULL, q8 = NULL, keep_results = FALSE,
-                              flags = NULL) {
+                              flags = NULL, exchange = NULL) {
   rows <- list()
   results <- list()
   failed <- FALSE
@@ -238,8 +345,9 @@ hl_quality_report <- function(frames, now, q7 = NULL, q8 = NULL, keep_results = 
       if (inherits(age, "error")) {
         record("Q9 pair age", t, grain, "NOT RUN", conditionMessage(age))
       } else {
-        pm <- hl_qr_apply_delisted(age$per_market, flags[[t]], is_spot = startsWith(t, "spot"))
-        # the entry's status and reason come from the rows AFTER the delisted flag was applied
+        pm <- hl_qr_apply_exchange(age$per_market, flags[[t]], exchange, grain, now,
+                                   is_spot = startsWith(t, "spot"))
+        # the entry's status and reason come from the rows AFTER the exchange's last bar was applied
         sr <- if (nrow(pm) == 0L) list(status = age$status, reason = age$reason) else hl_qr_rows_verdict(pm)
         record("Q9 pair age", t, grain, sr$status, sr$reason, pm, expected = markets)
       }

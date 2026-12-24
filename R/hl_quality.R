@@ -33,10 +33,15 @@ HLQ_PEG_LIMIT_BPS <- 50        # Q7: basis points from the peg beyond which a ba
 HLQ_PEG <- 1                   # Q7: the peg
 HLQ_FRESH_MAX_LAG_STEPS <- 2   # Q9: bars the last bar may trail "data through"
 HLQ_Q8_WINDOW_DAYS <- 7        # Q8: whole UTC days judged, ending before the day of the newest ledgered slot
-HLQ_PAIR_STALE_MAX_DAYS <- 9  # PROVISIONAL (owner, 2026-12-23). Q9 pair age: days the newest bar of a market may trail now
-# The words the weekly fetch writes in the `outcome` column of exchange_last_bar.parquet (#1239),
-# one per (market, interval) it was or was not asked for.
+HLQ_PAIR_STALE_MAX_DAYS <- 9   # Q9 pair age: days above which a pair that equals the exchange's last bar is labelled "quiet" (not a fault: #1239)
+# Q9P and the exchange's own last bar (#1239). The words the weekly fetch writes in the `outcome`
+# column of exchange_last_bar.parquet, one per (market, interval) it was or was not asked for.
 HLQ_ASK_OUTCOMES <- c("answered", "empty", "failed", "not_asked")
+# A record row older than this versus `now` is not used (treated as not_asked): a local rerun of the
+# report against an old data/dist folder must not judge today's tables with an old record.
+HLQ_EXCHANGE_ASKED_MAX_HOURS <- 24
+# The machine word of a Q9P row (the results file's `detail_class`); the page never parses prose.
+HLQ_Q9P_CLASSES <- c("current", "quiet", "behind", "retired", "not_asked", "undecided", "lost")
 HLQ_Q8_SLOT_S <- 300          # Q8: the collector's cron period (wrangler.toml); also HL_TCOV_SLOT_S
 
 # -- Helpers ---------------------------------------------------------------------
@@ -552,11 +557,12 @@ hl_q9_freshness <- function(bars, grain, data_through,
 
 # -- Q9 pair age: how old is the newest bar of each market ----------------------------
 # Pair age is defined once: (now - the open time of the market's newest bar) / 86400, the same
-# at every grain (a daily bar opens at 00:00 UTC of its date). FAIL when the age is more than
-# `max_age_days` (stale) or the newest bar opens after `now`; else PASS. There are no "steps" and
-# no `through`: the table-level Q9 above keeps its own 24-hour rule. per_market adds last_bar,
-# age_days and `stale` (age above the limit); a stale market may still be a delisted one: that is
-# decided by the caller from the delisted flag (hl_qr_apply_delisted), not here.
+# at every grain (a daily bar opens at 00:00 UTC of its date). FAIL only when the newest bar opens
+# after `now`; else PASS. An old pair is NOT a fault here: only the exchange can say whether a newer
+# bar exists (#1239), so the caller judges freshness against the exchange's own last bar
+# (hl_qr_apply_exchange). There are no "steps" and no `through`: the table-level Q9 above keeps its
+# own 24-hour rule. per_market adds last_bar, age_days and `stale` (age above `max_age_days`, the
+# age above which an up-to-date pair is labelled quiet).
 hl_q9_pair_age <- function(bars, grain, now, max_age_days = HLQ_PAIR_STALE_MAX_DAYS) {
   d <- hl_q_prepare(bars, grain)
   if (!inherits(now, "POSIXct") || length(now) != 1L || is.na(now)) {
@@ -569,10 +575,9 @@ hl_q9_pair_age <- function(bars, grain, now, max_age_days = HLQ_PAIR_STALE_MAX_D
   stale <- age > max_age_days
   future <- age < 0
   pm <- data.frame(market = names(last),
-                   status = ifelse(stale | future, "FAIL", "PASS"),
-                   n_problem = as.integer(stale | future),
-                   reason = ifelse(future, "last bar opens after now",
-                                   ifelse(stale, sprintf("stale: last bar %.1f days old (cannot yet tell a quiet pair from a missed fetch, #1239)", age), "")),
+                   status = ifelse(future, "FAIL", "PASS"),
+                   n_problem = as.integer(future),
+                   reason = ifelse(future, "last bar opens after now", ""),
                    last_bar = hl_q_time_out(as.numeric(last), "15m"),
                    age_days = as.numeric(age), stale = as.vector(stale),
                    stringsAsFactors = FALSE, row.names = NULL)

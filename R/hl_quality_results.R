@@ -217,6 +217,7 @@ hl_qr_build <- function(report, gate_rows, flags, table_columns, meta) {
         value_name = if (!is.na(vcol) && vcol %in% names(pm)) chk$value_name else NA_character_,
         stringsAsFactors = FALSE)
       if ("last_bar" %in% names(pm)) mrows$last_bar <- pm$last_bar
+      if ("detail_class" %in% names(pm)) mrows$detail_class <- as.character(pm$detail_class)
       add("check", mrows)
       # wholly pre-listing markets left Q1 and Q5 on purpose: shown, not missing
       pre <- setdiff(e$prelisting_only, m)
@@ -352,6 +353,7 @@ hl_qr_validate <- function(x) {
   oneof("status", HLQ_REPORT_STATUS, na_ok = TRUE)
   oneof("value_name", HLQ_VALUE_NAMES, na_ok = TRUE)
   oneof("detail_class", HLQ_GATE_REASON_KINDS, rows = x$check_id %in% "GATE", na_ok = TRUE)
+  oneof("detail_class", HLQ_Q9P_CLASSES, rows = x$check_id %in% "Q9P", na_ok = TRUE)
   runs <- unique(x$run_id)
   if (length(runs) > 1L) .hlq_invalid("run_id", "has more than one value: {.val {runs}}")
   for (i in seq_len(nrow(HLQ_RESULTS_COLS))) {

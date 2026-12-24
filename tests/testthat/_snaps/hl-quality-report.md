@@ -7,17 +7,18 @@
       x "Q99 unknown check" is not a check label of HLQ_CHECKS
       i Known labels: "Q1 gaps", "Q2 duplicates", "Q3 bar consistency", "missing values", "future-dated bars", "gate verdict", "Q4 grains agree", "Q5 stale prices", "Q6 zero-volume bars", "Q7 peg outliers", "Q8 trades vs bars", "Q9 freshness", "Q9 pair age", "Q10 pre-listing bars", and "exempted untraded bars"
 
-# the Q9 pair age entry follows the rows AFTER the delisted flag, not the check before it
+# the Q9 pair age entry follows the rows AFTER the exchange's last bar was applied
 
     Code
-      print(data.frame(flag = c("delisted", "none", "live"), status = c(delisted$
-        status, noflag$status, live$status), reason = c(delisted$reason, noflag$
-      reason, live$reason)), row.names = FALSE)
+      print(data.frame(case = c("delisted", "quiet", "behind", "not asked"), status = c(
+        delisted$status, quiet$status, behind$status, unasked$status), reason = c(
+        delisted$reason, quiet$reason, behind$reason, unasked$reason)), row.names = FALSE)
     Output
-           flag        status                     reason
-       delisted          PASS                           
-           none INDETERMINATE 1 of 2 market(s) undecided
-           live          FAIL    1 of 2 market(s) failed
+            case        status                     reason
+        delisted          PASS                           
+           quiet          PASS                           
+          behind          FAIL    1 of 2 market(s) failed
+       not asked INDETERMINATE 1 of 2 market(s) undecided
 
 # the results of a clean report: one entry per check and scope, with its status
 

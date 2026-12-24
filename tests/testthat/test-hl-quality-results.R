@@ -270,3 +270,34 @@ test_that("the job-side files never attach duckplyr and call it by name in one r
   fixture <- c(src, "library(duckplyr)")
   expect_true(any(grepl("library\\(duckplyr", fixture[!grepl("^\\s*#", fixture)])))
 })
+
+# ── Q9P detail_class: the machine word of the exchange's verdict on a pair (Refs #1239) ──────
+
+test_that("a Q9P detail_class outside the vocabulary is invalid; an old file with NA there is valid", {
+  x <- .build()                       # no exchange record was read: every pair is not_asked
+  q9p <- x$check_id %in% "Q9P" & x$level %in% "market"
+  expect_equal(sum(q9p), 8L * 2L)
+  expect_true(all(x$detail_class[q9p] == "not_asked"))
+  expect_true(all(x$status[q9p] == "INDETERMINATE"))
+  expect_true(all(x$detail_class[q9p] %in% HLQ_Q9P_CLASSES))
+  bad <- x
+  bad$detail_class[which(q9p)[1]] <- "quiet_ish"
+  r <- hl_qr_read("x", reader = function(s) bad)
+  expect_equal(r$state, "invalid")
+  expect_match(r$reason, "detail_class.*quiet_ish.*outside its vocabulary")
+  # the GATE vocabulary does not leak into Q9P, nor the Q9P one into GATE
+  swap <- x
+  swap$detail_class[which(q9p)[1]] <- "rule"
+  expect_equal(hl_qr_read("x", reader = function(s) swap)$state, "invalid")
+  gate_bad <- x
+  gate_bad$detail_class[which(x$check_id %in% "GATE")[1]] <- "quiet"
+  expect_equal(hl_qr_read("x", reader = function(s) gate_bad)$state, "invalid")
+  # a file written before the column was filled: NA is valid
+  old <- x
+  old$detail_class[q9p] <- NA_character_
+  expect_equal(hl_qr_read("x", reader = function(s) old)$state, "ok")
+  for (cl in HLQ_Q9P_CLASSES) {
+    ok <- x; ok$detail_class[which(q9p)[1]] <- cl
+    expect_equal(hl_qr_read("x", reader = function(s) ok)$state, "ok", info = cl)
+  }
+})

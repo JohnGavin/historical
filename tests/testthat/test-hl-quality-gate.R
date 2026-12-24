@@ -1046,3 +1046,94 @@ test_that("no test file of the quality code runs `report` through a shell, one l
   expect_true(length(files) >= 4L)
   for (f in files) expect_equal(.shell_report_calls(parse(f, keep.source = FALSE)), 0L, info = basename(f))
 })
+
+# ── The exchange's own last bar, read by the report step (Refs #1239) ────────────────────────
+# The record is SYNTHETIC (no exchange was asked): one row per venue, coin and interval of the
+# fresh stage, the exchange's last bar being the stage's own.
+
+.exchange_record <- function(asked = .now - 3600, outcome = "answered") {
+  rows <- lapply(HL_GATE_BARS$table, function(t) {
+    grain <- HL_GATE_BARS$grain[HL_GATE_BARS$table == t]
+    step <- HLQ_STEP_SECS[[grain]]
+    end <- as.POSIXct(floor(as.numeric(.now) / step) * step - step, origin = "1970-01-01", tz = "UTC")
+    data.frame(instrument_type = if (startsWith(t, "spot")) "spot" else "perp", dex = "",
+               coin = c("BTC", "ETH"), interval = grain, is_delisted = FALSE, outcome = outcome,
+               exchange_last = end, window_start = as.POSIXct(NA_real_, tz = "UTC"), asked_at = asked,
+               reason = NA_character_, stringsAsFactors = FALSE)
+  })
+  do.call(rbind, rows)
+}
+.put_exchange <- function(d, dir) arrow::write_parquet(d, file.path(dir, HL_GATE_EXCHANGE_FILE))
+.q9p_rows <- function(s) {
+  x <- hl_qr_read(s$out, reader = hl_qr_reader_arrow)$data
+  x[x$check_id %in% "Q9P" & x$level %in% "market", ]
+}
+
+test_that("end to end: a staged pair that lost its last bar is FAIL 'behind' in the written file, and the exit is unchanged", {
+  s <- .results_stage()
+  .put_exchange(.exchange_record(), s$hl)
+  g <- .quiet_main(.report_args(s))
+  expect_equal(g$rc, 0L)
+  ok <- .q9p_rows(s)
+  expect_equal(nrow(ok), 16L)
+  expect_true(all(ok$status == "PASS"))
+  expect_true(all(ok$detail_class == "current"))
+  # planted fault: delete BTC's newest hourly bar from the staged table
+  p <- file.path(s$hl, "perp_hourly.parquet")
+  d <- as.data.frame(arrow::read_parquet(p))
+  d <- d[!(d$coin == "BTC" & d$time == max(d$time[d$coin == "BTC"])), ]
+  arrow::write_parquet(d, p)
+  g2 <- .quiet_main(.report_args(s))
+  expect_equal(g2$rc, 0L)                                  # the report never blocks
+  bad <- .q9p_rows(s)
+  hit <- bad$scope == "perp_hourly" & bad$market == "BTC"
+  expect_equal(c(bad$status[hit], bad$detail_class[hit]), c("FAIL", "behind"))
+  expect_match(bad$reason[hit], "^1 bar\\(s\\) behind the exchange")
+  expect_true(all(bad$status[!hit] == "PASS"))
+  expect_equal(list.files(s$tmp), character())
+})
+
+test_that("no record, a record older than 24 hours, or one with an unknown word: every pair INDETERMINATE not_asked, exit unchanged", {
+  none <- .results_stage()
+  g <- .quiet_main(.report_args(none))
+  expect_equal(g$rc, 0L)
+  rows <- .q9p_rows(none)
+  expect_true(all(rows$status == "INDETERMINATE" & rows$detail_class == "not_asked"))
+  expect_match(rows$reason[1], "exchange_last_bar.parquet: the file is missing")
+  old <- .results_stage()
+  .put_exchange(.exchange_record(asked = .now - 25 * 3600), old$hl)
+  expect_equal(.quiet_main(.report_args(old))$rc, 0L)
+  rows <- .q9p_rows(old)
+  expect_true(all(rows$status == "INDETERMINATE" & rows$detail_class == "not_asked"))
+  expect_match(rows$reason[1], "older than 24 hours")
+  odd <- .results_stage()
+  .put_exchange(.exchange_record(outcome = "probably"), odd$hl)
+  expect_equal(.quiet_main(.report_args(odd))$rc, 0L)
+  rows <- .q9p_rows(odd)
+  expect_true(all(rows$status == "INDETERMINATE" & rows$detail_class == "not_asked"))
+  expect_match(rows$reason[1], "outside the vocabulary: probably")
+})
+
+test_that("the exchange record reader says why a record is unusable, and passes a good one", {
+  good <- withr::local_tempdir()
+  .put_exchange(.exchange_record(), good)
+  r <- hl_gate_read_exchange(good)
+  expect_null(r$why)
+  expect_equal(nrow(r$data), 16L)
+  why <- function(edit) {
+    d <- withr::local_tempdir()
+    .put_exchange(edit(.exchange_record()), d)
+    hl_gate_read_exchange(d)$why
+  }
+  expect_match(hl_gate_read_exchange(withr::local_tempdir())$why, "the file is missing")
+  expect_match(hl_gate_read_exchange(NULL)$why, "no folder was given")
+  bad <- withr::local_tempdir()
+  writeLines("not parquet", file.path(bad, HL_GATE_EXCHANGE_FILE))
+  expect_match(hl_gate_read_exchange(bad)$why, "unreadable")
+  expect_match(why(function(d) d[setdiff(names(d), "asked_at")]), "lacks column\\(s\\) asked_at")
+  expect_match(why(function(d) d[0, ]), "zero rows")
+  expect_match(why(function(d) { d$asked_at <- as.numeric(d$asked_at); d }), "`asked_at` has the wrong type")
+  expect_match(why(function(d) { d$outcome[1] <- NA; d }), "not text or has a NA")
+  expect_match(why(function(d) rbind(d, d[1, ])), "more than once")
+  expect_match(why(function(d) { d$outcome[1] <- "maybe"; d }), "outside the vocabulary: maybe")
+})

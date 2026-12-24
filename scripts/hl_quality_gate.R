@@ -20,7 +20,10 @@
 #   report   --dir=D
 #       Never blocks: Q1 gaps, Q4 grains agree, Q5 stale prices, Q6 zero-volume bars, Q7 peg
 #       outliers, Q8 trades vs bars, Q9 freshness, Q10 pre-listing bars and the count of
-#       exempted untraded bars.
+#       exempted untraded bars. With --out, the results file also holds Q9P (pair age), judged
+#       against the exchange's own newest bar per pair, read from exchange_last_bar.parquet beside
+#       --out (written by the weekly fetch; a missing or unusable record makes every pair
+#       INDETERMINATE, never PASS; #1239).
 #       Q10 labels the zero-volume bars before a market's first traded day (from its venue's
 #       daily table); Q1 and Q5 are judged without them. Q5 and Q7 are shown, not blocking: Q7
 #       is one row over the listed stablecoin pairs of the three spot tables (traded bars only,
@@ -127,6 +130,45 @@ hl_gate_read_flags <- function(dir, table) {
     market = as.character(d$coin), is_delisted = as.logical(d$is_delisted),
     pair_name = if ("pair_name" %in% names(d)) as.character(d$pair_name) else rep(NA_character_, nrow(d)),
     stringsAsFactors = FALSE), why = NULL)
+}
+
+# The exchange's own last bar per listed market and interval, as the weekly fetch saved it
+# (exchange_last_bar.parquet, written by scripts/fetch_hyperliquid.R; #1239). Same shape as
+# hl_gate_read_flags(): list(data, why); `why` non-NULL = the record is unusable, and the report
+# then judges every pair INDETERMINATE, never PASS. Unusable: missing, unreadable, a column
+# missing or of the wrong type, no rows, an `outcome` word outside HLQ_ASK_OUTCOMES, or a
+# repeated (instrument_type, coin, interval). The age of a row is judged per row by
+# hl_qr_apply_exchange(), not here.
+HL_GATE_EXCHANGE_FILE <- "exchange_last_bar.parquet"
+HL_GATE_EXCHANGE_COLS <- c("instrument_type", "dex", "coin", "interval", "is_delisted", "outcome",
+                           "exchange_last", "window_start", "asked_at", "reason")
+hl_gate_read_exchange <- function(dir) {
+  no <- function(why) list(data = NULL, why = paste0(HL_GATE_EXCHANGE_FILE, ": ", why))
+  if (is.null(dir) || !is.character(dir) || length(dir) != 1L || is.na(dir)) {
+    return(list(data = NULL, why = paste0(HL_GATE_EXCHANGE_FILE, ": no folder was given")))
+  }
+  path <- file.path(dir, HL_GATE_EXCHANGE_FILE)
+  if (!file.exists(path)) return(no("the file is missing"))
+  d <- tryCatch(as.data.frame(arrow::read_parquet(path)), error = function(e) e)
+  if (inherits(d, "error")) return(no(paste("unreadable:", conditionMessage(d))))
+  miss <- setdiff(HL_GATE_EXCHANGE_COLS, names(d))
+  if (length(miss) > 0L) return(no(paste("lacks column(s)", paste(miss, collapse = ", "))))
+  if (nrow(d) == 0L) return(no("zero rows"))
+  for (cn in c("exchange_last", "window_start", "asked_at")) {
+    if (!inherits(d[[cn]], "POSIXct")) return(no(paste0("`", cn, "` has the wrong type")))
+  }
+  if (!is.logical(d$is_delisted)) return(no("`is_delisted` has the wrong type"))
+  for (cn in c("instrument_type", "coin", "interval", "outcome")) {
+    if (!is.character(d[[cn]]) || anyNA(d[[cn]])) return(no(paste0("`", cn, "` is not text or has a NA")))
+  }
+  bad <- setdiff(unique(d$outcome), HLQ_ASK_OUTCOMES)
+  if (length(bad) > 0L) {
+    return(no(paste0("`outcome` holds a word outside the vocabulary: ", paste(bad, collapse = ", "))))
+  }
+  if (anyDuplicated(d[c("instrument_type", "coin", "interval")]) > 0L) {
+    return(no("a market and interval appear more than once"))
+  }
+  list(data = d, why = NULL)
 }
 
 .gate_cols <- function(table) {
@@ -540,16 +582,17 @@ hl_gate_q8 <- function(dir, reader, now, total_s = HL_GATE_Q8_TOTAL_S,
 # hl_gate_q8_hf_reader); tests pass a stub. `keep_results` also returns the per-market results.
 hl_gate_report <- function(dir, now = Sys.time(), worker_js = .gate_worker_js(),
                            q8_reader = hl_gate_q8_hf_reader(), q8_total_s = HL_GATE_Q8_TOTAL_S,
-                           keep_results = FALSE) {
+                           keep_results = FALSE, exchange_dir = NULL) {
   frames <- stats::setNames(lapply(HL_GATE_BARS$table, function(t) hl_gate_read(dir, t, .gate_cols(t))),
                             HL_GATE_BARS$table)
   flags <- if (keep_results) {
     stats::setNames(lapply(HL_GATE_BARS$table, function(t) hl_gate_read_flags(dir, t)), HL_GATE_BARS$table)
   }
+  exchange <- if (keep_results) hl_gate_read_exchange(exchange_dir)
   out <- hl_quality_report(frames, now,
                            q7 = function(keep) hl_gate_q7(keep, worker_js),
                            q8 = function() hl_gate_q8(dir, q8_reader, now, total_s = q8_total_s),
-                           keep_results = keep_results, flags = flags)
+                           keep_results = keep_results, flags = flags, exchange = exchange)
   out$flags <- flags
   out
 }
@@ -688,7 +731,8 @@ hl_gate_markdown <- function(counts) {
     message(.gate_usage, "\n--out needs --bars and --tmp-dir")
     return(2L)
   }
-  r <- hl_gate_report(val[["dir"]], now, q8_reader = q8_reader, keep_results = !is.na(out))
+  r <- hl_gate_report(val[["dir"]], now, q8_reader = q8_reader, keep_results = !is.na(out),
+                      exchange_dir = if (is.na(out)) NULL else dirname(out))
   md <- hl_gate_markdown(r$counts)
   cat(md, sep = "\n")
   summary_file <- Sys.getenv("GITHUB_STEP_SUMMARY")
