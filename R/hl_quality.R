@@ -34,7 +34,10 @@ HLQ_PEG <- 1                   # Q7: the peg
 HLQ_FRESH_MAX_LAG_STEPS <- 2   # Q9: bars the last bar may trail "data through"
 HLQ_Q8_WINDOW_DAYS <- 7        # Q8: whole UTC days judged, ending before the day of the newest ledgered slot
 HLQ_PAIR_STALE_MAX_DAYS <- 9  # PROVISIONAL (owner, 2026-12-23). Q9 pair age: days the newest bar of a market may trail now
-HLQ_Q8_SLOT_S <- 300           # Q8: the collector's cron period (wrangler.toml); also HL_TCOV_SLOT_S
+# The words the weekly fetch writes in the `outcome` column of exchange_last_bar.parquet (#1239),
+# one per (market, interval) it was or was not asked for.
+HLQ_ASK_OUTCOMES <- c("answered", "empty", "failed", "not_asked")
+HLQ_Q8_SLOT_S <- 300          # Q8: the collector's cron period (wrangler.toml); also HL_TCOV_SLOT_S
 
 # -- Helpers ---------------------------------------------------------------------
 hl_q_abort <- function(msg, ...) {

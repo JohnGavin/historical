@@ -331,3 +331,35 @@
       [2] "2026-11-15/fundingHistory_at107_na.json"       
       [3] "2026-11-15/fundingHistory_at107_na_100000.json"
 
+# snapshot: the record of a small run, by market, interval and outcome
+
+    Code
+      print(rec, row.names = FALSE)
+    Output
+       instrument_type  coin interval is_delisted   outcome exchange_last
+                  perp   BTC       1d       FALSE  answered    2025-11-05
+                  perp MATIC       1d        TRUE not_asked          <NA>
+                  spot    @3       1d       FALSE  answered    2025-11-05
+                  perp   BTC       1h       FALSE not_asked          <NA>
+                  perp MATIC       1h        TRUE not_asked          <NA>
+                  spot    @3       1h       FALSE not_asked          <NA>
+                  perp   BTC      15m       FALSE not_asked          <NA>
+                  perp MATIC      15m        TRUE not_asked          <NA>
+                  spot    @3      15m       FALSE not_asked          <NA>
+                  perp   BTC       4h       FALSE not_asked          <NA>
+                  perp MATIC       4h        TRUE not_asked          <NA>
+                  spot    @3       4h       FALSE not_asked          <NA>
+                                    reason
+                                      <NA>
+       market outside this run's selection
+                                      <NA>
+        interval not requested in this run
+       market outside this run's selection
+        interval not requested in this run
+        interval not requested in this run
+       market outside this run's selection
+        interval not requested in this run
+        interval not requested in this run
+       market outside this run's selection
+        interval not requested in this run
+

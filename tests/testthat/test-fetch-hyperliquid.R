@@ -1760,3 +1760,143 @@ test_that("hl_write_idle_output writes spot_idle_failed=<N> (0 on a clean run) a
   expect_false(hl_write_idle_output(list(status = 3L), h))     # an early INDETERMINATE return has no count
   expect_false(file.exists(h))
 })
+
+# ── What the exchange itself answered: exchange_last_bar.parquet (#1239) ─────────────────────
+# No network: the mock post above. The record is one row per LISTED market and interval of the
+# four quality-checked grains, whatever the run fetched.
+
+.rec <- function(res, coin, itv, type = NULL) {
+  r <- res$exchange_last
+  r <- r[r$coin == coin & r$interval == itv & (if (is.null(type)) TRUE else r$instrument_type == type), ]
+  stopifnot(nrow(r) == 1L)
+  r
+}
+.fail_for <- function(coin, itvs = c("1d", "1h")) {
+  .mock_post(list(candleSnapshot = function(body) {
+    if (body$req$coin == coin && body$req$interval %in% itvs) hl_unavailable("HTTP 404") else .any_bars(body)
+  }))
+}
+
+test_that("the record has a row per listed market and interval of the four grains, whatever the run fetched", {
+  res <- .run(.mock_post(), withr::local_tempdir(), intervals = "1d", coins = c("@3", "BTC"), funding = FALSE)
+  rec <- res$exchange_last
+  expect_equal(names(rec), c("instrument_type", "dex", "coin", "interval", "is_delisted", "outcome",
+                             "exchange_last", "window_start", "asked_at", "reason"))
+  listed <- nrow(hl_enumerate_markets(.mock_post())$markets)
+  expect_equal(nrow(rec), listed * length(HL_EXCHANGE_LAST_INTERVALS))
+  expect_setequal(rec$interval, HL_EXCHANGE_LAST_INTERVALS)
+  expect_s3_class(rec$exchange_last, "POSIXct")
+  expect_false(anyDuplicated(rec[c("instrument_type", "coin", "interval")]) > 0L)
+  # asked: only the named markets at 1d; every other cell is not_asked, with its reason
+  asked <- rec[rec$outcome != "not_asked", ]
+  expect_setequal(paste(asked$coin, asked$interval), c("BTC 1d", "@3 1d"))
+  na <- rec[rec$outcome == "not_asked", ]
+  expect_match(na$reason[na$coin == "SOL" & na$interval == "1d"], "outside this run's selection")
+  expect_match(na$reason[na$coin == "BTC" & na$interval == "4h"], "interval not requested")
+  expect_true(all(is.na(na$exchange_last)))
+})
+
+test_that("a pair that failed is `failed`, never `empty`; a market's other interval is failed with it", {
+  res <- .run(.fail_for("@1", "1d"), withr::local_tempdir(), coins = c("@1", "BTC"), funding = FALSE)
+  expect_equal(res$status, 1L)
+  for (itv in c("1d", "1h")) {
+    r <- .rec(res, "@1", itv, "spot")
+    expect_equal(r$outcome, "failed", info = itv)
+    expect_match(r$reason, "HTTP 404", info = itv)
+    expect_true(is.na(r$exchange_last), info = itv)
+  }
+  expect_equal(.rec(res, "BTC", "1d")$outcome, "answered")
+  # the failure came at 1d: 1h was never fetched, yet its bars are not stored either
+  late <- .run(.fail_for("@1", "1h"), withr::local_tempdir(), coins = c("@1", "BTC"), funding = FALSE)
+  expect_equal(.rec(late, "@1", "1d", "spot")$outcome, "failed")
+  expect_equal(.rec(late, "@1", "1h", "spot")$outcome, "failed")
+  expect_false("empty" %in% late$exchange_last$outcome)
+})
+
+test_that("an empty reply of a zero-volume spot pair is `empty`; a listed answer carries the newest kept bar", {
+  empty_for <- function(coin) .mock_post(list(candleSnapshot = function(body) {
+    if (body$req$coin == coin) .empty else .any_bars(body)
+  }))
+  res <- .run(empty_for("@3"), withr::local_tempdir(), coins = c("@3", "BTC"), funding = FALSE)
+  expect_equal(.rec(res, "@3", "1d", "spot")$outcome, "empty")
+  expect_equal(.rec(res, "@3", "1h", "spot")$outcome, "empty")
+  d <- .rec(res, "BTC", "1d")
+  expect_equal(d$outcome, "answered")
+  kept <- Filter(function(r) r$T <= .fetch_ms, .candles)       # the in-progress bar is dropped
+  newest <- max(vapply(kept, function(r) r$t, numeric(1))) / 1000
+  expect_equal(as.numeric(d$exchange_last), newest)
+  expect_true(!is.na(d$asked_at) && !is.na(d$window_start))
+})
+
+test_that("an in-progress bar is not the exchange's last bar; a reply of only in-progress bars is answered with none", {
+  res <- .run(.mock_post(), withr::local_tempdir(), intervals = "1h", coins = "BTC", funding = FALSE)
+  starts <- vapply(.h1, function(r) r$t, numeric(1)) / 1000
+  h <- .rec(res, "BTC", "1h")
+  expect_equal(as.numeric(h$exchange_last), sort(starts)[length(starts) - 1L])
+  expect_lt(as.numeric(h$exchange_last), max(starts))
+  only_open <- list(.h1[[length(.h1)]])
+  one <- .run(.mock_post(list(candleSnapshot = function(body) only_open)), withr::local_tempdir(),
+              intervals = "1h", coins = "BTC", funding = FALSE)
+  r <- .rec(one, "BTC", "1h")
+  expect_equal(r$outcome, "answered")
+  expect_true(is.na(r$exchange_last))
+})
+
+test_that("the writer writes the record, replaces an older one, and leaves no temporary file", {
+  out <- withr::local_tempdir()
+  res <- .run(.mock_post(), out, intervals = "1d", coins = "BTC", funding = FALSE)
+  expect_true(hl_write_exchange_last(res, out))
+  path <- file.path(out, HL_EXCHANGE_LAST_FILE)
+  back <- as.data.frame(arrow::read_parquet(path))
+  expect_equal(nrow(back), nrow(res$exchange_last))
+  expect_equal(back$outcome, res$exchange_last$outcome)
+  expect_false(any(grepl("[.]tmp$", list.files(out))))
+  # a later run describes only itself: it replaces the file, it does not merge
+  second <- res
+  second$exchange_last <- res$exchange_last[res$exchange_last$coin == "SOL", ]
+  hl_write_exchange_last(second, out)
+  expect_equal(nrow(as.data.frame(arrow::read_parquet(path))), nrow(second$exchange_last))
+})
+
+test_that("the writer is a no-op on an early INDETERMINATE return, and a failed move removes its temporary file", {
+  out <- withr::local_tempdir()
+  expect_false(hl_write_exchange_last(list(status = 3L), out))
+  expect_equal(list.files(out, all.files = TRUE, no.. = TRUE), character())
+  res <- .run(.mock_post(), withr::local_tempdir(), intervals = "1d", coins = "BTC", funding = FALSE)
+  # planted fault: the target is a folder, so the rename cannot work
+  dir.create(file.path(out, HL_EXCHANGE_LAST_FILE))
+  expect_error(suppressWarnings(hl_write_exchange_last(res, out)), class = "hl_exchange_record_not_written")
+  expect_equal(list.files(out, all.files = TRUE, no.. = TRUE), HL_EXCHANGE_LAST_FILE)
+  # the temporary name never matches the *.parquet pattern the weekly staging step copies
+  expect_false(grepl("[.]parquet$", paste0(HL_EXCHANGE_LAST_FILE, ".tmp")))
+})
+
+test_that("the main function calls the writer; the fetcher's words and grains are the quality code's", {
+  body <- paste(deparse(body(.fetch_hyperliquid_main)), collapse = "\n")
+  expect_match(body, "hl_write_exchange_last\\(res, opt\\(\"out-dir\"", fixed = FALSE)
+  env <- new.env()
+  sys.source(here::here("R", "hl_quality.R"), envir = env)
+  sys.source(here::here("R", "hl_quality_report.R"), envir = env)
+  # every outcome word the fetcher can write: the literal first argument of each hl_ask() call
+  words <- character()
+  walk <- function(e) {
+    if (is.call(e)) {
+      if (identical(e[[1]], quote(hl_ask)) && length(e) >= 2L) {
+        expect_true(is.character(e[[2]]), info = deparse(e))      # never a computed word
+        words <<- c(words, e[[2]])
+      }
+      for (a in as.list(e)) if (!missing(a)) walk(a)
+    }
+  }
+  for (e in parse(here::here("scripts", "fetch_hyperliquid.R"), keep.source = FALSE)) walk(e)
+  expect_setequal(unique(words), env$HLQ_ASK_OUTCOMES)
+  expect_setequal(HL_EXCHANGE_LAST_INTERVALS, unique(env$HL_GATE_BARS$grain))
+})
+
+test_that("snapshot: the record of a small run, by market, interval and outcome", {
+  res <- .run(.mock_post(), withr::local_tempdir(), intervals = "1d", coins = c("@3", "BTC"), funding = FALSE)
+  rec <- res$exchange_last
+  rec <- rec[rec$coin %in% c("@3", "BTC", "MATIC"), c("instrument_type", "coin", "interval", "is_delisted",
+                                                       "outcome", "exchange_last", "reason")]
+  expect_snapshot(print(rec, row.names = FALSE))
+})

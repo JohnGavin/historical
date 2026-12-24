@@ -204,6 +204,13 @@ HL_INTERVALS <- c("1d" = 86400000, "1h" = 3600000, "15m" = 900000,
 # Intervals fetched when --intervals is absent: 15m, 4h, 5m and 1m are opt-in
 # (behaviour of a plain run is unchanged).
 HL_DEFAULT_INTERVALS <- c("1d", "1h")
+# What the exchange itself answered, kept for the quality report (#1239): one small file in
+# --out-dir with one row per listed market and per interval of the eight quality-checked bar
+# tables. These four intervals are the grains of HL_GATE_BARS (R/hl_quality_report.R); this
+# script sources nothing, so a test pins the two lists together. The outcome words
+# (HLQ_ASK_OUTCOMES, R/hl_quality.R) are written only through hl_ask(), with a literal word.
+HL_EXCHANGE_LAST_FILE <- "exchange_last_bar.parquet"
+HL_EXCHANGE_LAST_INTERVALS <- c("1d", "1h", "15m", "4h")
 # Output-file suffix per interval (hl_bars_path). The historical "daily" and
 # "hourly" names are kept so existing files and consumers do not move.
 HL_BAR_FILE_SUFFIX <- c("1d" = "daily", "1h" = "hourly", "15m" = "15m",
@@ -1180,6 +1187,62 @@ hl_fmt_hms <- function(s) {
   sprintf("%d:%02d:%02d", s %/% 3600, (s %% 3600) %/% 60, s %% 60)
 }
 
+# ── What the exchange answered (#1239) ──────────────────────────────
+# One ask of one market and interval. `outcome` is a literal word at every call site (a test reads
+# them from this file and compares them with HLQ_ASK_OUTCOMES): answered (a reply with bars),
+# empty (a reply with none), failed (the request or the market's fetch failed), not_asked.
+# `exchange_last`, `window_start`, `asked_at`: seconds since the epoch (or NA).
+hl_ask <- function(outcome, exchange_last = NA_real_, window_start = NA_real_,
+                   asked_at = NA_real_, reason = NA_character_) {
+  list(outcome = outcome, exchange_last = as.numeric(exchange_last),
+       window_start = as.numeric(window_start), asked_at = as.numeric(asked_at),
+       reason = as.character(reason))
+}
+
+# The ask a reply makes: `n_raw` bars came back, `bars` is the parsed frame of the bars kept (the
+# in-progress bar(s) dropped, as for the stored table), so the exchange's last bar is the newest
+# KEPT bar. A reply whose bars are all in progress is answered with no last bar.
+hl_ask_from_reply <- function(n_raw, bars, interval, start_ms, asked_at) {
+  ws <- start_ms / 1000
+  if (n_raw == 0L) return(hl_ask("empty", window_start = ws, asked_at = asked_at))
+  if (nrow(bars) == 0L) return(hl_ask("answered", window_start = ws, asked_at = asked_at))
+  last <- if (interval == "1d") max(as.numeric(bars$date)) * 86400 else max(as.numeric(bars$time))
+  hl_ask("answered", exchange_last = last, window_start = ws, asked_at = asked_at)
+}
+
+# The record: one row per LISTED market (the full list, before --coins / --dexes / --perp /
+# --spot / --max-markets) and per interval of HL_EXCHANGE_LAST_INTERVALS. `asks`: named list by
+# "dex:coin" of named lists by interval of hl_ask(); a cell with no ask is `not_asked`, with the
+# reason (outside this run's selection, resumed, interval not requested, or not attempted).
+hl_build_exchange_last <- function(markets, asks, intervals, selected, done) {
+  keys <- paste0(markets$dex, ":", markets$coin)
+  grid <- expand.grid(i = seq_len(nrow(markets)), interval = HL_EXCHANGE_LAST_INTERVALS,
+                      stringsAsFactors = FALSE)
+  cells <- lapply(seq_len(nrow(grid)), function(g) {
+    key <- keys[grid$i[g]]
+    itv <- grid$interval[g]
+    a <- asks[[key]][[itv]]
+    if (!is.null(a)) return(a)
+    why <- if (!key %in% selected) "market outside this run's selection" else
+      if (key %in% done) "skipped: already done in an earlier run (resume)" else
+      if (!itv %in% intervals) "interval not requested in this run" else
+      "not attempted in this run"
+    hl_ask("not_asked", reason = why)
+  })
+  num <- function(f) vapply(cells, function(a) as.numeric(a[[f]]), numeric(1))
+  posix <- function(f) as.POSIXct(num(f), origin = "1970-01-01", tz = "UTC")
+  data.frame(instrument_type = as.character(markets$instrument_type[grid$i]),
+             dex = as.character(markets$dex[grid$i]),
+             coin = as.character(markets$coin[grid$i]),
+             interval = grid$interval,
+             is_delisted = as.logical(markets$is_delisted[grid$i]),
+             outcome = vapply(cells, function(a) as.character(a$outcome), character(1)),
+             exchange_last = posix("exchange_last"), window_start = posix("window_start"),
+             asked_at = posix("asked_at"),
+             reason = vapply(cells, function(a) as.character(a$reason), character(1)),
+             stringsAsFactors = FALSE)
+}
+
 # Returns list(status, failed, n_markets, n_done, n_skipped, n_failed,
 # n_not_attempted, n_in_progress_dropped, out_of_scope, ...).
 # Status 3 (INDETERMINATE) is raised for: an unreachable / empty market list,
@@ -1235,6 +1298,7 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
   enum <- tryCatch(hl_enumerate_markets(post_fn), error = function(e) e)
   if (inherits(enum, "error")) return(indeterminate(conditionMessage(enum)))
   markets <- enum$markets
+  markets_all <- enum$markets      # the full list, for the exchange_last record (#1239)
   if (!spot) markets <- markets[markets$instrument_type == "perp", ]
   if (!perp) markets <- markets[markets$instrument_type == "spot", ]
   markets <- hl_filter_dexes(markets, dexes)
@@ -1311,6 +1375,7 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
   aborted_offline <- FALSE
   idle_spot_failed <- list()
   attempted <- character()
+  asks <- list()                   # by "dex:coin", then interval: what the exchange answered (#1239)
   for (j in seq_along(todo)) {
     i <- todo[j]
     dex <- markets$dex[i]; coin <- markets$coin[i]
@@ -1318,10 +1383,11 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
     cls <- markets$market_class[i]
     key <- mk_keys[i]
     r <- tryCatch({
-      out <- list(bars = list(), n_dropped = 0L, cap = "none", no_bars = FALSE)
+      out <- list(bars = list(), n_dropped = 0L, cap = "none", no_bars = FALSE, asks = list())
       # Daily bars FIRST: a delisted market's funding end time comes from them.
       for (itv in intervals[order(intervals != "1d")]) {
         c_start <- if (itype == "spot") spot_start_ms(coin, itv) else start_ms
+        asked_at <- as.numeric(Sys.time())
         c_raw <- hl_fetch_candles(coin, c_start, end_ms, post_fn,
                                   interval = itv, clamp = !delisted)
         if (length(c_raw) == 0L && !delisted) {
@@ -1340,6 +1406,7 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
                  pair_name = markets$pair_name[i],
                  base_token = markets$base_token[i],
                  quote_token = markets$quote_token[i])
+        out$asks[[itv]] <- hl_ask_from_reply(length(c_raw), out$bars[[itv]], itv, c_start, asked_at)
       }
       if (funding && itype == "perp") {
         daily <- out$bars[["1d"]]
@@ -1372,6 +1439,12 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
     }
     attempted <- c(attempted, key)
     if (inherits(r, "error")) {
+      # Its bars were not kept, so whatever the exchange said about any interval does not
+      # describe the stored table: every requested interval is `failed` (#1239).
+      asks[[key]] <- stats::setNames(
+        lapply(intervals, function(itv) hl_ask("failed", asked_at = as.numeric(Sys.time()),
+                                               reason = conditionMessage(r))),
+        intervals)
       rl <- inherits(r, "hl_rate_limited")
       entry <- list(reason = conditionMessage(r),
                     unavailable = inherits(r, "hl_source_unavailable"),
@@ -1395,6 +1468,7 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
       }
     } else {
       n_rl_streak <- 0L
+      asks[[key]] <- r$asks
       for (itv in names(r$bars)) {
         buf$bars[[paste(itype, itv)]][[key]] <- r$bars[[itv]]
       }
@@ -1549,7 +1623,8 @@ hl_run <- function(post_fn = hl_post, out_dir = "data/dist",
        n_spot_no_bars = n_spot_no_bars,
        n_spot_idle_failed = n_spot_idle_failed, spot_idle_failed = spot_idle_df,
        n_premium_nan = n_premium_nan, n_funding_capped = n_capped, n_funding_no_traded_bar = n_no_traded,
-       funding_cap = funding_cap)
+       funding_cap = funding_cap,
+       exchange_last = hl_build_exchange_last(markets_all, asks, intervals, mk_keys, done_keys))
 }
 
 # Append `spot_idle_failed=<N>` to the GitHub Actions output file `path` (the value of
@@ -1563,6 +1638,31 @@ hl_write_idle_output <- function(res, path) {
     return(invisible(FALSE))
   }
   cat(sprintf("spot_idle_failed=%d\n", as.integer(n)), file = path, append = TRUE)
+  invisible(TRUE)
+}
+
+# Write the record of what the exchange answered (#1239) to `out_dir`/exchange_last_bar.parquet,
+# replacing any earlier one: each call describes only its own run (an interval it did not request
+# is `not_asked`). A no-op when `res` carries no record (an early INDETERMINATE return). The
+# temporary file sits beside the target with a non-.parquet suffix, so the weekly staging step,
+# which copies *.parquet, can never pick it up; it is renamed before this returns, and on any
+# failure it is removed and this aborts (a half-written record must not be published).
+# Returns TRUE when the file was written.
+hl_write_exchange_last <- function(res, out_dir) {
+  rec <- res$exchange_last
+  if (!is.data.frame(rec)) return(invisible(FALSE))
+  dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+  path <- file.path(out_dir, HL_EXCHANGE_LAST_FILE)
+  tmp <- paste0(path, ".tmp")
+  ok <- FALSE
+  on.exit(if (!ok) unlink(tmp), add = TRUE)
+  arrow::write_parquet(rec, tmp)
+  if (!isTRUE(file.rename(tmp, path))) {
+    cli::cli_abort(c("x" = "could not move the exchange record into {.file {path}}",
+                     "i" = "no copy fallback: a half-copied file would be published"),
+                   class = "hl_exchange_record_not_written")
+  }
+  ok <- TRUE
   invisible(TRUE)
 }
 
@@ -1611,6 +1711,7 @@ hl_write_idle_output <- function(res, path) {
                 max_markets = if (is.na(mm)) NULL else as.integer(mm))
   code <- hl_exit_report(res)
   hl_write_idle_output(res, Sys.getenv("GITHUB_OUTPUT", ""))
+  hl_write_exchange_last(res, opt("out-dir", "data/dist"))
   if (code != 0L) quit(save = "no", status = code)
   invisible(TRUE)
 }
