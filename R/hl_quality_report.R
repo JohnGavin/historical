@@ -80,10 +80,11 @@ hlq_markets_of <- function(d) unique(as.character(d$coin[!is.na(d$coin)]))
 #
 # One decision per pair, the first rule that matches (the status `shown` is set here, not in the
 # check, because hl_q_result() allows PASS, FAIL and INDETERMINATE only):
-#   1 our newest bar opens after now               FAIL
+#   1 our newest bar opens after now               FAIL           future
 #   2 no usable record                             INDETERMINATE  not_asked
-#   3 delisted (table flag or the record's)        shown          retired
-#   4 not in the exchange's list                   shown          retired
+#   3 delisted (table flag, or the record's row when fresh)   shown   retired
+#   4 not in the exchange's list (a record whose newest row is older than the limit, or
+#     timeless, retires nothing: INDETERMINATE not_asked)      shown   retired
 #   5 no row for (pair, grain), row older than HLQ_EXCHANGE_ASKED_MAX_HOURS, outcome failed or
 #     not_asked, an unknown outcome word, or answered with no bar   INDETERMINATE  not_asked
 #   6 answered, exchange last bar E, ours L: E > L FAIL behind; E == L PASS quiet (age above
@@ -109,6 +110,10 @@ hl_qr_apply_exchange <- function(rows, flags, exchange, grain, now, is_spot = FA
                                  if (grain == "1d") "%Y-%m-%d" else "%Y-%m-%d %H:%M", tz = "UTC")
   as_day <- function(sec) format(as.POSIXct(sec, origin = "1970-01-01", tz = "UTC"), "%Y-%m-%d", tz = "UTC")
   fresh <- function(r) !is.na(r$asked_at) && now_s - as.numeric(r$asked_at) <= max_s
+  # A record row older than the limit, or with no time, cannot retire a pair; the record as a whole
+  # is as old as its newest row (rule 4 has no row of its own to judge).
+  row_fresh <- if (usable) !is.na(rt$asked_at) & now_s - as.numeric(rt$asked_at) <= max_s else logical(0)
+  rec_fresh <- any(row_fresh)
   row_of <- function(m, itv) rt[rt$coin %in% m & rt$interval %in% itv, , drop = FALSE]
   res <- function(status, cls, reason) list(status = status, cls = cls, reason = reason)
   not_asked <- function(reason) res("INDETERMINATE", "not_asked", reason)
@@ -124,14 +129,18 @@ hl_qr_apply_exchange <- function(rows, flags, exchange, grain, now, is_spot = FA
     m <- rows$market[i]
     L <- as.numeric(rows$last_bar[i])
     day <- as_day(L)
-    if (isTRUE(rows$age_days[i] < 0)) return(res("FAIL", NA_character_, rows$reason[i]))        # 1
+    if (isTRUE(rows$age_days[i] < 0)) return(res("FAIL", "future", rows$reason[i]))             # 1
     if (!usable) return(not_asked(why))                                                         # 2
     flag <- if (is.null(fl)) NA else fl$is_delisted[match(m, fl$market)]
-    rec_del <- any(rt$is_delisted[rt$coin %in% m] %in% TRUE)
+    rec_del <- any(rt$is_delisted[rt$coin %in% m & row_fresh] %in% TRUE)
     if (isTRUE(flag) || rec_del) {                                                              # 3
       return(res("shown", "retired", paste0("retired: delisted; last bar ", day)))
     }
     if (!m %in% rt$coin) {                                                                      # 4
+      if (!rec_fresh) {
+        return(not_asked(sprintf("the record is older than %s hours or has no time",
+                                 HLQ_EXCHANGE_ASKED_MAX_HOURS)))
+      }
       return(res("shown", "retired", paste0("retired: not in the exchange's list; last bar ", day)))
     }
     r <- row_of(m, grain)                                                                       # 5
@@ -186,7 +195,7 @@ hl_qr_apply_exchange <- function(rows, flags, exchange, grain, now, is_spot = FA
     rows$status[i] <- d$status
     rows$n_problem[i] <- as.integer(d$status == "FAIL")
     rows$detail_class[i] <- d$cls
-    if (!(d$status == "FAIL" && is.na(d$cls))) rows$reason[i] <- d$reason
+    rows$reason[i] <- d$reason
   }
 
   # A pair the exchange answered with bars that this table lacks entirely: a FAIL row.

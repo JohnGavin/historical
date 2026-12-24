@@ -123,6 +123,19 @@
 #                               (dex, coin, field, fetched_at): a change shows as a new
 #                               value at a later fetched_at. History before the first
 #                               fetch is unknown and is never filled in.
+#   exchange_last_bar.parquet   what the exchange itself answered (#1239), for quality check Q9P:
+#                               one row per LISTED market (the full list, before --coins / --dexes /
+#                               --perp / --spot / --max-markets) and per interval of
+#                               HL_EXCHANGE_LAST_INTERVALS. Columns: instrument_type, dex, coin,
+#                               interval, is_delisted, outcome, exchange_last (the newest KEPT bar's
+#                               open, in-progress bars dropped), window_start, asked_at, reason.
+#                               `outcome` is one word of HLQ_ASK_OUTCOMES in R/hl_quality.R, the one
+#                               home of the list. Each run REPLACES the file (it describes only that
+#                               run, never merged with an earlier one). A cell this run did not ask for
+#                               is `not_asked`, with its reason: outside the run's selection, a market
+#                               done in an earlier run (--resume), an interval not requested, or not
+#                               attempted (the run stopped on rate limiting or being offline first).
+#                               Q9P treats `not_asked` as INDETERMINATE, never PASS.
 # The deployer-wallet fields of perpDexs are neither read nor persisted.
 # This script publishes nothing. The tables are published to the public Hugging Face
 # dataset (hyperliquid/<table>.parquet) by .github/workflows/hl-weekly.yml, which runs

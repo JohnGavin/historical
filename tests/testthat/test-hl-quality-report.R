@@ -291,6 +291,35 @@ test_that("a pair that is delisted or not listed is shown as retired, whatever i
   expect_equal(hl_qr_rows_verdict(r)$status, "PASS")
 })
 
+test_that("an old record cannot retire a pair on its own; a fresh one still does (#1239)", {
+  g <- "1d"; l <- .pnow - 3 * 86400; old <- .pnow - 25 * 3600
+  # (a) every row of the record is older than the limit: the absent pair is not retired
+  ra <- .apply(.age(g, c(M = l, NEWER = l)), .ex(.erow("M", g, last = l, asked = old)), g)
+  expect_equal(ra$status, c("INDETERMINATE", "INDETERMINATE"))
+  expect_equal(ra$detail_class, c("not_asked", "not_asked"))
+  expect_match(ra$reason[ra$market == "NEWER"], "older than 24 hours")
+  expect_equal(hl_qr_rows_verdict(ra)$status, "INDETERMINATE")
+  # (b) a stale record row that says delisted does not retire; the table's own flag still does
+  rb <- .apply(.age(g, c(M = l)), .ex(.erow("M", g, last = l, delisted = TRUE, asked = old)), g)
+  expect_equal(c(rb$status, rb$detail_class), c("INDETERMINATE", "not_asked"))
+  fl <- list(data = data.frame(market = "M", is_delisted = TRUE, pair_name = "M",
+                               stringsAsFactors = FALSE), why = NULL)
+  rb2 <- .apply(.age(g, c(M = l)), .ex(.erow("M", g, last = l, delisted = TRUE, asked = old)), g, flags = fl)
+  expect_equal(c(rb2$status, rb2$detail_class), c("shown", "retired"))
+  # a record row with no time cannot retire either
+  rn <- .apply(.age(g, c(M = l)), .ex(.erow("M", g, last = l, delisted = TRUE, asked = .utc(NA_real_))), g)
+  expect_equal(rn$status, "INDETERMINATE")
+  # (c) a fresh record still retires an absent pair, and a fresh delisted row
+  rc <- .apply(.age(g, c(M = l, GONE = l, DEL = l)),
+               .ex(.erow("M", g, last = l), .erow("DEL", g, last = l, delisted = TRUE)), g)
+  expect_equal(stats::setNames(rc$status, rc$market), c(DEL = "shown", GONE = "shown", M = "PASS"))
+  expect_equal(stats::setNames(rc$detail_class, rc$market), c(DEL = "retired", GONE = "retired", M = "current"))
+  # the age of the record as a whole is its newest row: one fresh row keeps the others' absence decisive
+  rm <- .apply(.age(g, c(M = l, GONE = l)),
+               .ex(.erow("M", g, last = l), .erow("OTHER", g, last = l, asked = old)), g)
+  expect_equal(stats::setNames(rm$status, rm$market), c(GONE = "shown", M = "PASS"))
+})
+
 test_that("a pair whose last bar is newer than the exchange's reply is INDETERMINATE undecided, not PASS", {
   g <- "1h"; l <- .pnow - 3600
   r <- .apply(.age(g, c(M = l)), .ex(.erow("M", g, last = l - 3600)), g)
@@ -345,12 +374,12 @@ test_that("a pair the exchange answered for, that the table lacks, is a FAIL row
   expect_false("SPOT" %in% r$market)
 })
 
-test_that("a last bar after now stays FAIL under every record, without a class", {
+test_that("a last bar after now stays FAIL under every record, with the class `future`", {
   rows <- hl_q9_pair_age(.pbars("1h", .pnow + 86400), "1h", .pnow)$per_market
   for (ex in list(NULL, .ex(.erow("M", "1h", last = .pnow + 86400)))) {
     r <- .apply(rows, ex, "1h")
     expect_equal(r$status, "FAIL")
-    expect_true(is.na(r$detail_class))
+    expect_equal(r$detail_class, "future")
     expect_match(r$reason, "after now")
   }
 })

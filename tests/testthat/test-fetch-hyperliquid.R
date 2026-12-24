@@ -1842,6 +1842,33 @@ test_that("an in-progress bar is not the exchange's last bar; a reply of only in
   expect_true(is.na(r$exchange_last))
 })
 
+test_that("hl_build_exchange_last: a market done in an earlier run is `skipped ... (resume)`, one not reached is `not attempted`", {
+  mk <- data.frame(instrument_type = "perp", dex = "", coin = c("DONE", "NEXT", "OUT", "ASKED"),
+                   is_delisted = FALSE, stringsAsFactors = FALSE)
+  keys <- paste0(mk$dex, ":", mk$coin)
+  asks <- list(":ASKED" = list("1d" = hl_ask("answered", exchange_last = 86400, asked_at = 90000),
+                               "1h" = hl_ask("answered", exchange_last = 86400, asked_at = 90000)))
+  cell <- function(rec, coin, itv) rec[rec$coin == coin & rec$interval == itv, ]
+  # DONE and NEXT are selected; DONE was finished earlier (--resume); NEXT was never reached (a stop)
+  rec <- hl_build_exchange_last(mk, asks, c("1d", "1h"), selected = keys[c(1, 2, 4)], done = keys[1])
+  for (itv in HL_EXCHANGE_LAST_INTERVALS) {
+    expect_equal(cell(rec, "DONE", itv)$outcome, "not_asked", info = itv)
+    expect_equal(cell(rec, "NEXT", itv)$outcome, "not_asked", info = itv)
+  }
+  expect_equal(cell(rec, "DONE", "1d")$reason, "skipped: already done in an earlier run (resume)")
+  expect_equal(cell(rec, "NEXT", "1d")$reason, "not attempted in this run")
+  expect_equal(cell(rec, "OUT", "1d")$reason, "market outside this run's selection")
+  expect_equal(cell(rec, "ASKED", "1d")$outcome, "answered")
+  expect_equal(cell(rec, "DONE", "1h")$reason, "skipped: already done in an earlier run (resume)")
+  # an interval the run did not request outranks "not attempted"
+  rec2 <- hl_build_exchange_last(mk, asks, "1d", selected = keys[c(1, 2, 4)], done = keys[1])
+  expect_equal(cell(rec2, "NEXT", "1h")$reason, "interval not requested in this run")
+  expect_equal(cell(rec2, "NEXT", "1d")$reason, "not attempted in this run")
+  # without the done-keys the resumed market is merely "not attempted": the reason follows the keys
+  rec3 <- hl_build_exchange_last(mk, asks, c("1d", "1h"), selected = keys[c(1, 2, 4)], done = character())
+  expect_equal(cell(rec3, "DONE", "1d")$reason, "not attempted in this run")
+})
+
 test_that("the writer writes the record, replaces an older one, and leaves no temporary file", {
   out <- withr::local_tempdir()
   res <- .run(.mock_post(), out, intervals = "1d", coins = "BTC", funding = FALSE)

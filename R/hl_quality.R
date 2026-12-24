@@ -41,7 +41,8 @@ HLQ_ASK_OUTCOMES <- c("answered", "empty", "failed", "not_asked")
 # report against an old data/dist folder must not judge today's tables with an old record.
 HLQ_EXCHANGE_ASKED_MAX_HOURS <- 24
 # The machine word of a Q9P row (the results file's `detail_class`); the page never parses prose.
-HLQ_Q9P_CLASSES <- c("current", "quiet", "behind", "retired", "not_asked", "undecided", "lost")
+HLQ_Q9P_CLASSES <- c("current", "quiet", "behind", "retired", "not_asked", "undecided", "lost",
+                     "future")
 HLQ_Q8_SLOT_S <- 300          # Q8: the collector's cron period (wrangler.toml); also HL_TCOV_SLOT_S
 
 # -- Helpers ---------------------------------------------------------------------
