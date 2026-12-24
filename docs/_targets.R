@@ -287,6 +287,9 @@ source(here::here("R/plan_strategy_verdict.R"))
 source(here::here("R/plan_cmr_cost_sensitivity.R"))
 # #1105 part B: cost-of-beta table of the Hyperliquid markets (reported, no strategy).
 source(here::here("R/plan_hl_cost_of_beta.R"))
+# #870, #1111: our own market vocabulary and the Hyperliquid perpetual mapping (slice 1).
+# Reads hl_cob_hf_rev from the plan above; nothing there reads a target of this plan.
+source(here::here("R/plan_market_taxonomy.R"))
 
 # Combine: strategy_names FIRST, then partitions, strategies, portfolio, ETF replication, leaderboard, QA
 c(plan_strategy_names(),
@@ -319,6 +322,7 @@ c(plan_strategy_names(),
   plan_strategy_verdict(),
   plan_cmr_cost_sensitivity(),
   plan_hl_cost_of_beta(),
+  plan_market_taxonomy(),
   plan_leverage(),
   plan_falsification(),
   plan_falsification_vignette(),

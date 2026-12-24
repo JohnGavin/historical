@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-24 (our own market vocabulary and the Hyperliquid perpetual mapping, slice 1, Refs #870, #1111)
+
+### Completed
+- New committed files under `data/market_taxonomy/`: `vocab.csv` (every column's definition and every allowed value, written once), `venues.csv`, and `map_hyperliquid.csv` (rule rows that turn what the Hyperliquid table says into `asset_class`, `asset_subclass` and `instrument_type`, in the weekly job's order of precedence).
+- New `R/market_taxonomy.R`: `mt_apply()` aborts on a source value no mapping row covers; `mt_coverage()` answers PASS, FAIL or INDETERMINATE (a live market with class `unspecified` is a FAIL, one never read is INDETERMINATE); `mt_legacy_hl_class()` reads the new words back as the class word the job publishes today.
+- Funds are classed by what they hold, by a rule on the description text, written from a new fixture of our own published fund rows (`tests/testthat/fixtures/hyperliquid/perp_markets_funds.csv`, made by `data-raw/make_perp_markets_funds_fixture.R`, pinned to a named dataset commit). A leveraged or inverse fund is subclass `leveraged_fund`; a mixed fund such as `xyz:URNM` is class `unspecified`.
+- New plan `R/plan_market_taxonomy.R` in `docs/_targets.R`: three file targets, `mt_hl_markets`, `mt_coverage_hl` and the gate `qa_mt_legacy_agrees`. Nothing in the cost-of-beta chain reads them.
+- New tests, including one that sources the weekly job and requires the mapping to agree with its constants, its class map and its output on fixtures.
+
+### Known Limitations
+- No page, scheduled job or published file changes. The new targets have not been built (a worktree has no store); `mt_coverage_hl` is expected to be FAIL from the first build, listing `xyz:URNM`, which is the check working.
+- Until slice 2, the Hyperliquid class rules have two homes (the job's constants and the mapping file); the agreement tests hold them together.
+
 ## 2026-12-24 (add haven to the environment; drop a stale allow-list row, Refs #1233)
 
 ### Completed
