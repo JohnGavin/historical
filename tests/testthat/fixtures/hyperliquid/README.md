@@ -1,0 +1,3 @@
+# Hyperliquid test fixtures
+
+- `perp_markets_funds.csv`: the rows of our own public `hyperliquid/perp_markets.parquet` (dataset `JohnGavin/finance-data`, pinned to dataset commit `f3489522622d6bd40839203745cfbe725d74c1ab`) whose page category is `etf`; columns `coin`, `category`, `definition`, `asset_class`, `class_source`, `is_delisted`; sorted by `coin`. Written by `Rscript data-raw/make_perp_markets_funds_fixture.R` from the repository root (never edited by hand). Read by `tests/testthat/test-market-taxonomy.R` and `tests/testthat/test-market-taxonomy-agreement.R`, and the holdings rows of `data/market_taxonomy/map_hyperliquid.csv` are written from its `definition` text.
