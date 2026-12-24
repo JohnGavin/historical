@@ -1,0 +1,346 @@
+testthat::local_edition(3)
+source(here::here("R", "market_taxonomy.R"))
+
+# R/market_taxonomy.R and data/market_taxonomy/*.csv (#870, #1111), slice 1. NO network and
+# no job: the published table is a committed fixture (tests/testthat/fixtures/hyperliquid/
+# perp_markets_funds.csv, see its README) or a few hand-built rows. Agreement with the weekly
+# job's own constants and output is in test-market-taxonomy-agreement.R.
+
+.dir <- here::here("data", "market_taxonomy")
+.vocab_p <- file.path(.dir, "vocab.csv")
+.venues_p <- file.path(.dir, "venues.csv")
+.map_p <- file.path(.dir, "map_hyperliquid.csv")
+.vocab <- mt_read_vocab(.vocab_p, .venues_p)
+.map <- mt_read_map(.map_p, .vocab)
+.funds <- utils::read.csv(here::here("tests", "testthat", "fixtures", "hyperliquid",
+                                     "perp_markets_funds.csv"),
+                          colClasses = "character", na.strings = "")
+.funds$is_delisted <- .funds$is_delisted == "TRUE"
+.funds$dex <- sub(":.*$", "", .funds$coin)
+
+# A temporary copy of a committed file with its lines changed by `fn`.
+.edit <- function(path, fn) {
+  p <- withr::local_tempfile(fileext = ".csv", .local_envir = parent.frame())
+  writeLines(fn(readLines(path, encoding = "UTF-8")), p)
+  p
+}
+# A temporary mapping file: the committed header, then `rows`.
+.map_with <- function(rows) {
+  p <- withr::local_tempfile(fileext = ".csv", .local_envir = parent.frame())
+  writeLines(c(readLines(.map_p, n = 1L), rows), p)
+  p
+}
+# A published-table row (the columns mt_source_hyperliquid reads).
+.pub <- function(coin, category = NA_character_, definition = NA_character_,
+                 asset_class = "unclassified", class_source = NA_character_,
+                 is_delisted = FALSE) {
+  data.frame(dex = ifelse(grepl(":", coin, fixed = TRUE), sub(":.*$", "", coin), ""),
+             coin = coin, category = category, definition = definition,
+             asset_class = asset_class, class_source = class_source,
+             is_delisted = is_delisted, stringsAsFactors = FALSE)
+}
+.apply_pub <- function(pub, map = .map) {
+  mt_apply(mt_source_hyperliquid(pub, .vocab), map, .vocab)
+}
+.cls <- function(m) stats::setNames(paste(m$asset_class, m$asset_subclass, sep = "/"),
+                                    m$venue_market_id)
+
+test_that("the committed files parse: columns, words, pairs, venue, and a precedence per field", {
+  expect_named(.vocab, c("values", "pairs", "words", "definitions", "venues"))
+  expect_equal(unname(.vocab$words[c("no_statement", "not_read", "hl_core_segment")]),
+               c("unspecified", "not_read", "core"))
+  expect_equal(.vocab$venues$venue, "hyperliquid")
+  # every output column has a definition, written once
+  expect_true(all(MT_OUT_COLS %in% .vocab$definitions$column))
+  expect_false(anyDuplicated(.vocab$definitions$column) > 0L)
+  pr <- paste(.vocab$pairs$asset_class, .vocab$pairs$asset_subclass)
+  expect_true("equity single_stock" %in% pr)
+  expect_true("commodity leveraged_fund" %in% pr)   # leveraged wherever a fund is allowed
+  expect_true("unspecified fund" %in% pr)           # a fund no rule decides
+  expect_true("volatility unspecified" %in% pr)     # the no-statement subclass pairs with any class
+  expect_false("equity yield" %in% pr)
+  expect_s3_class(.map, "data.frame")
+  expect_type(.map$precedence, "integer")
+  expect_equal(length(unique(.map$precedence)), length(unique(.map$match_field)))
+  expect_true(all(.map$match_field %in% MT_MATCH_FIELDS))
+})
+
+test_that("a malformed vocabulary aborts: duplicate row, parent not a class, missing word", {
+  dup <- .edit(.vocab_p, function(l) c(l, l[grepl("\"perpetual\"", l)]))
+  expect_snapshot(error = TRUE, mt_read_vocab(dup, .venues_p))
+  bad_parent <- .edit(.vocab_p, function(l) sub("\"single_stock\",\"equity\"",
+                                                "\"single_stock\",\"equities\"", l, fixed = TRUE))
+  expect_snapshot(error = TRUE, mt_read_vocab(bad_parent, .venues_p))
+  no_word <- .edit(.vocab_p, function(l) l[!grepl("^\"word\",\"not_read\"", l)])
+  expect_snapshot(error = TRUE, mt_read_vocab(no_word, .venues_p))
+  no_def <- .edit(.vocab_p, function(l) sub("\"A token designed to hold the value of a currency.\"",
+                                            "\"\"", l, fixed = TRUE))
+  expect_error(mt_read_vocab(no_def, .venues_p), "definition", class = "mt_vocab_malformed")
+  bad_kind <- .edit(.venues_p, function(l) sub("\"exchange\"", "\"bazaar\"", l, fixed = TRUE))
+  expect_error(mt_read_vocab(.vocab_p, bad_kind), "bazaar", class = "mt_vocab_malformed")
+  expect_error(mt_read_vocab(file.path(tempdir(), "no-such-vocab.csv"), .venues_p),
+               class = "mt_file_missing")
+  # Green: the untouched files are fine
+  expect_no_error(mt_read_vocab(.vocab_p, .venues_p))
+})
+
+test_that("a malformed mapping aborts; the allowed class and subclass pairs are accepted", {
+  ok <- "\"annotation_category\",\"weather\",\"\",\"5\",\"%s\",\"%s\",\"\",\"a test row\""
+  row <- function(cls, sub) sprintf(ok, cls, sub)
+  expect_snapshot(error = TRUE, mt_read_map(.map_with(row("stock", "")), .vocab))
+  expect_snapshot(error = TRUE, mt_read_map(.map_with(row("equity", "yield")), .vocab))
+  expect_error(mt_read_map(.map_with(row("", "wizard")), .vocab), "subclass",
+               class = "mt_map_malformed")
+  expect_error(mt_read_map(.map_with("\"definition_regex\",\"(\",\"\",\"2\",\"equity\",\"\",\"\",\"x\""),
+                           .vocab), "regular expression", class = "mt_map_malformed")
+  expect_error(mt_read_map(.map_with(c(row("equity", ""), row("crypto", ""))), .vocab),
+               "same", class = "mt_map_malformed")
+  expect_error(mt_read_map(.map_with("\"annotation_category\",\"weather\",\"\",\"5\",\"equity\",\"\",\"\",\"\""),
+                           .vocab), "source_note", class = "mt_map_malformed")
+  expect_error(mt_read_map(.map_with("\"zodiac\",\"x\",\"\",\"5\",\"equity\",\"\",\"\",\"a test row\""),
+                           .vocab), "unknown match_field", class = "mt_map_malformed")
+  # two fields on one precedence cannot be ordered
+  two <- c("\"segment\",\"abc\",\"\",\"4\",\"crypto\",\"\",\"\",\"a test row\"",
+           "\"annotation_category\",\"weather\",\"\",\"4\",\"equity\",\"\",\"\",\"a test row\"")
+  expect_error(mt_read_map(.map_with(two), .vocab), "precedence", class = "mt_map_malformed")
+  # Green: these pairs are allowed
+  expect_no_error(mt_read_map(.map_with(row("commodity", "leveraged_fund")), .vocab))
+  expect_no_error(mt_read_map(.map_with(row("unspecified", "fund")), .vocab))
+  expect_no_error(mt_read_map(.map_with(row("equity", "single_stock")), .vocab))
+})
+
+test_that("the published class_source has four defined shapes; any other aborts", {
+  src <- mt_source_hyperliquid(rbind(
+    .pub("BTC", class_source = "mapping: MANUAL: no source"),
+    .pub("xyz:A", category = "stock", class_source = "page: https://example.org"),
+    .pub("io:B", class_source = "annotation: stocks"),
+    .pub("xyz:C")), .vocab)
+  expect_equal(src$venue_segment, c("core", "xyz", "io", "xyz"))
+  expect_equal(src$annotation_category, c(NA, NA, "stocks", NA))
+  expect_equal(src$market_class, c("main_perp", rep("builder_perp", 3)))
+  expect_equal(src$listing_status, rep("live", 4))
+  expect_snapshot(error = TRUE,
+                  mt_source_hyperliquid(.pub("xyz:D", class_source = "guess: x"), .vocab))
+  expect_error(mt_source_hyperliquid(.pub("xyz:D", class_source = "annotation: "), .vocab),
+               class = "mt_source_malformed")
+  expect_error(mt_source_hyperliquid(.pub("xyz:D")[c("dex", "coin")], .vocab),
+               class = "mt_source_malformed")
+  bad_dex <- .pub("xyz:D"); bad_dex$dex <- "io"
+  expect_error(mt_source_hyperliquid(bad_dex, .vocab), "disagree", class = "mt_source_malformed")
+  expect_equal(mt_source_hyperliquid(.pub("xyz:E", is_delisted = NA), .vocab)$listing_status,
+               "unspecified")
+  expect_error(mt_source_hyperliquid(.pub("xyz:D"), .vocab, venue = "nowhere"),
+               class = "mt_bad_arg")
+})
+
+test_that("mapping: owner cases pinned, and class_source NA is not_read, never an abort", {
+  pub <- rbind(
+    .pub("BTC", asset_class = "crypto", class_source = "mapping: MANUAL: no source"),
+    .pub("xyz:TSLA", category = "stock", asset_class = "stock", class_source = "page: u"),
+    .pub("io:AAPL", asset_class = "equity", class_source = "annotation: stocks"),
+    .pub("io:OAI", asset_class = "pre_ipo", class_source = "annotation: preipo"),
+    .pub("para:10Y", asset_class = "rates", class_source = "annotation: rates"),
+    .pub("xyz:SP500", category = "index", asset_class = "equity_index", class_source = "page: u"),
+    .pub("xyz:GOLD", category = "commodity", asset_class = "commodity", class_source = "page: u"),
+    .pub("xyz:JPY", category = "fx", asset_class = "fx", class_source = "page: u"),
+    .pub("xyz:NEW"))
+  got <- .cls(.apply_pub(pub))
+  expect_equal(got[["BTC"]], "crypto/unspecified")
+  expect_equal(got[["xyz:TSLA"]], "equity/single_stock")
+  expect_equal(got[["io:AAPL"]], "equity/unspecified")
+  expect_equal(got[["io:OAI"]], "equity/private_company")
+  expect_equal(got[["para:10Y"]], "rates/unspecified")
+  expect_equal(got[["xyz:SP500"]], "equity/index")
+  expect_equal(got[["xyz:GOLD"]], "commodity/single_commodity")
+  expect_equal(got[["xyz:JPY"]], "fx/currency_pair")
+  expect_equal(got[["xyz:NEW"]], "not_read/unspecified")
+  m <- .apply_pub(pub)
+  expect_equal(unique(m$instrument_type), "perpetual")
+  expect_equal(m$mapped_by[m$venue_market_id == "xyz:TSLA"], "page_category: stock")
+  expect_true(is.na(m$mapped_by[m$venue_market_id == "xyz:NEW"]))
+})
+
+test_that("a source value with no mapping row aborts naming it; nothing is guessed", {
+  weather <- .pub("io:W", class_source = "annotation: weather")
+  expect_snapshot(error = TRUE, .apply_pub(weather))
+  expect_error(.apply_pub(.pub("xyz:Z", category = "bond", class_source = "page: u")),
+               "page_category: bond", class = "mt_unmapped")
+  src <- mt_source_hyperliquid(.pub("xyz:Q"), .vocab)
+  src$market_class <- "spot_pair"
+  expect_error(mt_apply(src, .map, .vocab), "market_class: spot_pair", class = "mt_unmapped")
+  # Green: the same market with a mapped word is fine
+  expect_no_error(.apply_pub(.pub("io:W", class_source = "annotation: stocks")))
+  # a market listed twice aborts
+  twice <- rbind(.pub("xyz:T"), .pub("xyz:T"))
+  expect_error(.apply_pub(twice), "twice", class = "mt_master_invalid")
+})
+
+test_that("precedence is the file's: the segment default beats an annotation word", {
+  core <- .pub("BTC", asset_class = "crypto", class_source = "annotation: rates")
+  expect_equal(.cls(.apply_pub(core))[["BTC"]], "crypto/unspecified")
+  # planted: annotation placed above the segment default changes the answer
+  swapped <- .map
+  swapped$precedence[swapped$match_field == "segment"] <- 5L
+  swapped$precedence[swapped$match_field == "annotation_category"] <- 4L
+  expect_equal(.cls(.apply_pub(core, swapped))[["BTC"]], "rates/unspecified")
+  # a page row beats the segment default too (the job's order)
+  hyna <- .pub("hyna:X", category = "stock", asset_class = "stock", class_source = "page: u")
+  expect_equal(.cls(.apply_pub(hyna))[["hyna:X"]], "equity/single_stock")
+})
+
+test_that("funds are classed by what they hold: one pinned class per committed description", {
+  m <- .apply_pub(.funds)
+  expect_equal(nrow(m), nrow(.funds))
+  cls <- stats::setNames(m$asset_class, m$venue_market_id)
+  sub <- stats::setNames(m$asset_subclass, m$venue_market_id)
+  # the equity funds
+  eq <- setdiff(names(cls), c("xyz:TLT", "xyz:URNM"))
+  expect_true(all(cls[eq] == "equity"), info = paste(eq[cls[eq] != "equity"], collapse = " "))
+  expect_equal(cls[["xyz:TLT"]], "rates")
+  # a mixed fund (shares and a physical good): read, but no rule decides its holdings
+  expect_equal(cls[["xyz:URNM"]], "unspecified")
+  # a leveraged or inverse fund is leveraged_fund, wherever its holdings put its class
+  lev <- stats::setNames(.funds$asset_class == "leveraged_etf", .funds$coin)
+  expect_equal(sub == "leveraged_fund", lev[names(sub)])
+  expect_equal(unname(sub[!lev[names(sub)]]), rep("fund", sum(!lev)))
+  expect_true(any(lev) && any(!lev))
+  # every fund comes from a page row: nothing is not_read
+  expect_false(any(m$asset_class == "not_read"))
+})
+
+test_that("a fund of the page with no holdings match is unspecified, and coverage FAILs", {
+  odd <- .pub("xyz:ODD", category = "etf", asset_class = "other", class_source = "page: u",
+              definition = "ODD references 1 share of the Odd ETF (NYSE Arca: ODD). The fund holds a mix.")
+  m <- .apply_pub(odd)
+  expect_equal(.cls(m)[["xyz:ODD"]], "unspecified/fund")
+  cov <- mt_coverage(m, .vocab)
+  expect_equal(cov$status, "FAIL")
+  expect_equal(cov$unspecified_class, "xyz:ODD")
+  # the same row with no class_source was never read: not_read, which cannot be a PASS
+  unread <- .pub("xyz:ODD")
+  expect_equal(.cls(.apply_pub(unread))[["xyz:ODD"]], "not_read/unspecified")
+  expect_equal(mt_coverage(.apply_pub(unread), .vocab)$status, "INDETERMINATE")
+})
+
+test_that("coverage: PASS / FAIL / INDETERMINATE, falsified by a planted market", {
+  ok <- .apply_pub(rbind(
+    .pub("BTC", asset_class = "crypto", class_source = "mapping: m"),
+    .pub("xyz:TSLA", category = "stock", asset_class = "stock", class_source = "page: u")))
+  r <- mt_coverage(ok, .vocab)
+  expect_equal(r$status, "PASS")
+  expect_equal(r$n_live, 2L)
+  expect_equal(r$n_subclass_unspecified, 1L)         # BTC: counted, never failed
+  expect_equal(names(r), c("status", "reason", "n_live", "unspecified_class", "not_read",
+                           "n_subclass_unspecified"))
+  # planted: a live market with class unspecified -> FAIL, and it is named
+  planted <- ok
+  planted$asset_class[2] <- "unspecified"; planted$asset_subclass[2] <- "fund"
+  expect_equal(mt_coverage(planted, .vocab)$status, "FAIL")
+  expect_equal(mt_coverage(planted, .vocab)$unspecified_class, "xyz:TSLA")
+  # a delisted one is not a fault
+  gone <- planted; gone$listing_status[2] <- "delisted"
+  expect_equal(mt_coverage(gone, .vocab)$status, "PASS")
+  # a live not_read market with nothing failing is INDETERMINATE, never PASS ...
+  nr <- ok; nr$asset_class[2] <- "not_read"; nr$asset_subclass[2] <- "unspecified"
+  expect_equal(mt_coverage(nr, .vocab)$status, "INDETERMINATE")
+  expect_equal(mt_coverage(nr, .vocab)$not_read, "xyz:TSLA")
+  # ... and with a FAIL as well it is FAIL
+  both <- planted; both$asset_class[1] <- "not_read"
+  expect_equal(mt_coverage(both, .vocab)$status, "FAIL")
+  # cannot decide
+  expect_equal(mt_coverage(ok, .vocab, source_state = "failed")$status, "INDETERMINATE")
+  expect_equal(mt_coverage(ok[0, ], .vocab)$status, "INDETERMINATE")
+  expect_equal(mt_coverage(NULL, .vocab)$status, "INDETERMINATE")
+  expect_equal(mt_coverage(ok[setdiff(names(ok), "asset_class")], .vocab)$status, "INDETERMINATE")
+  all_gone <- ok; all_gone$listing_status <- "delisted"
+  expect_equal(mt_coverage(all_gone, .vocab)$status, "INDETERMINATE")
+  unknown_status <- ok; unknown_status$listing_status[1] <- "unspecified"
+  expect_equal(mt_coverage(unknown_status, .vocab)$status, "INDETERMINATE")
+  expect_snapshot(str(mt_coverage(planted, .vocab)))
+})
+
+test_that("today's class word: read right to left; a pair with no word aborts", {
+  d <- data.frame(asset_class = c("equity", "equity", "equity", "equity", "crypto", "commodity",
+                                  "fx", "rates", "equity", "commodity", "unspecified", "not_read",
+                                  "rates"),
+                  asset_subclass = c("single_stock", "unspecified", "index", "private_company",
+                                     "unspecified", "single_commodity", "currency_pair",
+                                     "unspecified", "fund", "leveraged_fund", "fund",
+                                     "unspecified", "fund"),
+                  stringsAsFactors = FALSE)
+  expect_equal(mt_legacy_hl_class(d, .vocab),
+               c("stock", "equity", "equity_index", "pre_ipo", "crypto", "commodity", "fx", "rates",
+                 "other", "leveraged_etf", "other", "unclassified", "other"))
+  expect_snapshot(error = TRUE,
+                  mt_legacy_hl_class(data.frame(asset_class = "volatility",
+                                                asset_subclass = "index"), .vocab))
+  expect_error(mt_legacy_hl_class(data.frame(asset_class = "unspecified",
+                                             asset_subclass = "unspecified"), .vocab),
+               class = "mt_no_legacy_word")
+  expect_error(mt_legacy_hl_class(data.frame(x = 1), .vocab), class = "mt_bad_arg")
+})
+
+test_that("the agreement check: live rows decide, delisted differences are a count", {
+  m <- .apply_pub(rbind(
+    .pub("BTC", asset_class = "crypto", class_source = "mapping: m"),
+    .pub("xyz:TSLA", category = "stock", asset_class = "stock", class_source = "page: u"),
+    .pub("xyz:OLD", category = "stock", asset_class = "other", class_source = "page: u",
+         is_delisted = TRUE)))
+  r <- mt_legacy_agreement(m, .vocab)
+  expect_equal(r$status, "PASS")
+  expect_equal(r$n_delisted_differ, 1L)
+  # planted: a live market published as `stock` whose page category is `index`
+  bad <- m; bad$published_class[2] <- "equity_index"
+  r2 <- mt_legacy_agreement(bad, .vocab)
+  expect_equal(r2$status, "FAIL")
+  expect_equal(r2$live_differ$venue_market_id, "xyz:TSLA")
+  expect_snapshot(error = TRUE, mt_legacy_agreement_gate(bad, .vocab))
+  expect_equal(mt_legacy_agreement_gate(m, .vocab)$status, "PASS")
+  # cannot decide: empty, or no live market
+  expect_equal(mt_legacy_agreement(m[0, ], .vocab)$status, "INDETERMINATE")
+  nl <- m; nl$listing_status <- "delisted"
+  expect_equal(mt_legacy_agreement(nl, .vocab)$status, "INDETERMINATE")
+  expect_error(mt_legacy_agreement_gate(nl, .vocab), class = "mt_legacy_indeterminate")
+})
+
+# ── The plan ────────────────────────────────────────────────────────
+
+.cmd_symbols <- function(tg) unlist(lapply(tg$command$expr, all.names))
+
+test_that("the plan returns exactly its targets; the three files are file targets", {
+  source(here::here("R/plan_market_taxonomy.R"))
+  tg <- plan_market_taxonomy()
+  nm <- vapply(tg, function(t) t$settings$name, character(1))
+  expect_equal(nm, c("mt_vocab_file", "mt_venues_file", "mt_map_hl_file", "mt_vocab", "mt_map_hl",
+                     "mt_hl_markets_raw", "mt_hl_markets", "mt_coverage_hl",
+                     "qa_mt_legacy_agrees"))
+  fmt <- stats::setNames(vapply(tg, function(t) t$settings$format, character(1)), nm)
+  expect_equal(unname(fmt[c("mt_vocab_file", "mt_venues_file", "mt_map_hl_file")]), rep("file", 3))
+  # the file targets name files that exist
+  for (t in tg[1:3]) expect_true(file.exists(eval(t$command$expr[[1]])))
+  expect_true("hl_cob_hf_rev" %in% .cmd_symbols(tg[[6]]))
+})
+
+test_that("nothing in the cost-of-beta chain reads a taxonomy target; duckplyr is never attached", {
+  source(here::here("R/plan_hl_cost_of_beta.R"))
+  source(here::here("R/plan_market_taxonomy.R"))
+  mt_syms <- function(plan) {
+    unique(unlist(lapply(plan, function(t) grep("^(mt_|qa_mt_)", .cmd_symbols(t), value = TRUE))))
+  }
+  expect_length(mt_syms(plan_hl_cost_of_beta()), 0L)
+  # planted: a cost-of-beta target that reads a taxonomy target is found
+  bad <- c(plan_hl_cost_of_beta(),
+           list(targets::tar_target(hl_cob_planted, mt_apply(mt_hl_markets, mt_map_hl, mt_vocab))))
+  expect_true("mt_hl_markets" %in% mt_syms(bad))
+  src <- readLines(here::here("R/plan_market_taxonomy.R"))
+  expect_false(any(grepl("library\\(\\s*duckplyr|require\\(\\s*duckplyr", src)))
+  expect_true(any(grepl("duckplyr::read_parquet_duckdb", src, fixed = TRUE)))
+})
+
+test_that("docs/_targets.R parses and wires the plan once", {
+  tf <- here::here("docs", "_targets.R")
+  expect_no_error(parse(tf))
+  lines <- readLines(tf)
+  expect_equal(sum(grepl("^source\\(here::here\\(\"R/plan_market_taxonomy\\.R\"\\)\\)", lines)), 1L)
+  expect_equal(sum(grepl("^\\s*plan_market_taxonomy\\(\\),", lines)), 1L)
+})

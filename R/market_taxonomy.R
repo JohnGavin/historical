@@ -64,13 +64,15 @@ MT_LEGACY_UNCLASSIFIED <- "unclassified"
 MT_LEGACY_LEVERAGED <- "leveraged_etf"
 MT_LEGACY_FUND <- "other"
 
+# `why` is passed through "{why}" so a brace or a backslash in a value (a regular expression)
+# is shown as written, never read as markup.
 mt_vocab_malformed <- function(why) {
-  cli::cli_abort(c("x" = "The market vocabulary is not valid", "i" = why),
+  cli::cli_abort(c("x" = "The market vocabulary is not valid", "i" = "{why}"),
                  class = "mt_vocab_malformed")
 }
 
 mt_map_malformed <- function(why) {
-  cli::cli_abort(c("x" = "The market mapping file is not valid", "i" = why),
+  cli::cli_abort(c("x" = "The market mapping file is not valid", "i" = "{why}"),
                  class = "mt_map_malformed")
 }
 
@@ -239,7 +241,8 @@ mt_read_map <- function(path, vocab) {
 # ── Source frame ────────────────────────────────────────────────────
 
 mt_source_malformed <- function(why) {
-  cli::cli_abort(c("x" = "The Hyperliquid market table is not in the expected form", "i" = why),
+  cli::cli_abort(c("x" = "The Hyperliquid market table is not in the expected form",
+                   "i" = "{why}"),
                  class = "mt_source_malformed")
 }
 
@@ -269,7 +272,7 @@ mt_source_hyperliquid <- function(perp_markets, vocab, venue = "hyperliquid") {
                                 paste(utils::head(coin[!(core_ok | builder_ok)], 5L),
                                       collapse = ", ")))
   }
-  cs <- perp_markets$class_source
+  cs <- as.character(perp_markets$class_source)
   shaped <- vapply(cs, function(x) {
     is.na(x) || any(startsWith(x, MT_HL_CLASS_SOURCE_PREFIXES) &
                       nchar(x) > nchar(MT_HL_CLASS_SOURCE_PREFIXES))
@@ -317,9 +320,13 @@ mt_source_hyperliquid <- function(perp_markets, vocab, venue = "hyperliquid") {
   hit
 }
 
+# Braces in a value must reach the message as written (cli reads { } as markup).
+.mt_esc <- function(x) gsub("}", "}}", gsub("{", "{{", x, fixed = TRUE), fixed = TRUE)
+
 mt_unmapped_abort <- function(found) {
-  parts <- vapply(names(found), function(f) sprintf("%s: %s", f, paste(found[[f]], collapse = ", ")),
-                  character(1))
+  parts <- vapply(names(found), function(f) {
+    .mt_esc(sprintf("%s: %s", f, paste(found[[f]], collapse = ", ")))
+  }, character(1))
   cli::cli_abort(c("x" = "A source value has no mapping row",
                    stats::setNames(parts, rep("i", length(parts))),
                    "i" = "add a row to the mapping file, or fix the source"),
@@ -378,7 +385,7 @@ mt_apply <- function(src, map, vocab) {
 # Returns its input.
 mt_validate_master <- function(master, vocab) {
   fail <- function(why) {
-    cli::cli_abort(c("x" = "The mapped market table breaks the vocabulary", "i" = why),
+    cli::cli_abort(c("x" = "The mapped market table breaks the vocabulary", "i" = "{why}"),
                    class = "mt_master_invalid")
   }
   for (col in c("asset_class", "asset_subclass", "instrument_type", "listing_status")) {
@@ -528,8 +535,10 @@ mt_legacy_agreement_gate <- function(master, vocab) {
   if (r$status == "FAIL") {
     cli::cli_abort(c("x" = "The mapping does not reproduce the published class for live markets",
                      "i" = "{r$reason}",
-                     stats::setNames(sprintf("%s: published %s, mapped %s", r$live_differ$venue_market_id,
-                                             r$live_differ$published, r$live_differ$mapped),
+                     stats::setNames(.mt_esc(sprintf("%s: published %s, mapped %s",
+                                                     r$live_differ$venue_market_id,
+                                                     r$live_differ$published,
+                                                     r$live_differ$mapped)),
                                      rep("i", nrow(r$live_differ)))),
                    class = "mt_legacy_disagree")
   }
