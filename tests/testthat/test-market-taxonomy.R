@@ -161,6 +161,8 @@ test_that("mapping: owner cases pinned, and class_source NA is not_read, never a
 })
 
 test_that("a source value with no mapping row aborts naming it; nothing is guessed", {
+  # NB: the weekly job cannot produce `annotation: weather` (it leaves an unknown word
+  # unclassified, class_source NA); this plants a shape only to guard the abort for a read source.
   weather <- .pub("io:W", class_source = "annotation: weather")
   expect_snapshot(error = TRUE, .apply_pub(weather))
   expect_error(.apply_pub(.pub("xyz:Z", category = "bond", class_source = "page: u")),
@@ -301,6 +303,46 @@ test_that("the agreement check: live rows decide, delisted differences are a cou
   nl <- m; nl$listing_status <- "delisted"
   expect_equal(mt_legacy_agreement(nl, .vocab)$status, "INDETERMINATE")
   expect_error(mt_legacy_agreement_gate(nl, .vocab), class = "mt_legacy_indeterminate")
+})
+
+test_that("the agreement check reports a pair with no class word; it does not abort", {
+  m <- .apply_pub(rbind(
+    .pub("BTC", asset_class = "crypto", class_source = "mapping: m"),
+    .pub("xyz:OLD", category = "stock", asset_class = "stock", class_source = "page: u",
+         is_delisted = TRUE)))
+  # planted: a market read (class_source present) but mapped to unspecified / unspecified
+  live <- m
+  live$asset_class[1] <- "unspecified"; live$asset_subclass[1] <- "unspecified"
+  r <- mt_legacy_agreement(live, .vocab)
+  expect_equal(r$status, "FAIL")
+  expect_equal(r$live_differ$venue_market_id, "BTC")
+  expect_true(is.na(r$live_differ$mapped))
+  expect_error(mt_legacy_agreement_gate(live, .vocab), class = "mt_legacy_disagree")
+  # a delisted market of that kind is only counted; the status is unchanged
+  gone <- m
+  gone$asset_class[2] <- "unspecified"; gone$asset_subclass[2] <- "unspecified"
+  r2 <- mt_legacy_agreement(gone, .vocab)
+  expect_equal(r2$status, "PASS")
+  expect_equal(r2$n_delisted_differ, 1L)
+  # the public word reader still aborts on such a pair
+  expect_error(mt_legacy_hl_class(live, .vocab), class = "mt_no_legacy_word")
+})
+
+test_that("a coverage result that is not PASS warns; PASS is silent; the value comes back", {
+  ok <- .apply_pub(.pub("BTC", asset_class = "crypto", class_source = "mapping: m"))
+  pass <- mt_coverage(ok, .vocab)
+  expect_no_warning(out <- mt_coverage_warn(pass))
+  expect_identical(out, pass)
+  nr <- mt_coverage(.apply_pub(.pub("xyz:TSLA")), .vocab)
+  expect_equal(nr$status, "INDETERMINATE")
+  expect_snapshot(out_nr <- mt_coverage_warn(nr), cnd_class = TRUE)
+  expect_identical(out_nr, nr)
+  planted <- ok
+  planted$asset_class[1] <- "unspecified"
+  fl <- mt_coverage(planted, .vocab)
+  expect_equal(fl$status, "FAIL")
+  expect_snapshot(out_fl <- mt_coverage_warn(fl), cnd_class = TRUE)
+  expect_identical(out_fl, fl)
 })
 
 # ── The plan ────────────────────────────────────────────────────────

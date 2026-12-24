@@ -25,8 +25,11 @@
 #   precedence, by file order. The precedence order is the weekly job's
 #   (scripts/fetch_hl_market_reference.R): an exact market, the description wording, the
 #   page category, the exchange's default, the exchange's annotation, the market class.
-#   A source value with no row (a new page category, annotation word or market class) is
-#   unmapped: mt_apply() aborts naming it. A value no row sets for the asset class is
+#   A source value with no row (a new page category or market class) is unmapped:
+#   mt_apply() aborts naming it. A new annotation word cannot reach mt_apply() from the
+#   weekly job: the job leaves such a market unclassified with class_source NA, so here it
+#   shows only as `not_read` (coverage INDETERMINATE); naming the word needs the slice-2
+#   change to the job. A value no row sets for the asset class is
 #   `not_read` when the published table has no class_source (the source was never read),
 #   else `unspecified`.
 #
@@ -455,6 +458,24 @@ mt_coverage <- function(master, vocab, source_state = "read") {
   res("PASS", "", nrow(live), unspec, nr, n_sub)
 }
 
+# ── Reporting a coverage result that is not PASS ────────────────────
+
+# Called in the target, so a FAIL or INDETERMINATE shows in the build output. PASS is silent.
+# Returns its argument unchanged and never aborts.
+mt_coverage_warn <- function(cov) {
+  if (!identical(cov$status, "PASS")) {
+    ids <- c(cov$unspecified_class, cov$not_read)
+    cli::cli_warn(c("!" = "Market coverage is {cov$status}",
+                    "i" = .mt_esc(cov$reason),
+                    "i" = if (length(ids) > 0L) {
+                      .mt_esc(sprintf("Markets affected: %s", paste(ids, collapse = ", ")))
+                    } else {
+                      "No market is listed as affected"
+                    }))
+  }
+  cov
+}
+
 # ── Reading back as the job's class word ────────────────────────────
 
 # The class word the weekly job publishes for (asset_class, asset_subclass) pairs; NA when
@@ -492,7 +513,8 @@ mt_legacy_hl_class <- function(master, vocab) {
 }
 
 # Does the mapping reproduce the class the weekly job published? Live rows decide (FAIL when
-# one differs); delisted rows that differ are a reported count. INDETERMINATE: the table is
+# one differs, or has no class word at all); delisted rows that differ are a reported count.
+# INDETERMINATE: the table is
 # empty or lacks a column, or has no live market.
 # list(status, reason, n_live, live_differ (data frame), n_delisted_differ).
 mt_legacy_agreement <- function(master, vocab) {
@@ -515,8 +537,9 @@ mt_legacy_agreement <- function(master, vocab) {
   }
   live <- master$listing_status == MT_LIVE
   if (!any(live)) return(res("INDETERMINATE", "the table has no live market"))
-  mapped <- mt_legacy_hl_class(master, vocab)
-  differ <- is.na(master$published_class) | master$published_class != mapped
+  # not mt_legacy_hl_class(): a pair with no word is a difference to report, not an abort
+  mapped <- .mt_legacy_word(master$asset_class, master$asset_subclass, vocab)
+  differ <- is.na(master$published_class) | is.na(mapped) | master$published_class != mapped
   d <- data.frame(venue_market_id = master$venue_market_id[differ & live],
                   published = master$published_class[differ & live],
                   mapped = mapped[differ & live], stringsAsFactors = FALSE)

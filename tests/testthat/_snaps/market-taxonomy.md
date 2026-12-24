@@ -95,3 +95,23 @@
       i 1 live market(s) differ
       i xyz:TSLA: published equity_index, mapped stock
 
+# a coverage result that is not PASS warns; PASS is silent; the value comes back
+
+    Code
+      out_nr <- mt_coverage_warn(nr)
+    Condition <rlang_warning>
+      Warning:
+      ! Market coverage is INDETERMINATE
+      i 1 live market(s) were not read
+      i Markets affected: xyz:TSLA
+
+---
+
+    Code
+      out_fl <- mt_coverage_warn(fl)
+    Condition <rlang_warning>
+      Warning:
+      ! Market coverage is FAIL
+      i 1 live market(s) read but with no asset class
+      i Markets affected: BTC
+
