@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-24 (add haven to the environment; drop a stale allow-list row, Refs #1233)
+
+### Completed
+- Added the `haven` R package (reads Stata/SAS/SPSS files) so the long-run macro-history targets can build. No pin moved: `flake.lock` is unchanged.
+- Declared `timeDate` (NYSE holiday calendar) in `tproject.toml`. It was only in `flake.nix`, so every `t update` dropped it.
+- Removed the `kalshi_markets` row from `data/series_order_allow.tsv`: no target of that name exists since #1217.
+- Test `hd_jst aborts when cache missing and haven not installed` no longer skips itself when `haven` is installed: `hd_jst()` checks optional packages through an internal helper `.hd_has_pkg()`, which the test mocks, so the test runs everywhere and the package-suite skip count stays 16.
+
 ## 2026-12-23 (weekly job saves per-market quality results as one file, Refs #1099)
 
 ### Completed
