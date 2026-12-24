@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-24 (row-order gate: the market reference table is exempt, Refs #1233, #870)
+
+### Completed
+- After the market vocabulary landed, the row-order gate could not decide `mt_hl_markets_raw` (587 rows, one per market; its only date column says when the row was fetched), so every build ended "did not run". Added one allow-list row exempting it as a reference table. Gate on the real store: INDETERMINATE 1 before, 0 after; allow-listed 38 to 39.
+
 ## 2026-12-24 (our own market vocabulary and the Hyperliquid perpetual mapping, slice 1, Refs #870, #1111)
 
 ### Completed
