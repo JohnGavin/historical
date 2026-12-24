@@ -49,7 +49,6 @@ hl_cost_of_beta	hl_cost_of_beta			window-metrics: one row per dex and coin with 
 stk_current_member_trimmed	stk_current_member_trimmed			window-metrics: three-row table of symbols with their dropped_from and dropped_to window; not a time series
 stk_exit_corp_actions	stk_exit_corp_actions			event-list: one row per corporate action (effective_date and process_date); a lookup of actions, order carries no calculation
 stk_exit_prices	stk_exit_prices			event-list: one row per index exit ticker, ordered by index_exit_date with ties; a lookup of exit prices, no order-dependent calculation
-kalshi_markets	kalshi_markets			snapshot: one row per Kalshi market from a single fetch (fetched_at is one value); close_time is an attribute of each market
 shadow_avoid_worst	shadow_avoid_worst			event-list: one row per shadow trade over a grid of entry and exit offsets; trade_id order, entry_date repeats across offsets, not a time series
 fals_results_db	fals_results_db			results-registry: one row per falsification run and strategy (run_date is one value); start_date and end_date are the window each strategy was tested over
 cb_events	cb_events	activation_date	series_id	event-list: circuit-breaker trip events, arranged by series_id then activation_date in R/plan_circuit_breaker.R, so order is chronological within each series_id, not across them
