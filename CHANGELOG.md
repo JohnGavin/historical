@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-23 (weekly job saves per-market quality results as one file, Refs #1099)
+
+### Completed
+- The weekly Hyperliquid job now also writes `hyperliquid/quality_results.parquet` (Parquet: a compact column-based file format): one row per check result of each market and table, the gate's reasons, depeg days (days the stablecoin pairs left their 1:1 peg), and the column list of each staged table. It is built outside the stage and moved in only when whole and valid; the schema (version 1) is `HLQ_RESULTS_COLS` in `R/hl_quality_results.R`.
+- The report logic moved to `R/hl_quality_report.R` and the gate saves a row for every reason it can block (`--rows-out`). The publish decision and the job-log table are unchanged, pinned by tests written before the move.
+- New check Q9 pair age (a market's newest bar may be at most 9 days old, PROVISIONAL), in the results file only; a stale delisted market is shown, not failed.
+
+### Known Limitations
+- Nothing reads the file yet and the page does not change. The 9-day limit and the size of the file are unverified until the first weekly run.
+- Every spot pair carries `is_delisted = FALSE`, so a dead spot pair shows as a stale FAIL until the quiet-pair check of #1239.
+
 ## 2026-12-23 (leaderboard settings line states the real Failed rule, Refs #1230)
 
 ### Completed

@@ -33,6 +33,7 @@ HLQ_PEG_LIMIT_BPS <- 50        # Q7: basis points from the peg beyond which a ba
 HLQ_PEG <- 1                   # Q7: the peg
 HLQ_FRESH_MAX_LAG_STEPS <- 2   # Q9: bars the last bar may trail "data through"
 HLQ_Q8_WINDOW_DAYS <- 7        # Q8: whole UTC days judged, ending before the day of the newest ledgered slot
+HLQ_PAIR_STALE_MAX_DAYS <- 9  # PROVISIONAL (owner, 2026-12-23). Q9 pair age: days the newest bar of a market may trail now
 HLQ_Q8_SLOT_S <- 300           # Q8: the collector's cron period (wrangler.toml); also HL_TCOV_SLOT_S
 
 # -- Helpers ---------------------------------------------------------------------
@@ -257,17 +258,21 @@ hl_q_rel_equal <- function(a, b, tol) {
   abs(a - b) <= tol * pmax(abs(a), abs(b))
 }
 
+# The four comparisons of Q4, one home (the quality results file reads their ids and parents).
+HLQ_Q4_COMPARISONS <- data.frame(
+  id = c("volume 15m -> 1h", "volume 1h -> 1d", "volume 15m -> 1d", "daily high = max hourly high"),
+  child = c("15m", "1h", "15m", "1h"),
+  parent = c("1h", "1d", "1d", "1d"),
+  what = c("vol", "vol", "vol", "hi"),
+  stringsAsFactors = FALSE
+)
+
 hl_q4_grains <- function(bars_15m = NULL, bars_1h = NULL, bars_1d = NULL) {
   need <- c("high", "volume_base")
   g <- list(`15m` = if (!is.null(bars_15m)) hl_q_prepare(bars_15m, "15m", need),
             `1h` = if (!is.null(bars_1h)) hl_q_prepare(bars_1h, "1h", need),
             `1d` = if (!is.null(bars_1d)) hl_q_prepare(bars_1d, "1d", need))
-  comps <- list(
-    list(id = "volume 15m -> 1h", child = "15m", parent = "1h", what = "vol"),
-    list(id = "volume 1h -> 1d", child = "1h", parent = "1d", what = "vol"),
-    list(id = "volume 15m -> 1d", child = "15m", parent = "1d", what = "vol"),
-    list(id = "daily high = max hourly high", child = "1h", parent = "1d", what = "hi")
-  )
+  comps <- lapply(seq_len(nrow(HLQ_Q4_COMPARISONS)), function(i) as.list(HLQ_Q4_COMPARISONS[i, ]))
   rows <- list(); det <- list()
   unt_buckets <- 0L; unt_markets <- character()
   for (cp in comps) {
@@ -540,6 +545,35 @@ hl_q9_freshness <- function(bars, grain, data_through,
   hl_q_result("Q9 freshness", grain, pm, status = st,
               reason = if (st == "PASS") "" else
                 sprintf("the table's newest bar is %.0f bar(s) from data_through", lag_t))
+}
+
+# -- Q9 pair age: how old is the newest bar of each market ----------------------------
+# Pair age is defined once: (now - the open time of the market's newest bar) / 86400, the same
+# at every grain (a daily bar opens at 00:00 UTC of its date). FAIL when the age is more than
+# `max_age_days` (stale) or the newest bar opens after `now`; else PASS. There are no "steps" and
+# no `through`: the table-level Q9 above keeps its own 24-hour rule. per_market adds last_bar,
+# age_days and `stale` (age above the limit); a stale market may still be a delisted one: that is
+# decided by the caller from the delisted flag (hl_qr_apply_delisted), not here.
+hl_q9_pair_age <- function(bars, grain, now, max_age_days = HLQ_PAIR_STALE_MAX_DAYS) {
+  d <- hl_q_prepare(bars, grain)
+  if (!inherits(now, "POSIXct") || length(now) != 1L || is.na(now)) {
+    hl_q_abort(c("x" = "`now` must be one POSIXct time"))
+  }
+  d <- d[!is.na(d$tsec) & !is.na(d$market), , drop = FALSE]
+  if (nrow(d) == 0L) return(hl_q_result("Q9 pair age", grain, NULL, reason = "no bars"))
+  last <- tapply(d$tsec, d$market, max)
+  age <- (as.numeric(now) - as.numeric(last)) / 86400
+  stale <- age > max_age_days
+  future <- age < 0
+  pm <- data.frame(market = names(last),
+                   status = ifelse(stale | future, "FAIL", "PASS"),
+                   n_problem = as.integer(stale | future),
+                   reason = ifelse(future, "last bar opens after now",
+                                   ifelse(stale, sprintf("stale: last bar %.1f days old (cannot yet tell a quiet pair from a missed fetch, #1239)", age), "")),
+                   last_bar = hl_q_time_out(as.numeric(last), "15m"),
+                   age_days = as.numeric(age), stale = as.vector(stale),
+                   stringsAsFactors = FALSE, row.names = NULL)
+  hl_q_result("Q9 pair age", grain, pm)
 }
 
 # -- Q10: pre-listing bars ----------------------------------------------------------

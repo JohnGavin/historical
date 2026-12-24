@@ -356,3 +356,48 @@ test_that("the fetch step's R script writes its count with the helper the workfl
   expect_match(src, "spot_idle_failed=%d", fixed = TRUE)
   expect_match(src, "hl_write_idle_output(res, Sys.getenv(\"GITHUB_OUTPUT\", \"\"))", fixed = TRUE)
 })
+
+# ── The quality results file in the weekly job (Refs #1099) ───────────────────────────────────
+
+# Runs the report step's shell the way Actions does, with a fake Rscript that records its
+# arguments. `full` = an hl_stage_full folder exists (a week the gate withheld the bars).
+.run_report_step <- function(full) {
+  d <- withr::local_tempdir(.local_envir = parent.frame())
+  dir.create(file.path(d, "bin"))
+  if (full) dir.create(file.path(d, "hl_stage_full", "hyperliquid"), recursive = TRUE)
+  fake <- file.path(d, "bin", "Rscript")
+  writeLines(c("#!/bin/sh", "echo \"$*\" >> args"), fake)
+  Sys.chmod(fake, "755")
+  writeLines(.step("weekly", "hl_quality_gate.R report")$run, file.path(d, "step.sh"))
+  withr::local_envvar(PATH = paste(file.path(d, "bin"), Sys.getenv("PATH"), sep = ":"))
+  status <- withr::with_dir(d, suppressWarnings(system2("bash", c("-e", "step.sh"), stdout = FALSE, stderr = FALSE)))
+  list(status = status, args = readLines(file.path(d, "args")))
+}
+
+test_that("the report step reads the kept copy and says 'withheld' in a withheld week, else 'published'", {
+  pub <- .run_report_step(FALSE)
+  expect_equal(pub$status, 0L)
+  expect_match(pub$args, "--bars=published", fixed = TRUE)
+  expect_match(pub$args, "--dir=hf_stage/hyperliquid", fixed = TRUE)
+  held <- .run_report_step(TRUE)
+  expect_match(held$args, "--bars=withheld", fixed = TRUE)
+  expect_match(held$args, "--dir=hl_stage_full/hyperliquid", fixed = TRUE)
+})
+
+test_that("the results file is written under the stage; the work folder and the gate rows are not", {
+  args <- .run_report_step(FALSE)$args
+  val <- function(name) sub(paste0("^.*--", name, "="), "", strsplit(args, " ", fixed = TRUE)[[1]][grepl(paste0("^--", name, "="), strsplit(args, " ", fixed = TRUE)[[1]])])
+  expect_match(val("out"), "^hf_stage/hyperliquid/quality_results[.]parquet$")
+  expect_false(grepl("^hf_stage", val("tmp-dir")))
+  expect_false(grepl("^hf_stage", val("gate-rows")))
+  gate <- .step("weekly", "hl_quality_gate.R gate")$run
+  expect_match(gate, "--rows-out=hl_work/hl_gate_rows.rds", fixed = TRUE)
+  expect_match(gate, "mkdir -p hl_work", fixed = TRUE)
+  expect_false(grepl("hf_stage", sub(".*--rows-out=([^ ]+).*", "\\1", gate)))
+  art <- Filter(function(s) grepl("upload-artifact", s$uses %||% ""), .wf()$jobs$weekly$steps)[[1]]
+  expect_false(grepl("hl_work", art$with$path, fixed = TRUE))
+})
+
+test_that("the weekly job installs no duckplyr: the results file is written and read with arrow", {
+  expect_false(grepl("duckplyr", .step("weekly", "install.packages")$run, fixed = TRUE))
+})
