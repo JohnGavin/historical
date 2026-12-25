@@ -67,6 +67,7 @@ test_that("chained replay: GC=F stays held every week until it is accepted, then
   g <- ra[ra$series_id == "GC=F", ]
   g <- g[order(g$to), ]
   at <- which(g$to == acc_week)
+  expect_length(at, 1L)   # the label exists, so a label-format change fails here, readably
   expect_true(all(g$rule[seq_len(at - 1L)][g$to[seq_len(at - 1L)] >= "2026-09-19"] == "E"))
   expect_identical(unlist(g[at, c("rule", "verdict", "label", "accept")], use.names = FALSE),
                    c("E", "PASS", "accepted", "applied"))

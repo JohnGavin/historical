@@ -46,14 +46,22 @@ rcm_history_problem <- function(root, end_ref) {
   NULL
 }
 
-# data.frame(sha, label) of every commit up to end_ref that changed the file, oldest first.
+# Length of the commit id in a version label. Fixed, never git's %h: %h grows with
+# the number of objects in the clone (7 on one machine, 8 in a fresh CI clone), so
+# labels built from it differ between machines (#1246, CI run 51774121987).
+RCM_LABEL_SHA_CHARS <- 7L
+
+# data.frame(sha, label) of every commit up to end_ref that changed the file, oldest
+# first. %ad with --date=short is the author date in the commit's own recorded
+# offset, so it does not depend on the TZ of the machine reading it.
 rcm_versions <- function(root, end_ref) {
   lines <- system2("git", c("-C", shQuote(root), "log", "--reverse", "--date=short",
-                            "--format=%H,%ad,%h", end_ref, "--", RCM_PATH),
+                            "--format=%H,%ad", end_ref, "--", RCM_PATH),
                    stdout = TRUE)
   p <- strsplit(lines, ",", fixed = TRUE)
-  data.frame(sha = vapply(p, `[`, "", 1L),
-             label = vapply(p, function(x) paste(x[2], x[3], sep = "_"), ""),
+  sha <- vapply(p, `[`, "", 1L)
+  data.frame(sha = sha,
+             label = paste(vapply(p, `[`, "", 2L), substr(sha, 1L, RCM_LABEL_SHA_CHARS), sep = "_"),
              stringsAsFactors = FALSE)
 }
 
