@@ -10,8 +10,10 @@
 #                         word, market class) into asset_class, asset_subclass and
 #                         instrument_type
 #   This file reads them, applies the mapping, checks coverage, and states in one place
-#   how the new words read back as the class word the weekly job publishes today
-#   (mt_legacy_hl_class), so a gate can prove the two agree.
+#   how the new words read back as the class word the weekly job publishes
+#   (mt_legacy_hl_class). Since slice 2 the weekly job (scripts/fetch_hl_market_reference.R)
+#   sources this file and takes every market's class from the mapping, so the mapping file
+#   is the ONE home of a Hyperliquid perpetual's class, for the job and the targets alike.
 #
 # THE TWO NO-ANSWER WORDS (roles, never classes a source can give)
 #   unspecified  we read the source and it does not say   (role "no_statement")
@@ -22,16 +24,17 @@
 #   precedence, asset_class, asset_subclass, instrument_type, source_note.
 #   An empty value cell says nothing about that column. Per output column the FIRST
 #   matching row that says something wins, rows ordered by `precedence` and, within one
-#   precedence, by file order. The precedence order is the weekly job's
-#   (scripts/fetch_hl_market_reference.R): an exact market, the description wording, the
-#   page category, the exchange's default, the exchange's annotation, the market class.
-#   A source value with no row (a new page category or market class) is unmapped:
-#   mt_apply() aborts naming it. A new annotation word cannot reach mt_apply() from the
-#   weekly job: the job leaves such a market unclassified with class_source NA, so here it
-#   shows only as `not_read` (coverage INDETERMINATE); naming the word needs the slice-2
-#   change to the job. A value no row sets for the asset class is
-#   `not_read` when the published table has no class_source (the source was never read),
-#   else `unspecified`.
+#   precedence, by file order. The precedence order: an exact market, the description
+#   wording, the page category, the exchange's default, the exchange's annotation, the
+#   market class. An annotation row fills a market only while no earlier row has set its
+#   asset class (the exchange is asked only about such markets).
+#   A source value with no row (a new page category, annotation word or market class) is
+#   unmapped. mt_apply(on_unmapped = "abort") aborts naming it; on_unmapped = "mark" (the
+#   weekly job, the targets and --check-coverage) gives that market no class, marks it
+#   (`unmapped`, `unmapped_value`) and mt_coverage() FAILs naming the value.
+#   A market no row sets the asset class of is `unspecified` when the exchange was asked
+#   and answered (annotation_state `asked`), else `not_read`. A table published before
+#   slice 2 has no annotation_state: there `not_read` means class_source NA.
 #
 # Three outcomes for every check: mt_coverage() and mt_legacy_agreement() return a status
 #   word PASS / FAIL / INDETERMINATE (never a silent PASS on thin input).
@@ -41,8 +44,7 @@ MT_VENUES_COLS <- c("venue", "venue_kind", "name", "source", "source_date")
 MT_MAP_COLS <- c("match_field", "match_value", "also_page_category", "precedence",
                  "asset_class", "asset_subclass", "instrument_type", "source_note")
 # The kinds of source value a mapping row can match. Their ORDER is not stored here: it
-# is the `precedence` column of the mapping file (guarded against the job in
-# tests/testthat/test-market-taxonomy-agreement.R).
+# is the `precedence` column of the mapping file.
 MT_MATCH_FIELDS <- c("market_id", "definition_regex", "page_category", "segment",
                      "annotation_category", "market_class")
 MT_WORD_ROLES <- c("no_statement", "not_read", "hl_core_segment")
@@ -50,12 +52,26 @@ MT_OUT_COLS <- c("asset_class", "asset_subclass", "instrument_type")
 MT_LIVE <- "live"
 # The four shapes of the published `class_source`: NA, or one of these prefixes.
 MT_HL_ANNOTATION_PREFIX <- "annotation: "
-MT_HL_CLASS_SOURCE_PREFIXES <- c("page: ", "mapping: ", MT_HL_ANNOTATION_PREFIX)
+MT_HL_PAGE_PREFIX <- "page: "
+MT_HL_MAPPING_PREFIX <- "mapping: "
+MT_HL_CLASS_SOURCE_PREFIXES <- c(MT_HL_PAGE_PREFIX, MT_HL_MAPPING_PREFIX, MT_HL_ANNOTATION_PREFIX)
+# The published `annotation_state` (slice 2): was the exchange's annotation of the market
+# asked for, and was a reply read? One home of these four words.
+#   not_needed  a mapping row (page category, description, segment, market) set the class
+#   asked       a reply was read, this run or an earlier one; the word may be NA (none)
+#   failed      a live market was asked, and no reply has ever been read
+#   not_asked   a delisted market never asked; no reply on record
+# A market that leaves the API keeps its last published state (the upsert keeps old-only rows
+# unchanged). NA occurs only for a row of a table written before this column existed; it
+# reads as not_asked.
+MT_HL_STATE <- c(not_needed = "not_needed", asked = "asked", failed = "failed",
+                 not_asked = "not_asked")
 MT_STATUS <- c("PASS", "FAIL", "INDETERMINATE")
 
-# How today's class words read in the new columns, right to left (a subclass `fund` or
-# `leveraged_fund` decides first; `*` = any subclass). Removed in slice 2 when the job
-# derives its published class from the mapping.
+# How the new columns read back as the class word the weekly job publishes, right to left
+# (a subclass `fund` or `leveraged_fund` decides first; `*` = any subclass; a no-answer
+# class with any other subclass is MT_LEGACY_UNCLASSIFIED). Since slice 2 mt_legacy_hl_class()
+# is the ONLY writer of the published asset_class word.
 MT_LEGACY_HL <- data.frame(
   asset_class = c("equity", "equity", "equity", "equity", "crypto", "commodity", "fx", "rates"),
   asset_subclass = c("single_stock", "unspecified", "index", "private_company",
@@ -249,22 +265,14 @@ mt_source_malformed <- function(why) {
                  class = "mt_source_malformed")
 }
 
-# The published perp_markets table -> the standard source frame, one row per market, in
-# input order. Needs dex, coin, category, definition, asset_class, class_source,
-# is_delisted. class_source has four defined shapes (NA, "page: ...", "mapping: ...",
-# "annotation: <word>"); any other aborts (class mt_source_malformed).
-mt_source_hyperliquid <- function(perp_markets, vocab, venue = "hyperliquid") {
-  need <- c("dex", "coin", "category", "definition", "asset_class", "class_source",
-            "is_delisted")
-  if (!is.data.frame(perp_markets) || !all(need %in% names(perp_markets))) {
-    mt_source_malformed(sprintf("needs a table with column(s): %s", paste(need, collapse = ", ")))
-  }
+# The standard source frame from per-market vectors; shared by mt_source_hyperliquid() (the
+# published table) and mt_source_hyperliquid_job() (the weekly job, before it has a class).
+.mt_hl_frame <- function(dex, coin, category, definition, is_delisted, ann_word, ann_state,
+                         vocab, venue) {
   if (!venue %in% vocab$venues$venue) {
     cli::cli_abort(c("x" = "Unknown venue", "i" = "{.val {venue}} is not a row of the venues file"),
                    class = "mt_bad_arg")
   }
-  dex <- perp_markets$dex
-  coin <- perp_markets$coin
   if (anyNA(dex) || anyNA(coin) || any(!nzchar(coin))) {
     mt_source_malformed("dex and coin must be present on every row")
   }
@@ -274,6 +282,57 @@ mt_source_hyperliquid <- function(perp_markets, vocab, venue = "hyperliquid") {
     mt_source_malformed(sprintf("coin and dex disagree for: %s",
                                 paste(utils::head(coin[!(core_ok | builder_ok)], 5L),
                                       collapse = ", ")))
+  }
+  bad_state <- !is.na(ann_state) & !ann_state %in% MT_HL_STATE
+  if (any(bad_state)) {
+    mt_source_malformed(sprintf("annotation_state has an undefined word: %s",
+                                paste(unique(ann_state[bad_state]), collapse = ", ")))
+  }
+  status <- ifelse(is.na(is_delisted), mt_word(vocab, "no_statement"),
+                   ifelse(is_delisted, "delisted", MT_LIVE))
+  data.frame(
+    venue = venue,
+    venue_segment = ifelse(dex == "", mt_word(vocab, "hl_core_segment"), dex),
+    venue_market_id = coin,
+    listing_status = status,
+    market_class = ifelse(dex == "", "main_perp", "builder_perp"),
+    page_category = as.character(category),
+    definition = as.character(definition),
+    annotation_category = as.character(ann_word),
+    annotation_state = as.character(ann_state),
+    stringsAsFactors = FALSE
+  )
+}
+
+# The annotation word and state of each row of a published table -> list(word, state).
+# Chosen PER ROW: a row whose annotation_category and annotation_state are both NA (or a
+# table without those columns, published before slice 2) is derived from class_source as
+# before: "annotation: <word>" gives that word with state `asked`; anything else NA, NA.
+# Any other row takes both from the table.
+mt_hl_annotation_record <- function(perp_markets) {
+  n <- nrow(perp_markets)
+  col <- function(nm) {
+    if (nm %in% names(perp_markets)) as.character(perp_markets[[nm]]) else rep(NA_character_, n)
+  }
+  word <- col("annotation_category")
+  state <- col("annotation_state")
+  cs <- col("class_source")
+  derive <- is.na(word) & is.na(state) & !is.na(cs) & startsWith(cs, MT_HL_ANNOTATION_PREFIX)
+  word[derive] <- substring(cs[derive], nchar(MT_HL_ANNOTATION_PREFIX) + 1L)
+  state[derive] <- MT_HL_STATE[["asked"]]
+  list(word = word, state = state)
+}
+
+# The published perp_markets table -> the standard source frame, one row per market, in
+# input order. Needs dex, coin, category, definition, asset_class, class_source,
+# is_delisted; annotation_category and annotation_state are read when present (per row,
+# mt_hl_annotation_record). class_source has four defined shapes (NA, "page: ...",
+# "mapping: ...", "annotation: <word>"); any other aborts (class mt_source_malformed).
+mt_source_hyperliquid <- function(perp_markets, vocab, venue = "hyperliquid") {
+  need <- c("dex", "coin", "category", "definition", "asset_class", "class_source",
+            "is_delisted")
+  if (!is.data.frame(perp_markets) || !all(need %in% names(perp_markets))) {
+    mt_source_malformed(sprintf("needs a table with column(s): %s", paste(need, collapse = ", ")))
   }
   cs <- as.character(perp_markets$class_source)
   shaped <- vapply(cs, function(x) {
@@ -285,23 +344,35 @@ mt_source_hyperliquid <- function(perp_markets, vocab, venue = "hyperliquid") {
                                 paste(unique(sub("^(.{0,12}).*$", "\\1", cs[!shaped])),
                                       collapse = ", ")))
   }
-  is_ann <- !is.na(cs) & startsWith(cs, MT_HL_ANNOTATION_PREFIX)
-  ann <- ifelse(is_ann, substring(cs, nchar(MT_HL_ANNOTATION_PREFIX) + 1L), NA_character_)
-  status <- ifelse(is.na(perp_markets$is_delisted), mt_word(vocab, "no_statement"),
-                   ifelse(perp_markets$is_delisted, "delisted", MT_LIVE))
-  data.frame(
-    venue = venue,
-    venue_segment = ifelse(dex == "", mt_word(vocab, "hl_core_segment"), dex),
-    venue_market_id = coin,
-    listing_status = status,
-    market_class = ifelse(dex == "", "main_perp", "builder_perp"),
-    page_category = perp_markets$category,
-    definition = perp_markets$definition,
-    annotation_category = ann,
-    class_source = cs,
-    published_class = perp_markets$asset_class,
-    stringsAsFactors = FALSE
-  )
+  rec <- mt_hl_annotation_record(perp_markets)
+  src <- .mt_hl_frame(perp_markets$dex, perp_markets$coin, perp_markets$category,
+                      perp_markets$definition, perp_markets$is_delisted, rec$word, rec$state,
+                      vocab, venue)
+  src$class_source <- cs
+  src$published_class <- perp_markets$asset_class
+  src
+}
+
+# The weekly job's market table (dex, coin, category, definition, is_delisted), before it has
+# any class, plus the annotation word and state of each market (NULL = none yet) -> the
+# standard source frame. No asset_class or class_source is needed.
+mt_source_hyperliquid_job <- function(joined, words = NULL, states = NULL, vocab,
+                                      venue = "hyperliquid") {
+  need <- c("dex", "coin", "category", "definition", "is_delisted")
+  if (!is.data.frame(joined) || !all(need %in% names(joined))) {
+    mt_source_malformed(sprintf("needs a table with column(s): %s", paste(need, collapse = ", ")))
+  }
+  n <- nrow(joined)
+  fill <- function(x, what) {
+    if (is.null(x)) return(rep(NA_character_, n))
+    if (length(x) != n) {
+      cli::cli_abort(c("x" = "{what} must have one value per market",
+                       "i" = "{length(x)} value{?s} for {n} market{?s}"), class = "mt_bad_arg")
+    }
+    as.character(x)
+  }
+  .mt_hl_frame(joined$dex, joined$coin, joined$category, joined$definition, joined$is_delisted,
+               fill(words, "words"), fill(states, "states"), vocab, venue)
 }
 
 # ── Apply ───────────────────────────────────────────────────────────
@@ -336,50 +407,100 @@ mt_unmapped_abort <- function(found) {
                  class = "mt_unmapped")
 }
 
-# src (mt_source_*) + mapping -> src plus asset_class, asset_subclass, instrument_type and
-# mapped_by. A source value with no mapping row aborts (class mt_unmapped), naming the
-# field and value. The result is validated (mt_validate_master) and a duplicate market
-# key aborts.
-mt_apply <- function(src, map, vocab) {
+# Adds `what` to the "; "-separated marks of rows `i`.
+.mt_mark <- function(marks, i, what) {
+  marks[i] <- ifelse(is.na(marks[i]), what, paste(marks[i], what, sep = "; "))
+  marks
+}
+
+# src (mt_source_*) + mapping -> src plus asset_class, asset_subclass, instrument_type,
+# mapped_by, mapped_source (the source_note of the row that set the class), unmapped and
+# unmapped_value. src needs class_source or annotation_state (the no-class rule reads them).
+#   on_unmapped = "abort" (default): a source value with no mapping row aborts (class
+#     mt_unmapped), naming the field and value; the result is validated (mt_validate_master).
+#   on_unmapped = "mark": such a market, or one the rows leave with a class/subclass pair the
+#     vocabulary does not allow or with no instrument_type, gets NO class and is marked:
+#     unmapped TRUE, unmapped_value naming what ("annotation_category: weather"; several are
+#     joined by "; "). Nothing aborts per market; the unmarked rows are validated.
+# A duplicate market key aborts in both modes.
+mt_apply <- function(src, map, vocab, on_unmapped = "abort") {
+  if (!is.character(on_unmapped) || length(on_unmapped) != 1L ||
+      !on_unmapped %in% c("abort", "mark")) {
+    cli::cli_abort(c("x" = "{.arg on_unmapped} must be \"abort\" or \"mark\""), class = "mt_bad_arg")
+  }
   need <- c("venue", "venue_segment", "venue_market_id", "listing_status", "market_class",
-            "page_category", "definition", "annotation_category", "class_source")
-  if (!is.data.frame(src) || !all(need %in% names(src))) {
+            "page_category", "definition", "annotation_category")
+  if (!is.data.frame(src) || !all(need %in% names(src)) ||
+      !any(c("class_source", "annotation_state") %in% names(src))) {
     cli::cli_abort(c("x" = "The source frame lacks column(s)",
-                     "i" = "{.field {setdiff(need, names(src))}}"),
+                     "i" = "{.field {setdiff(need, names(src))}}, and one of {.field class_source} or {.field annotation_state}"),
                    class = "mt_bad_arg")
   }
-  present <- function(x) unique(x[!is.na(x)])
-  seen <- list(
-    page_category = present(src$page_category),
-    annotation_category = present(src$annotation_category),
-    market_class = present(src$market_class))
-  unmapped <- lapply(names(seen), function(f) {
-    setdiff(seen[[f]], map$match_value[map$match_field == f])
-  })
-  names(unmapped) <- names(seen)
-  unmapped <- unmapped[lengths(unmapped) > 0L]
-  if (length(unmapped) > 0L) mt_unmapped_abort(unmapped)
   n <- nrow(src)
+  marks <- rep(NA_character_, n)
+  found <- list()
+  for (f in c("page_category", "annotation_category", "market_class")) {
+    v <- src[[f]]
+    unm <- !is.na(v) & !v %in% map$match_value[map$match_field == f]
+    if (any(unm)) {
+      found[[f]] <- unique(v[unm])
+      marks <- .mt_mark(marks, which(unm), paste0(f, ": ", v[unm]))
+    }
+  }
+  if (on_unmapped == "abort" && length(found) > 0L) mt_unmapped_abort(found)
   out <- stats::setNames(lapply(MT_OUT_COLS, function(.) rep(NA_character_, n)), MT_OUT_COLS)
   mapped_by <- rep(NA_character_, n)
+  mapped_source <- rep(NA_character_, n)
   ord <- order(map$precedence, seq_len(nrow(map)))
   for (k in ord) {
     r <- map[k, , drop = FALSE]
     hit <- .mt_hits(r, src)
+    # an annotation row fills only a market no earlier row has classed (one mask per row,
+    # taken before its columns, so it sets class and subclass together)
+    if (r$match_field == "annotation_category") hit <- hit & is.na(out$asset_class)
     for (col in MT_OUT_COLS) {
       if (!nzchar(r[[col]])) next
       open <- hit & is.na(out[[col]])
       out[[col]][open] <- r[[col]]
-      if (col == "asset_class") mapped_by[open] <- paste0(r$match_field, ": ", r$match_value)
+      if (col == "asset_class") {
+        mapped_by[open] <- paste0(r$match_field, ": ", r$match_value)
+        mapped_source[open] <- r$source_note
+      }
     }
   }
+  state <- if ("annotation_state" %in% names(src)) src$annotation_state else rep(NA_character_, n)
+  cs <- if ("class_source" %in% names(src)) src$class_source else rep(NA_character_, n)
+  answered <- (!is.na(state) & state == MT_HL_STATE[["asked"]]) | (is.na(state) & !is.na(cs))
+  no_class_word <- ifelse(answered, mt_word(vocab, "no_statement"), mt_word(vocab, "not_read"))
   no_class <- is.na(out$asset_class)
-  out$asset_class[no_class] <- ifelse(is.na(src$class_source[no_class]),
-                                      mt_word(vocab, "not_read"), mt_word(vocab, "no_statement"))
+  out$asset_class[no_class] <- no_class_word[no_class]
   out$asset_subclass[is.na(out$asset_subclass)] <- mt_word(vocab, "no_statement")
+  if (on_unmapped == "mark") {
+    no_type <- is.na(out$instrument_type)
+    marks <- .mt_mark(marks, which(no_type), "instrument_type: unset")
+    pair_ok <- paste(out$asset_class, out$asset_subclass) %in%
+      paste(vocab$pairs$asset_class, vocab$pairs$asset_subclass)
+    marks <- .mt_mark(marks, which(!pair_ok),
+                      sprintf("pair: %s / %s", out$asset_class[!pair_ok], out$asset_subclass[!pair_ok]))
+    m <- !is.na(marks)
+    out$asset_class[m] <- no_class_word[m]
+    out$asset_subclass[m] <- mt_word(vocab, "no_statement")
+    mapped_by[m] <- NA_character_
+    mapped_source[m] <- NA_character_
+  }
   res <- cbind(src, as.data.frame(out, stringsAsFactors = FALSE), mapped_by = mapped_by,
-               stringsAsFactors = FALSE)
-  mt_validate_master(res, vocab)
+               mapped_source = mapped_source, stringsAsFactors = FALSE)
+  res$unmapped <- on_unmapped == "mark" & !is.na(marks)
+  res$unmapped_value <- ifelse(res$unmapped, marks, NA_character_)
+  if (on_unmapped == "mark") {
+    if (anyDuplicated(res[c("venue", "venue_market_id")]) > 0L) {
+      cli::cli_abort(c("x" = "The mapped market table breaks the vocabulary",
+                       "i" = "a market appears twice"), class = "mt_master_invalid")
+    }
+    mt_validate_master(res[!res$unmapped, , drop = FALSE], vocab)
+  } else {
+    mt_validate_master(res, vocab)
+  }
   res
 }
 
@@ -411,19 +532,41 @@ mt_validate_master <- function(master, vocab) {
   master
 }
 
+# The published class_source prefix by the match_field of the row that set the class (the
+# market class never sets one). Read by mt_hl_class_source().
+MT_HL_CLASS_SOURCE_BY_FIELD <- c(market_id = MT_HL_MAPPING_PREFIX,
+                                 definition_regex = MT_HL_PAGE_PREFIX,
+                                 page_category = MT_HL_PAGE_PREFIX,
+                                 segment = MT_HL_MAPPING_PREFIX,
+                                 annotation_category = MT_HL_ANNOTATION_PREFIX)
+
+# A mapped table (mt_apply) and each market's page URL -> the published class_source:
+# "page: <source_url>", "mapping: <source_note of the row>", "annotation: <word>", or NA when
+# no row set the class.
+mt_hl_class_source <- function(master, source_url) {
+  field <- sub(": .*$", "", master$mapped_by)
+  prefix <- unname(MT_HL_CLASS_SOURCE_BY_FIELD[field])
+  detail <- ifelse(prefix == MT_HL_PAGE_PREFIX, as.character(source_url),
+                   ifelse(prefix == MT_HL_MAPPING_PREFIX, master$mapped_source,
+                          master$annotation_category))
+  ifelse(is.na(prefix), NA_character_, paste0(prefix, detail))
+}
+
 # ── Coverage ────────────────────────────────────────────────────────
 
-# list(status, reason, n_live, unspecified_class, not_read, n_subclass_unspecified).
+# list(status, reason, n_live, unspecified_class, not_read, unmapped, n_subclass_unspecified).
 # INDETERMINATE: source_state is not "read", the table is empty or lacks a column,
 # listing_status has the no-statement word or NA, there is no live market, or (with no
-# FAIL) a live market is not_read. FAIL: a live market has class `unspecified`; FAIL
-# outranks the not_read INDETERMINATE. Else PASS. A subclass `unspecified` is counted,
-# never failed. A mixed fund (its holdings no rule decides) is listed as unspecified.
+# FAIL) a live market is not_read. FAIL: a live market has class `unspecified`, or a live
+# market is marked unmapped by mt_apply(on_unmapped = "mark") (listed in `unmapped` as
+# "<market> (<what had no row>)"); FAIL outranks the not_read INDETERMINATE. Else PASS. A
+# subclass `unspecified` is counted, never failed. A mixed fund (its holdings no rule
+# decides) is listed as unspecified.
 mt_coverage <- function(master, vocab, source_state = "read") {
   res <- function(status, reason = "", n_live = NA_integer_, unspec = character(),
-                  not_read = character(), n_sub = NA_integer_) {
+                  not_read = character(), unmapped = character(), n_sub = NA_integer_) {
     list(status = status, reason = reason, n_live = n_live, unspecified_class = unspec,
-         not_read = not_read, n_subclass_unspecified = n_sub)
+         not_read = not_read, unmapped = unmapped, n_subclass_unspecified = n_sub)
   }
   if (!identical(source_state, "read")) {
     return(res("INDETERMINATE", sprintf("the source was not read (state: %s)",
@@ -444,27 +587,38 @@ mt_coverage <- function(master, vocab, source_state = "read") {
   }
   live <- master[master$listing_status == MT_LIVE, , drop = FALSE]
   if (nrow(live) == 0L) return(res("INDETERMINATE", "the table has no live market"))
-  unspec <- live$venue_market_id[live$asset_class == mt_word(vocab, "no_statement")]
-  nr <- live$venue_market_id[live$asset_class == mt_word(vocab, "not_read")]
+  um <- if ("unmapped" %in% names(live)) !is.na(live$unmapped) & live$unmapped else
+    rep(FALSE, nrow(live))
+  # A market flagged unmapped is listed once, in `unmapped` with the value that had no row,
+  # and not again as unspecified or not_read.
+  unspec <- live$venue_market_id[!um & live$asset_class == mt_word(vocab, "no_statement")]
+  nr <- live$venue_market_id[!um & live$asset_class == mt_word(vocab, "not_read")]
   n_sub <- sum(live$asset_subclass == mt_word(vocab, "no_statement"))
-  if (length(unspec) > 0L) {
-    return(res("FAIL", sprintf("%d live market(s) read but with no asset class", length(unspec)),
-               nrow(live), unspec, nr, n_sub))
+  unm <- sprintf("%s (%s)", live$venue_market_id[um],
+                 if ("unmapped_value" %in% names(live)) live$unmapped_value[um] else character())
+  if (length(unspec) > 0L || length(unm) > 0L) {
+    why <- c(if (length(unspec) > 0L) {
+      sprintf("%d live market(s) read but with no asset class", length(unspec))
+    }, if (length(unm) > 0L) {
+      sprintf("%d live market(s) with a source value no mapping row covers", length(unm))
+    })
+    return(res("FAIL", paste(why, collapse = "; "), nrow(live), unspec, nr, unm, n_sub))
   }
   if (length(nr) > 0L) {
     return(res("INDETERMINATE", sprintf("%d live market(s) were not read", length(nr)),
-               nrow(live), unspec, nr, n_sub))
+               nrow(live), unspec, nr, unm, n_sub))
   }
-  res("PASS", "", nrow(live), unspec, nr, n_sub)
+  res("PASS", "", nrow(live), unspec, nr, unm, n_sub)
 }
 
 # ── Reporting a coverage result that is not PASS ────────────────────
 
 # Called in the target, so a FAIL or INDETERMINATE shows in the build output. PASS is silent.
-# Returns its argument unchanged and never aborts.
+# Lists the unspecified, the not_read and the unmapped markets. Returns its argument
+# unchanged and never aborts.
 mt_coverage_warn <- function(cov) {
   if (!identical(cov$status, "PASS")) {
-    ids <- c(cov$unspecified_class, cov$not_read)
+    ids <- c(cov$unspecified_class, cov$not_read, cov$unmapped)
     cli::cli_warn(c("!" = "Market coverage is {cov$status}",
                     "i" = .mt_esc(cov$reason),
                     "i" = if (length(ids) > 0L) {
@@ -479,13 +633,14 @@ mt_coverage_warn <- function(cov) {
 # ── Reading back as the job's class word ────────────────────────────
 
 # The class word the weekly job publishes for (asset_class, asset_subclass) pairs; NA when
-# the pair has none.
+# the pair has none. A subclass fund / leveraged_fund decides first; then a no-answer class
+# (unspecified, not_read) is MT_LEGACY_UNCLASSIFIED; then MT_LEGACY_HL.
 .mt_legacy_word <- function(cls, sub, vocab) {
   out <- rep(NA_character_, length(cls))
-  nr <- cls == mt_word(vocab, "not_read")
-  out[nr] <- MT_LEGACY_UNCLASSIFIED
-  out[!nr & sub == "leveraged_fund"] <- MT_LEGACY_LEVERAGED
-  out[!nr & sub == "fund"] <- MT_LEGACY_FUND
+  out[sub == "leveraged_fund"] <- MT_LEGACY_LEVERAGED
+  out[sub == "fund"] <- MT_LEGACY_FUND
+  no_answer <- cls %in% c(mt_word(vocab, "no_statement"), mt_word(vocab, "not_read"))
+  out[is.na(out) & no_answer] <- MT_LEGACY_UNCLASSIFIED
   rest <- which(is.na(out))
   exact <- match(paste(cls[rest], sub[rest]),
                  paste(MT_LEGACY_HL$asset_class, MT_LEGACY_HL$asset_subclass))
@@ -495,15 +650,26 @@ mt_coverage_warn <- function(cov) {
   out
 }
 
-# Today's class word for each row of a mapped table (listing a market read with no class
-# and no fund subclass is a pair with no word: it aborts, class mt_no_legacy_word).
-mt_legacy_hl_class <- function(master, vocab) {
+# The published class word for each row of a mapped table. A pair with no word (for
+# example volatility / index, a class the published words do not have) aborts (class
+# mt_no_legacy_word) by default; on_missing = "unclassified" (the weekly job) gives it
+# MT_LEGACY_UNCLASSIFIED instead, so one market never stops the job.
+mt_legacy_hl_class <- function(master, vocab, on_missing = "abort") {
   if (!is.data.frame(master) || !all(c("asset_class", "asset_subclass") %in% names(master))) {
     cli::cli_abort(c("x" = "The mapped table lacks asset_class or asset_subclass"),
                    class = "mt_bad_arg")
   }
+  if (!is.character(on_missing) || length(on_missing) != 1L ||
+      !on_missing %in% c("abort", "unclassified")) {
+    cli::cli_abort(c("x" = "{.arg on_missing} must be \"abort\" or \"unclassified\""),
+                   class = "mt_bad_arg")
+  }
   w <- .mt_legacy_word(master$asset_class, master$asset_subclass, vocab)
   if (anyNA(w)) {
+    if (on_missing == "unclassified") {
+      w[is.na(w)] <- MT_LEGACY_UNCLASSIFIED
+      return(w)
+    }
     pr <- unique(paste(master$asset_class, master$asset_subclass, sep = " / ")[is.na(w)])
     cli::cli_abort(c("x" = "A class and subclass have no word in today's published classes",
                      "i" = "{.val {pr}}"),

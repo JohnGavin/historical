@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-25 (the weekly job takes its market classes from the mapping file, slice 2, Refs #870, #1111)
+
+### Completed
+- The weekly Hyperliquid job (`scripts/fetch_hl_market_reference.R`) no longer holds class rules of its own. It sources `R/market_taxonomy.R` and classes every perpetual from `data/market_taxonomy/map_hyperliquid.csv` (`mt_apply(on_unmapped = "mark")`, then `mt_legacy_hl_class()` for the published `asset_class` word). The mapping file is now the one home of a Hyperliquid perpetual's class, for the job and the targets. Deleted: the job's class constants and class functions, `scripts/hl_asset_class_map.csv` and the `--class-map` flag; a new `--taxonomy-dir` flag points the script at another copy of the three taxonomy files (used by the tests).
+- `perp_markets.parquet` gains two columns, none removed or renamed: `annotation_category` (the exchange's own annotation word, as read) and `annotation_state` (`not_needed`, `asked`, `failed`, `not_asked`), so "the exchange was asked and said nothing" (`unspecified`) and "it was never read" (`not_read`) can be told apart. A word the mapping lacks is published, the market is `unclassified`, and the coverage check FAILs naming the word.
+- Acceptance A1, offline: on all 587 rows of the published table (fixture `tests/testthat/fixtures/hyperliquid/perp_markets_inputs.csv`, written by `data-raw/make_perp_markets_fixture.R` from a pinned dataset commit), the new code gives the same `asset_class`, `underlying` and `class_source`, whether the 14 live markets with no class answer null or an unknown word.
+- `.github/workflows/hl-weekly.yml`: the reference script is its own `continue-on-error` step (`market_reference`). An API or taxonomy-file failure writes nothing and last week's table is published; a specification-page failure still writes the table with the page columns carried forward. The weekly job stays green and publishes the other tables, and a third `if: always()` step of the `bars-gate` job turns the run red. Before, a page failure withheld the whole week.
+- `R/market_taxonomy.R`: `mt_apply()` gains `on_unmapped = "mark"`, a `mapped_source` column and the annotation-state rule; annotation rows fill only a market no earlier row classed; `mt_coverage()` lists unmapped markets; `mt_legacy_hl_class()` reads a no-answer class as `unclassified` and gains `on_missing = "unclassified"`. The target `mt_hl_markets` marks instead of erroring, and `mt_coverage_hl` runs on every build. The mapping's notes no longer name the deleted constants.
+
+### Known Limitations
+- Nothing has run on GitHub Actions: A1 is proved offline on the pinned fixture only. The first weekly run after the merge must print `class changes against the previously published table: 0`.
+- `qa_mt_legacy_agrees` and `tests/testthat/test-market-taxonomy-agreement.R` stay until the first clean weekly run; the `xyz:VIX` / `xyz:DXY` corrections are a later slice.
+
 ## 2026-12-24 (quality check Q9P: a pair is judged against the exchange's own newest bar, Fixes #1239)
 
 ### Completed

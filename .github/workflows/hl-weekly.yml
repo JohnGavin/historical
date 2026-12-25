@@ -10,7 +10,8 @@ name: Hyperliquid weekly history
 #   scripts/hl_history_guard.R start-date  the --start for the fetcher, derived from the
 #                                          tables, so the run asks the API only for what is new
 #   scripts/fetch_hyperliquid.R            incremental upsert onto the downloaded tables
-#   scripts/fetch_hl_market_reference.R    market names / definitions
+#   scripts/fetch_hl_market_reference.R    market names / definitions / classes, its own
+#                                          continue-on-error step (see below)
 #   scripts/hl_history_guard.R guard       new rows >= old, earliest date <= old, old keys
 #                                          within new keys, per table; any violation = exit 1
 #   scripts/hl_history_guard.R pack        raw replies -> one tar per UTC day, gzipped members
@@ -30,6 +31,10 @@ name: Hyperliquid weekly history
 # pair is refetched next run from its own last stored bar, so it gets no hole. Perp failures and
 # failures of traded spot pairs still stop the job before anything is published: a perp has one
 # run-wide start, so a week published without one of its markets could leave it a hole.
+# The third exception (#870, #1111): the market reference step (perp_markets.parquet) is
+# continue-on-error. When it fails, the rest of the week still publishes (last week's
+# perp_markets.parquet, or on a specification-page failure the refreshed table with the page
+# columns carried forward), and the bars-gate job turns the run red.
 #
 # Runtime. Measured: a FULL fetch (--start=2023-01-01, every market's whole funding history)
 # had run 9 h 10 min on the laptop and was still going (2026-11-22), which is why the start
@@ -143,6 +148,7 @@ jobs:
     outputs:
       bars: ${{ steps.gate.outputs.bars }}
       spot_idle_failed: ${{ steps.fetch.outputs.spot_idle_failed }}
+      market_reference: ${{ steps.market_reference.outcome }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
@@ -221,7 +227,22 @@ jobs:
           esac
           echo "Fetching from $start"
           Rscript scripts/fetch_hyperliquid.R --out-dir=hl_dist --raw-dir=hl_raw --intervals=1d,1h,15m,4h --start="$start"
-          Rscript scripts/fetch_hl_market_reference.R --out-dir=hl_dist --raw-dir=hl_raw
+
+      # The market reference table, perp_markets.parquet (#1084, #1111, #870). Its own step, so
+      # that its failure never withholds the week's other tables (continue-on-error):
+      #   - API failure, or a taxonomy file (data/market_taxonomy/) missing or malformed: the
+      #     script writes nothing, and last week's perp_markets.parquet (downloaded into
+      #     hl_dist) is published unchanged.
+      #   - Specification-page failure: the script still writes the table (API columns
+      #     refreshed, page columns carried forward) and that table is published; a market new
+      #     this week has no page category yet, so it is classed by annotation or left
+      #     unclassified until the page returns.
+      # Either way the step's outcome is exported, and the bars-gate job turns the run red.
+      - name: Market reference table
+        id: market_reference
+        if: ${{ !inputs.backfill_4h && !inputs.backfill_spot }}
+        continue-on-error: true
+        run: Rscript scripts/fetch_hl_market_reference.R --out-dir=hl_dist --raw-dir=hl_raw
 
       # Asset-class coverage (#1111): shows a red step when a live market is unclassified,
       # but never blocks the publish (an unclassified market is a to-do, not data loss).
@@ -341,6 +362,31 @@ jobs:
             exit 1
           fi
           echo "no idle spot pair was left out"
+
+      # The market reference step of the weekly job is continue-on-error (#870 slice 2), so the
+      # weekly job stays green and this week's other tables publish when it fails. Here the run
+      # turns red: `failure` means the market reference step failed, so the published
+      # perp_markets.parquet is either last week's or refreshed with the page columns carried
+      # forward (a specification-page failure): see the weekly job's step log.
+      # `success` and `skipped` (a backfill run) are green; any other value is "could not
+      # decide", also red. Independent of the two steps above (always()).
+      - name: Fail if the market reference step failed
+        if: always()
+        env:
+          MARKET_REFERENCE: ${{ needs.weekly.outputs.market_reference }}
+        run: |
+          case "$MARKET_REFERENCE" in
+            success|skipped)
+              echo "market reference step: $MARKET_REFERENCE"
+              exit 0
+              ;;
+            failure)
+              echo "::error::the market reference step failed, so the published perp_markets.parquet is either last week's or refreshed with the page columns carried forward: see the weekly job's 'Market reference table' step log. The other tables were published."
+              exit 1
+              ;;
+          esac
+          echo "::error::could not decide: the weekly job reported no usable outcome of the market reference step (got '$MARKET_REFERENCE')."
+          exit 1
 
   # The 5-minute candles as one file per UTC day (#1103). Its own job: a failure here never
   # blocks the tables, and the tables' failure never blocks this.
