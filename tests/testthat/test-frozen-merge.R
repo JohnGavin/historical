@@ -26,7 +26,6 @@ TOL <- 1e-3
 test_that("an identical refetch returns the stored rows unchanged (rule C)", {
   s <- .fm_mk("GC=F", .fm_days(10), 100 + 0:9)
   m <- fm_merge(s, s, TOL)
-  expect_identical(m$status, 0L)
   expect_identical(.fm_rows(m, "GC=F"), s)
   r <- .fm_rep(m, "GC=F")
   expect_identical(c(r$rule, r$verdict), c("C", "PASS"))
@@ -99,7 +98,6 @@ test_that("any other revision holds the series: nothing appended or replaced (ru
   expect_identical(c(r$rows_revised, r$rows_added), c(1L, 0L))
   expect_identical(c(r$first_revised_date, r$last_revised_date), rep(format(d[2]), 2))
   expect_equal(r$max_rel_change, 0.1)
-  expect_identical(m$status, 0L)
 })
 
 test_that("two different ratios are not a re-basing (rule E)", {
@@ -122,13 +120,101 @@ test_that("a reply with fewer than half the stored rows is held (rule B)", {
   expect_identical(c(r$rule, r$verdict, r$label), c("B", "FAIL", "collapse"))
 })
 
-test_that("a stored series with no reply stops the run (rule A, status 3)", {
+test_that("a stored series with no reply is held as INDETERMINATE; the others merge (rule A)", {
   d <- .fm_days(10)
   s <- rbind(.fm_mk("GC=F", d, 100 + 0:9), .fm_mk("SI=F", d, 20 + 0:9))
-  m <- fm_merge(s, s[s$series_id == "GC=F", ], TOL)
-  expect_identical(m$status, 3L)
+  f <- rbind(s[s$series_id == "GC=F", ], .fm_mk("GC=F", "2026-01-11", 110))
+  m <- fm_merge(s, f, TOL)
   r <- .fm_rep(m, "SI=F")
-  expect_identical(c(r$rule, r$verdict), c("A", "INDETERMINATE"))
+  expect_identical(c(r$rule, r$verdict, r$label), c("A", "INDETERMINATE", "no reply"))
+  expect_equal(.fm_rows(m, "SI=F"), .fm_rows(list(data = s), "SI=F"))   # held
+  expect_identical(r$rows_written, 10L)
+  expect_identical(.fm_rows(m, "GC=F"), .fm_rows(list(data = f), "GC=F"))   # merged
+  expect_identical(.fm_rep(m, "GC=F")$rule, "C")
+})
+
+test_that("a re-based reply that omits the earliest stored dates keeps them on the reply's basis (rule D)", {
+  d <- .fm_days(12)
+  s <- .fm_mk("PDBC", d, 10 * cumprod(c(1, 1 + 0.01 * sin(seq_len(11)))))
+  k <- 0.75
+  v <- s$value
+  v[1:7] <- v[1:7] * k                       # re-based before the break (date 8)
+  f <- .fm_mk("PDBC", d[-(1:3)], v[-(1:3)])  # the reply has lost the three earliest dates
+  m <- fm_merge(s, f, TOL)
+  r <- .fm_rep(m, "PDBC")
+  expect_identical(c(r$rule, r$verdict), c("D", "PASS"))
+  expect_identical(r$break_date, format(d[8]))
+  expect_identical(r$rows_not_returned, 3L)
+  out <- .fm_rows(m, "PDBC")
+  expect_identical(out$date, d)                                   # nothing deleted
+  expect_equal(out$value[1:3], s$value[1:3] * r$ratio)            # kept, rescaled
+  expect_identical(out$value[4:12], f$value)                      # replaced from the reply
+  # every day-on-day ratio, across the kept and replaced dates, is the stored one,
+  # except at the break itself (where the vendor's adjustment lands)
+  same <- setdiff(2:12, 8)
+  expect_equal(out$value[same] / out$value[same - 1L], s$value[same] / s$value[same - 1L],
+               tolerance = TOL)
+
+  # every shared date re-based (no break): every kept date is rescaled
+  f2 <- .fm_mk("PDBC", d[-(1:3)], s$value[-(1:3)] * k)
+  m2 <- fm_merge(s, f2, TOL)
+  expect_identical(.fm_rep(m2, "PDBC")$rule, "D")
+  out2 <- .fm_rows(m2, "PDBC")
+  expect_identical(out2$date, d)
+  expect_equal(out2$value[2:12] / out2$value[1:11], s$value[2:12] / s$value[1:11], tolerance = TOL)
+
+  # a stored date not returned on or after the break is kept as stored
+  f3 <- f[f$date != d[10], ]
+  m3 <- fm_merge(s, f3, TOL)
+  out3 <- .fm_rows(m3, "PDBC")
+  expect_identical(out3$value[out3$date == d[10]], s$value[10])
+})
+
+test_that("rule D needs a positive ratio on enough re-based dates; otherwise rule E", {
+  d <- .fm_days(10)
+  s <- .fm_mk("PDBC", d, 10 + 0:9)
+  one <- s
+  one$value[1] <- one$value[1] * 0.75        # only the earliest date revised
+  m <- fm_merge(s, one, TOL)
+  expect_identical(.fm_rep(m, "PDBC")$rule, "E")
+  expect_identical(.fm_rows(m, "PDBC"), s)
+  expect_identical(FM_REBASE_MIN_DATES, 2L)
+  flip <- s
+  flip$value[1:5] <- -flip$value[1:5]        # a sign-flipped prefix: ratio -1
+  expect_identical(.fm_rep(fm_merge(s, flip, TOL), "PDBC")$rule, "E")
+  two <- s
+  two$value[1:2] <- two$value[1:2] * 0.75    # the minimum: two re-based dates
+  expect_identical(.fm_rep(fm_merge(s, two, TOL), "PDBC")$rule, "D")
+})
+
+test_that("a reply with a new 0, NaN or infinite value holds only that series; later merges go on", {
+  d <- .fm_days(10)
+  s <- rbind(.fm_mk("GC=F", d, 100 + 0:9), .fm_mk("SI=F", d, 20 + 0:9))
+  for (bad in c(0, NaN, Inf)) {
+    f <- rbind(s, .fm_mk(c("GC=F", "SI=F"), "2026-01-11", c(bad, 30)))
+    m <- fm_merge(s, f, TOL)
+    r <- .fm_rep(m, "GC=F")
+    expect_identical(c(r$rule, r$verdict, r$label), c("invalid", "FAIL", "invalid value"))
+    expect_equal(.fm_rows(m, "GC=F"), .fm_rows(list(data = s), "GC=F"))   # nothing written
+    expect_identical(.fm_rep(m, "SI=F")$rule, "C")
+    expect_identical(nrow(.fm_rows(m, "SI=F")), 11L)
+    # two more weekly merges with the same bad reply: no abort, SI=F keeps refreshing
+    f2 <- rbind(f, .fm_mk(c("GC=F", "SI=F"), "2026-01-12", c(111, 31)))
+    m2 <- fm_merge(m$data, f2, TOL)
+    f3 <- rbind(f2, .fm_mk(c("GC=F", "SI=F"), "2026-01-13", c(112, 32)))
+    m3 <- fm_merge(m2$data, f3, TOL)
+    expect_identical(.fm_rep(m3, "GC=F")$verdict, "FAIL")
+    expect_identical(nrow(.fm_rows(m3, "SI=F")), 13L)
+    expect_false(any(m3$data$value == 0 | !is.finite(m3$data$value)))
+  }
+  # a series new to the table with an invalid value is not added
+  n <- fm_merge(s, rbind(s, .fm_mk("HG=F", d[1:2], c(4, 0))), TOL)
+  expect_identical(.fm_rep(n, "HG=F")$rule, "invalid")
+  expect_false("HG=F" %in% n$data$series_id)
+  # a missing value (NA) is still malformed input
+  na <- s
+  na$value[1] <- NA_real_
+  expect_error(fm_merge(s, na, TOL), class = "fm_bad_input")
 })
 
 test_that("a series new to the stored table is added whole", {
@@ -168,7 +254,7 @@ test_that("an accepted revision replaces that series only; a collapse cannot be 
   expect_identical(m$accept_unknown, "ZZ=F")
 })
 
-test_that("relative difference uses the absolute stored value; a stored 0 aborts", {
+test_that("relative difference uses the absolute stored value; a stored 0 equals only a 0", {
   d <- .fm_days(4)
   s <- .fm_mk("CL=F", d, c(18, -37.63, 10, 11))
   f <- s
@@ -178,7 +264,21 @@ test_that("relative difference uses the absolute stored value; a stored 0 aborts
   expect_identical(.fm_rep(fm_merge(s, f, TOL), "CL=F")$rule, "E")
   z <- s
   z$value[2] <- 0
-  expect_error(fm_merge(z, s, TOL), class = "fm_zero_stored")
+  m <- fm_merge(z, z, TOL)                       # a stored 0, replied as exactly 0
+  expect_identical(.fm_rep(m, "CL=F")$rule, "C")
+  expect_identical(.fm_rows(m, "CL=F"), z)
+  e <- fm_merge(z, s, TOL)                       # a stored 0, replied as -37.63
+  expect_identical(c(.fm_rep(e, "CL=F")$rule, .fm_rep(e, "CL=F")$verdict), c("E", "FAIL"))
+  expect_identical(.fm_rows(e, "CL=F"), z)
+  # a stored 0 inside a re-based prefix does not enter the ratio, and its non-zero
+  # reply holds the series
+  d8 <- .fm_days(8)
+  z8 <- .fm_mk("PDBC", d8, c(10, 0, 12, 13, 14, 15, 16, 17))
+  r8 <- z8
+  r8$value[1:4] <- r8$value[1:4] * 0.75
+  expect_identical(.fm_rep(fm_merge(z8, r8, TOL), "PDBC")$rule, "D")
+  r8$value[2] <- 1
+  expect_identical(.fm_rep(fm_merge(z8, r8, TOL), "PDBC")$rule, "E")
 })
 
 test_that("malformed input aborts with a class", {

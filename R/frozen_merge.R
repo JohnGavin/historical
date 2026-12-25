@@ -11,17 +11,22 @@
 # fm_refresh_check(), which read one small text file each.
 #
 # A series is the pair (series_id, source); rows are keyed by (series_id, source,
-# date). "Relative difference" is abs(fresh - stored) / abs(stored); a stored value
-# of exactly 0 cannot be compared and aborts (class fm_zero_stored). Shared dates
-# are the stored dates, other than the latest stored date, that the reply also
-# has. The latest stored date is always replaceable (a part-day bar is often
-# replaced the next week) and is never a revision. New dates are every reply date
-# absent from the stored series (older back-filled dates included).
+# date). "Relative difference" is abs(fresh - stored) / abs(stored). A stored value
+# of exactly 0 equals a reply only when the reply is also exactly 0; any other
+# reply on that date is outside the tolerance, and a stored 0 never enters the
+# ratio of rule D. Shared dates are the stored dates, other than the latest stored
+# date, that the reply also has. The latest stored date is always replaceable (a
+# part-day bar is often replaced the next week) and is never a revision. New dates
+# are every reply date absent from the stored series (older back-filled dates
+# included).
 #
 # Rules, tested in this order, first match:
-#   A  the reply has no rows for a stored series. Nothing is written for ANY series
-#      this run; fm_merge() returns status 3 and the caller writes nothing.
-#      Verdict INDETERMINATE.
+#   A  the reply has no rows for a stored series: HOLD (stored rows kept). Verdict
+#      INDETERMINATE, label "no reply". The other series merge as normal.
+#   invalid  the reply for the series holds a value that is NaN, infinite, or 0
+#      where the stored value on that date is not also 0: HOLD (nothing of that
+#      series is written; a series new to the table is not added). Verdict FAIL,
+#      label "invalid value".
 #   B  the reply has fewer than half the stored rows: HOLD (stored rows kept,
 #      nothing appended or replaced). Verdict FAIL, label "collapse".
 #   C  every shared value is within the tolerance: keep stored values, replace the
@@ -29,24 +34,31 @@
 #      are kept and counted as "not returned". Verdict PASS.
 #   D  a prefix re-basing: on every shared date up to the last one outside the
 #      tolerance, fresh/stored is within the tolerance of the MEDIAN of those
-#      ratios, every later shared date is within the tolerance of 1, and the median
-#      differs from 1 by more than the tolerance. REPLACE the series whole from the
-#      reply. Verdict PASS, label "re-based", with the ratio and the break date (the
-#      first shared date back at a ratio of 1; empty when every shared date is
-#      re-based).
+#      ratios, every later shared date is within the tolerance of 1, the median is
+#      greater than 0 and differs from 1 by more than the tolerance, and at least
+#      FM_REBASE_MIN_DATES shared dates are re-based. REPLACE the series from the
+#      reply. Stored dates the reply no longer has are kept (counted as "not
+#      returned"): one before the break date is multiplied by the ratio, so the
+#      whole series stays on one basis; one on or after it is kept as stored.
+#      Verdict PASS, label "re-based", with the ratio and the break date (the first
+#      shared date back at a ratio of 1; empty when every shared date is re-based,
+#      and then every kept date is multiplied by the ratio).
 #   E  anything else: HOLD. Verdict FAIL, label "revised", with the rows, the
 #      largest relative change and the first and last revised date.
 # A series new to the stored table is added whole (label "new", PASS).
 #
 # Accepting a held revision: a series id passed in `accept` replaces that series
 # whole from the reply, only when it is in rule E this run (label "accepted",
-# PASS). Named in rule A or B it is refused; in rule C, D or new it is not needed.
+# PASS). Named in rule A, invalid or B it is refused; in rule C, D or new it is not
+# needed.
 #
 # The tolerance has one home, data/data_tolerance.tsv (read by fm_read_tolerance()).
 
 FM_COLS <- c("date", "value", "series_id", "source")
 FM_TOL_COLS <- c("dataset", "rel_tolerance", "reason")
 FM_VERDICTS <- c("PASS", "FAIL", "INDETERMINATE")
+# Rule D needs at least this many re-based shared dates before the break.
+FM_REBASE_MIN_DATES <- 2L
 FM_REPORT_COLS <- c(
   "run_started_at", "run_id", "dataset", "rel_tolerance",
   "series_id", "source", "rule", "verdict", "label", "accept",
@@ -108,8 +120,9 @@ fm_read_tolerance <- function(path, dataset) {
 
 # A plain data frame of FM_COLS. Aborts (class fm_bad_input) on a missing column,
 # a date column that is not Date, a non-numeric or missing value, a missing key or
-# a duplicated (series_id, source, date).
-.fm_check_frame <- function(d, what) {
+# a duplicated (series_id, source, date). With `allow_nan`, a NaN value passes (the
+# reply: a NaN or infinite value holds only its series, rule invalid).
+.fm_check_frame <- function(d, what, allow_nan = FALSE) {
   if (!is.data.frame(d)) .fm_abort(sprintf("The %s table is not a data frame", what), "fm_bad_input")
   miss <- setdiff(FM_COLS, names(d))
   if (length(miss) > 0L) {
@@ -130,7 +143,8 @@ fm_read_tolerance <- function(path, dataset) {
     .fm_abort(sprintf("The %s table has a missing key (series_id, source or date)", what),
               "fm_bad_input")
   }
-  if (anyNA(d$value)) .fm_abort(sprintf("The %s table has a missing value", what), "fm_bad_input")
+  missing <- if (allow_nan) is.na(d$value) & !is.nan(d$value) else is.na(d$value)
+  if (any(missing)) .fm_abort(sprintf("The %s table has a missing value", what), "fm_bad_input")
   dup <- duplicated(paste(d$series_id, d$source, as.integer(d$date), sep = "\r"))
   if (any(dup)) {
     .fm_abort(sprintf("The %s table has %d duplicated (series_id, source, date) row(s)",
@@ -161,8 +175,12 @@ fm_read_tolerance <- function(path, dataset) {
     r$rule <- rule; r$verdict <- verdict; r$label <- label
     r
   }
-  if (nrow(x) == 0L) return(set("new", "PASS", "new"))
   if (nrow(y) == 0L) return(set("A", "INDETERMINATE", "no reply"))
+  # a reply value that is NaN, infinite, or a 0 not already stored on that date
+  xv <- x$value[match(as.integer(y$date), as.integer(x$date))]
+  bad <- !is.finite(y$value) | (y$value == 0 & (is.na(xv) | xv != 0))
+  if (any(bad)) return(set("invalid", "FAIL", "invalid value"))
+  if (nrow(x) == 0L) return(set("new", "PASS", "new"))
   if (nrow(y) < 0.5 * nrow(x)) return(set("B", "FAIL", "collapse"))
 
   latest <- max(x$date)
@@ -174,12 +192,11 @@ fm_read_tolerance <- function(path, dataset) {
   dts <- xs$date[ok]
   r$rows_shared <- length(sv)
   if (length(sv) == 0L) return(set("C", "PASS", "merged"))
-  if (any(sv == 0)) {
-    .fm_abort("A stored value of exactly 0 cannot be compared by relative difference",
-              "fm_zero_stored",
-              sprintf("%s %s %s", x$series_id[1], x$source[1], format(dts[sv == 0][1])))
-  }
+  # a stored 0 equals only a reply of exactly 0 (relative difference 0); any other
+  # reply on that date is outside the tolerance (Inf)
+  zero <- sv == 0
   rel <- abs(fv - sv) / abs(sv)
+  rel[zero] <- ifelse(fv[zero] == 0, 0, Inf)
   within <- rel <= rel_tol
   r$rows_within_tol <- sum(within)
   r$rows_revised <- sum(!within)
@@ -188,10 +205,14 @@ fm_read_tolerance <- function(path, dataset) {
 
   r$first_revised_date <- format(min(dts[!within]))
   r$last_revised_date <- format(max(dts[!within]))
+  if (any(zero & !within)) return(set("E", "FAIL", "revised"))
   last_bad <- max(which(!within))
-  pre <- fv[seq_len(last_bad)] / sv[seq_len(last_bad)]
-  k <- stats::median(pre)
-  if (is.finite(k) && k != 0 && all(abs(pre - k) / abs(k) <= rel_tol) && abs(k - 1) > rel_tol) {
+  idx <- seq_len(last_bad)
+  idx <- idx[!zero[idx]]                     # a stored 0 never enters the ratio
+  pre <- fv[idx] / sv[idx]
+  k <- if (length(pre) > 0L) stats::median(pre) else NA_real_
+  if (length(pre) >= FM_REBASE_MIN_DATES && is.finite(k) && k > 0 &&
+      all(abs(pre - k) / abs(k) <= rel_tol) && abs(k - 1) > rel_tol) {
     r$ratio <- k
     if (last_bad < length(dts)) r$break_date <- format(dts[last_bad + 1L])
     return(set("D", "PASS", "re-based"))
@@ -207,14 +228,13 @@ fm_read_tolerance <- function(path, dataset) {
 #'   series_id, source. `stored` may have zero rows (first run).
 #' @param rel_tol the relative tolerance (from fm_read_tolerance()).
 #' @param accept series ids whose rule-E revision is accepted this run.
-#' @return list(data, report, status, accept_unknown): `data` the merged table
-#'   (sorted by source, series_id, date); `report` one row per series; `status` 3
-#'   when any series is rule A (write nothing), else 0; `accept_unknown` the ids in
-#'   `accept` that match no series.
+#' @return list(data, report, accept_unknown): `data` the merged table (sorted by
+#'   source, series_id, date); `report` one row per series; `accept_unknown` the ids
+#'   in `accept` that match no series.
 fm_merge <- function(stored, fresh, rel_tol, accept = character()) {
   .fm_check_tol(rel_tol)
   stored <- .fm_check_frame(stored, "stored")
-  fresh <- .fm_check_frame(fresh, "fresh")
+  fresh <- .fm_check_frame(fresh, "fresh", allow_nan = TRUE)
   accept <- unique(accept[!is.na(accept) & nzchar(accept)])
 
   sk <- .fm_key(stored)
@@ -237,7 +257,7 @@ fm_merge <- function(stored, fresh, rel_tol, accept = character()) {
 
     acc <- NA_character_
     if (id %in% accept) {
-      acc <- switch(cl$rule, E = "applied", A = , B = "refused", "not needed")
+      acc <- switch(cl$rule, E = "applied", A = , invalid = , B = "refused", "not needed")
     }
     if (identical(acc, "applied")) {
       cl$verdict <- "PASS"
@@ -247,8 +267,18 @@ fm_merge <- function(stored, fresh, rel_tol, accept = character()) {
     xd <- as.integer(x$date)
     yd <- as.integer(y$date)
     y_new <- !(yd %in% xd)
-    if (cl$rule %in% c("new", "D") || identical(acc, "applied")) {
+    if (cl$rule == "new" || identical(acc, "applied")) {
       out <- y
+      added <- sum(y_new)
+    } else if (cl$rule == "D") {
+      # the reply, plus the stored dates it no longer has: before the break date on
+      # the reply's basis (times the ratio), on or after it as stored
+      kept <- x[!(xd %in% yd), , drop = FALSE]
+      cut <- if (is.na(cl$break_date)) Inf else as.integer(as.Date(cl$break_date))
+      pre <- as.integer(kept$date) < cut
+      kept$value[pre] <- kept$value[pre] * cl$ratio
+      out <- rbind(y, kept)
+      out <- out[order(out$date), , drop = FALSE]
       added <- sum(y_new)
     } else if (cl$rule == "C") {
       latest <- max(xd)
@@ -279,9 +309,7 @@ fm_merge <- function(stored, fresh, rel_tol, accept = character()) {
   rownames(data) <- NULL
   report <- if (length(rows) > 0L) do.call(rbind, rows) else NULL
   known_ids <- unique(c(stored$series_id, fresh$series_id))
-  list(data = data, report = report,
-       status = if (!is.null(report) && any(report$rule == "A")) 3L else 0L,
-       accept_unknown = setdiff(accept, known_ids))
+  list(data = data, report = report, accept_unknown = setdiff(accept, known_ids))
 }
 
 # ── The refresh report ─────────────────────────────────────────────

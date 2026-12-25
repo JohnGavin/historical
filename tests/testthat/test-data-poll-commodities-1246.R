@@ -43,13 +43,27 @@ test_that("the red-signal job reads this run's report after the poll, whatever t
 })
 
 test_that("the plan job emits sources as a JSON array of quoted names, the form the job's if tests", {
-  sel <- .dp()$jobs$plan$steps[[1]]$run
-  expect_match(sel, "jq -R . | jq -sc .", fixed = TRUE)
-  json_array <- function(x) {
-    paste0("[", paste0("\"", strsplit(trimws(x), " +")[[1]], "\"", collapse = ","), "]")
+  bash <- Sys.which("bash")
+  jq <- Sys.which("jq")
+  if (!nzchar(bash) || !nzchar(jq)) {
+    skip("bash or jq is not on the PATH, so the plan step's json_array() cannot be run")
   }
-  expect_true(grepl("\"commodities\"", json_array("ecb guardian commodities cboe_vol"), fixed = TRUE))
-  expect_false(grepl("\"commodities\"", json_array("ecb guardian"), fixed = TRUE))
+  # the plan step's own shell function, cut from the workflow text: from its
+  # `json_array() {` line to the first line that is only `}`
+  sel <- strsplit(.dp()$jobs$plan$steps[[1]]$run, "\n", fixed = TRUE)[[1]]
+  from <- grep("^\\s*json_array\\(\\)\\s*\\{\\s*$", sel)
+  expect_length(from, 1L)
+  to <- from + which(grepl("^\\s*\\}\\s*$", sel[-seq_len(from)]))[1]
+  expect_false(is.na(to))
+  script <- withr::local_tempfile(fileext = ".sh")
+  writeLines(c(sel[from:to], 'json_array "$1"'), script)
+  run <- function(sources) {
+    system2(bash, c(script, shQuote(sources)), stdout = TRUE, stderr = TRUE)
+  }
+  listed <- run("ecb guardian commodities cboe_vol")
+  expect_identical(listed, "[\"ecb\",\"guardian\",\"commodities\",\"cboe_vol\"]")
+  expect_true(grepl("\"commodities\"", listed, fixed = TRUE))
+  expect_false(grepl("\"commodities\"", run("ecb guardian"), fixed = TRUE))
 })
 
 test_that("the commodity file, the tolerance file and the refresh check are targets", {

@@ -11,10 +11,11 @@
 #
 # Each run merges the live reply into data/raw/commodities.parquet one series at a
 # time by the rules A to E in R/frozen_merge.R (stored past values within the
-# tolerance are kept; a prefix re-basing replaces the series whole; any other
-# revision or a collapse holds the series; a stored series with no reply stops the
-# run). It writes a per-series refresh report, data/raw/commodities_refresh.csv,
-# beside the file. The tolerance has one home, data/data_tolerance.tsv.
+# tolerance are kept; a prefix re-basing replaces the series from the reply; any
+# other revision, an invalid value or a collapse holds the series; a stored series
+# with no reply is held as INDETERMINATE while the others merge). It writes a
+# per-series refresh report, data/raw/commodities_refresh.csv, beside the file. The
+# tolerance has one home, data/data_tolerance.tsv.
 #
 # Environment:
 #   FRED_API_KEY      required
@@ -23,10 +24,11 @@
 #   GITHUB_RUN_ID     recorded in the report ("local" when unset)
 #
 # Exit codes:
-#   0  the file and the report were written (a held series is a FAIL row inside the
-#      report, read by scripts/check_commodities_refresh.R; it does not fail here)
-#   3  nothing was written: an error, nothing fetched, or a stored series had no
-#      reply (rule A), so the workflow's retry ladder polls again
+#   0  the file and the report were written (a held series is a FAIL row, and a
+#      stored series with no reply an INDETERMINATE row, inside the report, read by
+#      scripts/check_commodities_refresh.R; neither fails here)
+#   3  nothing was written: an error, or no series at all was fetched, so the
+#      workflow's retry ladder polls again
 # There is no exit 1: an error never shares an exit with a held series.
 
 suppressPackageStartupMessages({
@@ -225,8 +227,8 @@ fc_parse_accept <- function(x) {
 # written to temporary files in the same folder first and renamed only when both
 # writes succeeded, the report last, so an error leaves the old file and the old
 # report in place. Returns list(status, report, merged): status 0 written, 3
-# nothing written (rule A, or nothing fetched). `write_parquet` is injectable so a
-# test can make the write fail.
+# nothing written (nothing fetched). `write_parquet` is injectable so a test can
+# make the write fail.
 fc_refresh <- function(fresh, paths = fc_paths(), accept = character(),
                        run_id = "local",
                        run_started_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
@@ -248,13 +250,6 @@ fc_refresh <- function(fresh, paths = fc_paths(), accept = character(),
     cli_warn("ACCEPT_REVISION names no stored or fetched series: {.val {m$accept_unknown}}")
   }
   .fc_print_report(m$report)
-  if (m$status != 0L) {
-    no_reply <- m$report$series_id[m$report$rule == "A"]
-    cli_alert_danger(paste0(
-      "INDETERMINATE: no reply for stored series ", paste(no_reply, collapse = ", "),
-      "; nothing written for any series this run"))
-    return(list(status = 3L, report = m$report, merged = NULL))
-  }
 
   report <- fm_report_table(m$report, FC_DATASET, rel_tol, run_id, run_started_at)
   out_dir <- dirname(paths$stored)

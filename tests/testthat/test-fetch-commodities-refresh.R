@@ -62,15 +62,23 @@ test_that("the tolerance is read from its file: changing the file changes the ve
   expect_identical(.fcr_read(tight$stored), .fcr_read(loose$stored))   # both kept stored
 })
 
-test_that("a stored series with no reply writes nothing and exits 3 (rule A)", {
+test_that("a stored series with no reply is held as INDETERMINATE; the rest is written and the run exits 0 (rule A)", {
   stored <- rbind(.fcr_mk("GC=F", 20), .fcr_mk("SI=F", 20, 20))
   p <- .fcr_setup(0.01, stored)
   writeLines("old report", p$report)
-  before <- tools::md5sum(c(p$stored, p$report))
-  st <- .fcr_quiet(fc_main(function() stored[stored$series_id == "GC=F", ], paths = p,
-                           accept = character()))
-  expect_identical(st, 3L)
-  expect_identical(tools::md5sum(c(p$stored, p$report)), before)
+  fresh <- rbind(stored[stored$series_id == "GC=F", ], .fcr_mk("GC=F", 1, 500, from = "2026-02-01"))
+  st <- .fcr_quiet(fc_main(function() fresh, paths = p, accept = character(), run_id = "11"))
+  expect_identical(st, 0L)
+  out <- .fcr_read(p$stored)
+  expect_identical(out$value[out$series_id == "SI=F"], stored$value[stored$series_id == "SI=F"])
+  expect_identical(sum(out$series_id == "GC=F"), 21L)          # the other series merged
+  rep <- utils::read.csv(p$report, colClasses = "character", na.strings = "")
+  expect_identical(unique(rep$run_id), "11")
+  expect_identical(rep$verdict[rep$series_id == "SI=F"], "INDETERMINATE")
+  expect_identical(rep$rule[rep$series_id == "SI=F"], "A")
+  expect_identical(rep$verdict[rep$series_id == "GC=F"], "PASS")
+  # the red signal: the check script reads that report as INDETERMINATE (exit 3)
+  expect_identical(ccr_main(c(paste0("--report=", p$report), "--run-id=11"), out = function(...) NULL), 3L)
 })
 
 test_that("nothing fetched, or an error, exits 3 and writes nothing", {

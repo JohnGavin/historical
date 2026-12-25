@@ -14,7 +14,8 @@
 #                  one in this file (else FAIL)
 #
 # Exit codes: 0 every series PASS; 1 a series is held (FAIL) or the tolerance
-# differs; 2 usage; 3 the report is missing, unreadable, or not from this run.
+# differs; 2 usage; 3 the report is missing, unreadable, or not from this run, or
+# (with no FAIL) a stored series had no reply (rule A, held as INDETERMINATE).
 # A re-based series (rule D) stays green and is named on a ::notice:: line.
 
 .ccr_root <- function() {

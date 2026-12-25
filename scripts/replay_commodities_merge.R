@@ -92,7 +92,7 @@ rcm_replay <- function(versions, rel_tol, mode = c("pair", "chain"), accept = li
     acc <- if (is.null(accept[[labels[i]]])) character() else accept[[labels[i]]]
     m <- fm_merge(base, cur, rel_tol, accept = acc)
     out[[i - 1L]] <- data.frame(to = labels[i], m$report, stringsAsFactors = FALSE)
-    if (m$status == 0L) state <- m$data
+    state <- m$data
     prev <- cur
   }
   r <- do.call(rbind, out)

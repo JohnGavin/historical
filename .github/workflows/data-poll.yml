@@ -307,13 +307,15 @@ jobs:
 
   # The red signal for the commodity refresh (#1246). fetch_commodities.R exits 0
   # whenever it wrote a consistent file and report, even when it held a series
-  # (a revision or a collapse), so the commit step and retry ladder behave as before
-  # and macro_daily is not blocked by a commodity revision. This job reads the
-  # report the commodity leg just committed: exit 0 every series PASS (a re-based
-  # series is named on a notice line), 1 a series is held, 3 the report is missing,
-  # unreadable, or not from this run (for example the commodity leg failed). A held
-  # series stays held, and this job red, every week until it is accepted through
-  # the accept_revision input.
+  # (a revision, an invalid value, a collapse, or a stored series with no reply), so
+  # the commit step and retry ladder behave as before and macro_daily is not blocked
+  # by a commodity problem. This job reads the report the commodity leg just
+  # committed: exit 0 every series PASS (a re-based series is named on a notice
+  # line), 1 a series is held, 3 the report is missing, unreadable, or not from this
+  # run (for example the commodity leg failed), or a stored series had no reply. A
+  # held revision stays held, and this job red, every week until it is accepted
+  # through the accept_revision input; a series the vendor dropped for good stays
+  # red until a reviewed pull request removes it from the stored file.
   commodities-refresh-verdict:
     needs: [plan, poll]
     if: always() && contains(needs.plan.outputs.sources, '"commodities"')
