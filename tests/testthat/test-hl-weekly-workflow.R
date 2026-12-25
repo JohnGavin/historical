@@ -274,13 +274,62 @@ test_that("backfill_spot: spot pairs only, every interval, from 2023-01-01, exac
   expect_equal(.step("weekly", "fetch_hyperliquid.R")$env$BACKFILL_SPOT, "${{ inputs.backfill_spot }}")
 })
 
-test_that("the weekly path is unchanged by backfill_spot: derived start, no --perp=false, then the reference fetch", {
+test_that("the weekly path is unchanged by backfill_spot: derived start, no --perp=false; the reference fetch is its own step", {
   r <- .run_fetch_step(spot = "false")
-  expect_length(r$args, 3L)
+  expect_length(r$args, 2L)
   expect_match(r$args[1], "hl_history_guard.R start-date", fixed = TRUE)
   expect_match(r$args[2], "--intervals=1d,1h,15m,4h --start=2026-11-14", fixed = TRUE)
   expect_false(grepl("--perp", r$args[2], fixed = TRUE))
-  expect_match(r$args[3], "fetch_hl_market_reference.R", fixed = TRUE)
+  expect_false(any(grepl("fetch_hl_market_reference.R", r$args, fixed = TRUE)))
+})
+
+# ── The market reference as its own continue-on-error step (#870 slice 2, #1111) ────────────
+
+test_that("the reference script is its own continue-on-error step, after the fetch, before the guard", {
+  steps <- .wf()$jobs$weekly$steps
+  runs <- .runs_of("weekly")
+  ref <- grep("fetch_hl_market_reference.R --out-dir=hl_dist --raw-dir=hl_raw", runs, fixed = TRUE)
+  expect_length(ref, 1L)
+  step <- steps[[ref]]
+  expect_identical(step$id, "market_reference")
+  expect_true(isTRUE(step$`continue-on-error`))
+  expect_identical(trimws(step$run), "Rscript scripts/fetch_hl_market_reference.R --out-dir=hl_dist --raw-dir=hl_raw")
+  # the same condition as the coverage step (skipped in the two backfill runs)
+  expect_identical(step$`if`, .step("weekly", "--check-coverage")$`if`)
+  expect_identical(step$`if`, "${{ !inputs.backfill_4h && !inputs.backfill_spot }}")
+  # no longer inside the fetch step
+  expect_false(grepl("fetch_hl_market_reference.R", .fetch_step()$run, fixed = TRUE))
+  at <- function(pat) grep(pat, runs, fixed = TRUE)[1]
+  expect_lt(at("fetch_hyperliquid.R --out-dir=hl_dist --raw-dir=hl_raw --intervals=1d"), ref)
+  expect_lt(ref, at("--check-coverage"))
+  expect_lt(ref, at("hl_history_guard.R guard"))
+  # the step's outcome is a job output of weekly
+  expect_identical(.wf()$jobs$weekly$outputs$market_reference,
+                   "${{ steps.market_reference.outcome }}")
+})
+
+test_that("bars-gate has a third always() step that turns the run red when the reference step failed", {
+  job <- .wf()$jobs$`bars-gate`
+  expect_length(job$steps, 3L)
+  step <- job$steps[[3]]
+  expect_identical(step$name, "Fail if the market reference did not update")
+  expect_identical(step$`if`, "always()")
+  expect_identical(step$env$MARKET_REFERENCE, "${{ needs.weekly.outputs.market_reference }}")
+  run <- function(v) {
+    f <- withr::local_tempfile()
+    writeLines(step$run, f)
+    withr::local_envvar(MARKET_REFERENCE = v)
+    system2("bash", c("-e", f), stdout = FALSE, stderr = FALSE)
+  }
+  expect_equal(run("success"), 0L)
+  expect_equal(run("skipped"), 0L)          # a backfill run: the step did not run
+  expect_equal(run("failure"), 1L)
+  expect_equal(run(""), 1L)                 # could not decide
+  expect_equal(run("cancelled"), 1L)
+  # no failing step was added inside weekly: no weekly step reads the reference outcome, so the
+  # weekly job (and with it the trade-set job) stays green when only the reference step failed
+  wk <- .wf()$jobs$weekly$steps
+  expect_false(any(vapply(wk, function(s) grepl("market_reference.outcome", paste(s$run %||% "", collapse = " "), fixed = TRUE), logical(1))))
 })
 
 test_that("backfill_spot is exclusive with the other inputs (the inputs job counts it, exit 2)", {
@@ -320,7 +369,7 @@ test_that("the fetch step has id `fetch` and the weekly job exports its spot_idl
 
 test_that("bars-gate has a second step that always runs, reads the count, and the job still has no `if`", {
   job <- .wf()$jobs$`bars-gate`
-  expect_length(job$steps, 2L)
+  expect_length(job$steps, 3L)                              # the third: the market reference
   expect_null(job$`if`)                                    # skipped when weekly is skipped, as before
   expect_identical(job$needs, "weekly")
   expect_null(job$steps[[1]]$`if`)                          # the first step is unchanged
