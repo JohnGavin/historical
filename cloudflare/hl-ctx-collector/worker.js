@@ -13,9 +13,10 @@
 // page, say) cannot corrupt the others. A failed or non-200 reply has ok:false,
 // bytes:0 and no body. The exchange requests are sent ONE AT A TIME, STAGGER_MS apart (a slot's
 // replies span about 11 s, not under 1 s). Requests that fail (a 429 rate limit, mostly) are retried in up
-// to three more passes, after waits of 15, 40 and 75 s, each pass again one at a time; a retry's reply
-// replaces the failed one in the same position. No pass starts that could not finish by 200 s after the
-// slot, so the frame is written well before the next slot. A request that gets no answer within its
+// to four more passes, after waits of 15, 40, 75 and 70 s, each pass again one at a time; a retry's reply
+// replaces the failed one in the same position. No pass starts that could not finish by 260 s after the
+// slot (a rule about starting a pass, not a hard end: a pass whose requests hang can end some seconds
+// late), so the frame is written before the next slot. A request that gets no answer within its
 // timeout is recorded like any failure: status 0, ok:false. If `perpDexs` fails (twice: it is retried once after a short wait)
 // the Worker uses the last good exchange list, which it stores in KV on every success,
 // and marks the header `perp_dexs.source: "cached"` (a fresh list is "live"); the failed
@@ -31,8 +32,9 @@ const INFO_URL = "https://api.hyperliquid.xyz/info";
 // wall time per Cron Trigger invocation (both: https://developers.cloudflare.com/workers/platform/limits/).
 // The budget below keeps the whole run at 49 or fewer. Fixed costs: `perpDexs` (1, or 2 with its retry),
 // the stored-list read (1, fallback only) or write (1, success only), the frame write (1). Every
-// exchange request in every pass costs 1 more. 11 exchanges all failing for four passes: 2 + 1 + 44 + 1
-// = 48. At the cap of 22 exchanges the later passes shrink (22, 22, 1) so the total stays at 49.
+// exchange request in every pass costs 1 more. 11 exchanges all failing in every pass: four full passes
+// use 2 + 1 + 44 = 47, the fifth shrinks to 1 request, and with the frame write the total is 49. At the
+// cap of 22 exchanges the later passes shrink (22, 22, 1) so the total stays at 49.
 const MAX_EXCHANGES = 22;
 const SUBREQUEST_BUDGET = 48; // everything before the frame write; the write is the 49th
 const LIST_KEY = "meta/perpdexs"; // last good exchange list; not under ctx/, so the drain ignores it
@@ -40,14 +42,21 @@ const LIST_TTL_SECONDS = 2592000; // 30 days; refreshed on every success
 const RETRY_WAIT_MS = 2000; // wait before the one retry of `perpDexs`
 // Exchange requests go out one at a time, this far apart: a slot's 11 replies span about 11 s.
 const STAGGER_MS = 1000;
-// Waits before retry passes 2, 3 and 4 over the requests that failed. Measured 2026-12-07..17 (#1113):
+// Waits before retry passes 2, 3, 4 and 5 over the requests that failed. Measured 2026-12-07..17 (#1113):
 // a rate-limited request was still limited 13 s later (the old single 10 s retry recovered 12%), and
 // the next slot, 5 minutes later, was fine; so the window is longer than 13 s and shorter than 5 minutes.
-const RETRY_SCHEDULE_MS = [15000, 40000, 75000];
-// Nothing starts that cannot finish by this long after the slot's scheduled time. With the waits above
-// the third retry pass starts by about 165 s; the frame is written by about 200 s, which keeps one
-// invocation per 5 minutes and the 10-minute liveness check of the deploy workflow far away.
-const DEADLINE_MS = 200000;
+// Measured 2026-12-21..24: the fourth pass recovered 54 of the 65 requests that reached it, its replies
+// landed 141-169 s after the slot, and 9 of the 11 requests that failed all four passes were fine on the
+// next slot's first pass. The fifth pass, 70 s later, starts 211-239 s after the slot.
+const RETRY_SCHEDULE_MS = [15000, 40000, 75000, 70000];
+// A pass starts only if it can finish by this long after the slot's scheduled time. It is a rule about
+// starting a pass, not a hard end: a pass whose requests hang can end some seconds late. With one request
+// the fourth pass must end by 187 s for a fifth to start (latest observed: 169.5 s); a fifth pass of one or
+// two requests ends by about 245 s. The cron fires at second :30 and the deploy workflow's liveness check
+// needs a new key written after the deploy, so the first qualifying run can start 330 s after a deploy:
+// the frame is then written by about 330 + 245 = 575 s and never later than 330 + 260 = 590 s, inside the
+// check's 600 s poll. A missed poll restores the old Worker automatically, so no data is lost.
+const DEADLINE_MS = 260000;
 const FETCH_TIMEOUT_MS = 10000; // longest wait for one reply; shortened near the deadline
 const PASS_LATENCY_MS = 2000; // allowance for one request's own latency when sizing a pass
 const TTL_SECONDS = 864000; // 10 days
@@ -187,7 +196,7 @@ export default {
       header.truncated = names.length > MAX_EXCHANGES;
       const todo = names.slice(0, MAX_EXCHANGES);
       const results = await fetchAll(todo, run);
-      // Up to three more passes over the requests that failed, after growing waits, each as many
+      // Up to four more passes over the requests that failed, after growing waits, each as many
       // requests as the subrequest budget and the deadline allow.
       for (const wait of schedule(env)) {
         const failed = todo.map((_, i) => i).filter((i) => !results[i].ok);
