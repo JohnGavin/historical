@@ -1,0 +1,88 @@
+#!/usr/bin/env Rscript
+# Read the commodity refresh report and answer PASS / FAIL / INDETERMINATE (#1246).
+#
+# Run by the `commodities-refresh-verdict` job of .github/workflows/data-poll.yml
+# after the poll, against the report the commodity poll leg just committed. That job
+# is the red signal: the fetch itself exits 0 when it wrote a consistent file, even
+# when a series is held.
+#
+# Usage:
+#   Rscript scripts/check_commodities_refresh.R [--report=PATH] [--run-id=ID] [--tolerance=PATH]
+#     --report     default data/raw/commodities_refresh.csv
+#     --run-id     the report must come from this workflow run (else INDETERMINATE)
+#     --tolerance  also require the tolerance recorded in the report to equal the
+#                  one in this file (else FAIL)
+#
+# Exit codes: 0 every series PASS; 1 a series is held (FAIL) or the tolerance
+# differs; 2 usage; 3 the report is missing, unreadable, or not from this run.
+# A re-based series (rule D) stays green and is named on a ::notice:: line.
+
+.ccr_root <- function() {
+  # --file names the running script only when this file is run by Rscript; when it
+  # is source()d (tests), --file may name another script, so fall back to here().
+  from_file <- grep("^--file=", commandArgs(FALSE), value = TRUE)
+  if (length(from_file) > 0L && basename(sub("^--file=", "", from_file[1])) == "check_commodities_refresh.R") {
+    return(normalizePath(file.path(dirname(sub("^--file=", "", from_file[1])), ".."),
+                         mustWork = FALSE))
+  }
+  if (requireNamespace("here", quietly = TRUE)) return(here::here())
+  getwd()
+}
+
+source(file.path(.ccr_root(), "R", "frozen_merge.R"))
+
+.ccr_usage <- paste(
+  "Usage: Rscript scripts/check_commodities_refresh.R",
+  "[--report=PATH] [--run-id=ID] [--tolerance=PATH]"
+)
+
+ccr_main <- function(args = commandArgs(trailingOnly = TRUE), out = function(...) cat(..., "\n", sep = "")) {
+  opts <- list(report = file.path(.ccr_root(), "data", "raw", "commodities_refresh.csv"),
+               `run-id` = NULL, tolerance = NULL)
+  for (a in args) {
+    key <- sub("^--([^=]+)=.*$", "\\1", a)
+    if (!grepl("^--[^=]+=", a) || !key %in% names(opts)) {
+      out(.ccr_usage)
+      out("unknown argument: ", a)
+      return(2L)
+    }
+    opts[[key]] <- sub("^--[^=]+=", "", a)
+  }
+  rel_tol <- NULL
+  if (!is.null(opts$tolerance)) {
+    rel_tol <- tryCatch(fm_read_tolerance(opts$tolerance, "commodities"), error = function(e) e)
+    if (inherits(rel_tol, "error")) {
+      out("::error::INDETERMINATE: ", conditionMessage(rel_tol))
+      return(3L)
+    }
+  }
+  chk <- fm_refresh_check(opts$report, rel_tol = rel_tol, run_id = opts$`run-id`)
+  if (!is.null(chk$series)) {
+    s <- chk$series
+    for (i in seq_len(nrow(s))) {
+      out(sprintf("%-14s %-9s rule %-3s %-13s %s", s$series_id[i], s$source[i], s$rule[i],
+                  s$verdict[i], s$label[i]))
+    }
+  }
+  for (id in chk$rebased) {
+    i <- which(chk$series$series_id == id & chk$series$rule == "D")[1]
+    out(sprintf("::notice::%s was re-based by the vendor and replaced whole (ratio %s, break date %s)",
+                id, chk$series$ratio[i],
+                if (is.na(chk$series$break_date[i])) "none: every shared date re-based"
+                else chk$series$break_date[i]))
+  }
+  if (chk$status == "FAIL") {
+    out("::error::FAIL: ", chk$reason,
+        ". A held series stays held each week until its revision is accepted: dispatch this ",
+        "workflow with source=commodities and accept_revision=<series id>.")
+  } else if (chk$status == "INDETERMINATE") {
+    out("::error::INDETERMINATE: ", chk$reason)
+  } else {
+    out("PASS: ", chk$reason)
+  }
+  fm_status_code(chk$status)
+}
+
+if (sys.nframe() == 0L) {
+  quit(save = "no", status = ccr_main())
+}
