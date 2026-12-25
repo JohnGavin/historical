@@ -139,7 +139,8 @@ test_that("a non-empty summary still gives its caption", {
   cap <- .pg_run(tl, "gdn_caption", list(
     gdn_summary = tibble::tibble(keyword = "recession", total_articles = 1200L)
   ))
-  expect_match(cap, "1 keywords tracked, 1,200 total Guardian business articles", fixed = TRUE)
+  expect_match(cap, "1 keywords tracked, 1,200 sampled Guardian business articles", fixed = TRUE)
+  expect_match(cap, "not a full article count", fixed = TRUE)
 })
 
 test_that("no message in the plan file says the word the build log is grepped for", {

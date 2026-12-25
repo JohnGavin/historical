@@ -163,10 +163,11 @@ plan_guardian <- function() {
 
       paste0(
         n_kw, " keywords tracked, ", format(total, big.mark = ","),
-        " total Guardian business articles. ",
-        "Source: Guardian Open Platform API (content.guardianapis.com). ",
-        "UK/international focus complements NYT (US-centric). ",
-        "Free tier: 12 calls/sec with developer key."
+        " sampled Guardian business articles (capped weekly fetches, ",
+        "not a full article count; see #1253). ",
+        "Source: Guardian Open Platform API (content.guardianapis.com), ",
+        "read from the committed weekly file. ",
+        "UK/international focus complements NYT (US-centric)."
       )
     })
   )
