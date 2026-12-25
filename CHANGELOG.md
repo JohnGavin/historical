@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-25 (a held vendor revision of commodity prices is accepted automatically once a later weekly reply repeats it, Refs #1246)
+
+### Completed
+- `R/frozen_merge.R`: new `fm_confirm()` wraps `fm_merge()`. A rule-E revision (the vendor rewrote past values) is kept as a pending revision with the date first seen (row verdict `PENDING`, label "revision pending"). A later reply at least `FM_CONFIRM_MIN_DAYS` days on (a named constant, the one home of the gap; see `docs/DATA_SOURCES.md`) confirms it when every past date on which it differs from stored beyond the tolerance is in the pending reply and within the tolerance of the pending value; the series is then replaced from that reply through the existing accept path (label "auto-accepted"). Otherwise "revision changed again" (FAIL, red, the wait restarts) or "revision withdrawn" (the reply matches stored again). A hand accept still works and clears the pending revision.
+- `scripts/fetch_commodities.R` reads and writes `data/raw/commodities_pending.parquet` (absent means none; zero rows once the last one clears) and appends one row per accepted revision, automatic or by hand, to the committed ledger `data/raw/commodities_revisions.csv`. A malformed pending file or ledger makes the run exit 3 writing nothing. Report written last; exit codes unchanged (0 or 3).
+- `scripts/check_commodities_refresh.R`: a pending revision keeps the verdict green (exit 0) with one `::warning::` line per series naming the earliest date a reply can confirm it; pending plus a series with no reply is exit 3, pending plus a held series exit 1. The INDETERMINATE reason now names the series. The hold hint describes the `accept_revision` dispatch as an override, not a required step.
+- `scripts/replay_commodities_merge.R`: `rcm_replay_confirm()` replays the 34 committed weekly versions with pending revisions carried: `GC=F` pending at `2026-09-19_10d74a4` (1,509 revised values), auto-accepted at `2026-09-26_2516ff0`, nothing else accepted, final `GC=F` equal to the last version (6,602 rows). The pairwise and plain chained counts are unchanged.
+- `docs/DATA_SOURCES.md` and the comments in `.github/workflows/data-poll.yml` describe the new rule; the poll leg's existing `git add -f data/raw/` commits the two new files.
+
+### Known Limitations
+- Stored history can now change without a person seeing it first; the cover is the repeat, the ledger and git history. That one repeat tells a correction from a glitch is a judgement, not measured: the history holds one revision and no glitch.
+- Not run on GitHub Actions, no live vendor call, no targets built.
+
 ## 2026-12-25 (the weekly commodity refresh no longer moves stored history, Refs #1246)
 
 ### Completed

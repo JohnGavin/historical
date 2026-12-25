@@ -66,6 +66,26 @@ test_that("the plan job emits sources as a JSON array of quoted names, the form 
   expect_false(grepl("\"commodities\"", run("ecb guardian"), fixed = TRUE))
 })
 
+test_that("the poll leg commits the pending revisions and the ledger: both live under data/raw/, which it adds", {
+  steps <- .dp()$jobs$poll$steps
+  commit <- steps[[which(vapply(steps, function(s) identical(s$name, "Commit if data changed"), logical(1)))]]
+  expect_match(commit$run, "git add -f data/raw/", fixed = TRUE)
+  local({
+    source(here::here("scripts", "fetch_commodities.R"), local = TRUE)
+    p <- fc_paths(here::here())
+    raw <- normalizePath(here::here("data", "raw"), mustWork = FALSE)
+    expect_identical(normalizePath(dirname(c(p$pending, p$ledger)), mustWork = FALSE), rep(raw, 2))
+  })
+})
+
+test_that("the minimum days stated in docs/DATA_SOURCES.md is FM_CONFIRM_MIN_DAYS", {
+  source(here::here("R", "frozen_merge.R"), local = TRUE)
+  doc <- paste(readLines(here::here("docs", "DATA_SOURCES.md"), warn = FALSE), collapse = "\n")
+  hits <- regmatches(doc, gregexpr("at least [0-9]+ days \\(`FM_CONFIRM_MIN_DAYS`", doc))[[1]]
+  expect_length(hits, 1L)
+  expect_identical(as.integer(gsub("[^0-9]", "", hits)), FM_CONFIRM_MIN_DAYS)
+})
+
 test_that("the commodity file, the tolerance file and the refresh check are targets", {
   source(here::here("R", "plan_commodities_momentum.R"), local = TRUE)
   tl <- plan_commodities_momentum()
