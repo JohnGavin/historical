@@ -91,8 +91,19 @@ hd_guardian <- function(query, section = "business",
 
     if (n_results == 0L) {
       if (page == 1L) {
-        # A real "no articles" answer: status 200, status "ok", no results.
-        return(guardian_empty())
+        # A real "no articles" answer: status 200, status "ok", no results and
+        # no pages claimed. A reply that claims pages but gives no results is
+        # not a credible zero.
+        if (is.null(pages_reported) || identical(as.numeric(pages_reported), 0)) {
+          return(guardian_empty())
+        }
+        cli::cli_abort(
+          c(
+            "x" = "Guardian reply for {.val {query}} page 1 had no results, but the API reported {pages_reported} page{?s}.",
+            "i" = "No partial result is returned."
+          ),
+          class = "hd_guardian_bad_response"
+        )
       }
       if (is.numeric(pages_reported) && page <= pages_reported) {
         cli::cli_abort(
@@ -232,12 +243,14 @@ guardian_abort_status <- function(status, api_key, query, page) {
   } else {
     "the API did not return results"
   }
-  default_key <- identical(api_key, "test")
+  # "no key" means unset (empty) or the default "test"; a refused non-empty
+  # developer key is not "no key".
+  no_key <- !nzchar(api_key) || identical(api_key, "test")
   cli::cli_abort(
     c(
       "x" = "Guardian API returned HTTP status {status} for {.val {query}} page {page}: {reason}.",
-      "i" = if (default_key && status %in% c(401L, 403L)) {
-        "No GUARDIAN_API_KEY is set; the default test key was refused."
+      "i" = if (no_key && status %in% c(401L, 403L)) {
+        "No GUARDIAN_API_KEY is set (or it is empty); the default test key was refused."
       },
       "i" = "No partial result is returned."
     ),

@@ -1,63 +1,79 @@
-# Plan: Guardian Open Platform news sentiment (#89)
+# Plan: Guardian Open Platform news sentiment (#89, #1242)
 #
-# Fetches UK/international financial news from the Guardian Content API.
-# Free tier: 12 calls/sec (with key), 1 call/sec (test key).
-# Full article text available (unlike NYT which gives snippets only).
+# Reads the Guardian business-article counts that the weekly GitHub job
+# (.github/workflows/data-poll.yml, scripts/fetch_guardian.R) fetches with a
+# real key and commits as data/raw/guardian_monthly.parquet. The pipeline makes
+# no Guardian API call and needs no key.
 #
-# Upstream: none (independent data source)
+# Known limits (#1253): the file only changes when a new month first appears,
+# each month is frozen at the count from the week it first appeared (the first
+# month is partial), and each weekly fetch is capped at 1,000 articles per
+# keyword, so these are capped samples, not true article counts.
+#
+# Upstream: data/raw/guardian_monthly.parquet (weekly job)
 # Downstream: compare with plan_nyt_sentiment, correlate with SPY/STOXX
 #
 # Naming convention: gdn_*
-# Total targets: 5 (none when no GUARDIAN_API_KEY is set; see #1242)
-
-# "set" when GUARDIAN_API_KEY has a value, else "absent". The value is never
-# read into a message.
-gdn_key_state <- function() {
-  if (nzchar(Sys.getenv("GUARDIAN_API_KEY", ""))) "set" else "absent"
-}
+# Total targets: 6
 
 plan_guardian <- function() {
-  # The default key "test" is now refused by the API (HTTP 401), and a fetch
-  # that fails keeps the build red. With no key the targets are not defined.
-  if (gdn_key_state() == "absent") {
-    cli::cli_inform(
-      "INDETERMINATE: no GUARDIAN_API_KEY, Guardian targets not defined"
-    )
-    return(list())
-  }
-
   list(
 
     # ── Parameters ──────────────────────────────────────────────────────
+    # keywords and from-date are the same as the weekly fetch uses.
     targets::tar_target(gdn_params, {
       list(
         keywords = c("recession", "inflation", "interest rate",
                      "stock market", "central bank", "trade war"),
-        section  = "business",
-        from     = "2020-01-01",
-        to       = NULL  # up to today
+        from     = "2020-01-01"
       )
     }),
+
+    # ── Committed weekly file ───────────────────────────────────────────
+    targets::tar_target(gdn_file, here::here("data", "raw", "guardian_monthly.parquet"),
+                        format = "file"),
 
     # ── Monthly keyword counts ──────────────────────────────────────────
     targets::tar_target(gdn_monthly_counts, {
 
-      results <- lapply(gdn_params$keywords, function(kw) {
-        cli::cli_inform("Fetching Guardian: {kw}")
-        hd_guardian_monthly(
-          query   = kw,
-          section = gdn_params$section,
-          from    = gdn_params$from,
-          to      = gdn_params$to
-        )
-      })
+      if (!file.exists(gdn_file)) {
+        cli::cli_abort(c(
+          "x" = "Guardian counts file not found at {gdn_file}.",
+          "i" = "The weekly data-poll job writes it."
+        ))
+      }
 
-      counts <- dplyr::bind_rows(results)
+      raw <- arrow::read_parquet(gdn_file)
+
+      needed <- c("year_month", "keyword", "n_articles")
+      missing_cols <- setdiff(needed, names(raw))
+      if (length(missing_cols) > 0L) {
+        cli::cli_abort(c(
+          "x" = "Guardian counts file lacks column{?s}: {missing_cols}.",
+          "i" = "Expected year_month, keyword and n_articles."
+        ))
+      }
+
+      bad_month <- is.na(raw$year_month) | !grepl("^[0-9]{4}-[0-9]{2}$", raw$year_month)
+      if (any(bad_month)) {
+        cli::cli_abort(c(
+          "x" = "{sum(bad_month)} row{?s} of the Guardian counts file ha{?s/ve} a year_month that is not YYYY-MM.",
+          "i" = "First bad value: {.val {raw$year_month[bad_month][[1L]]}}."
+        ))
+      }
+
+      counts <- raw[, needed] |>
+        dplyr::filter(
+          keyword %in% gdn_params$keywords,
+          year_month >= substr(gdn_params$from, 1, 7)
+        ) |>
+        dplyr::arrange(keyword, year_month) |>
+        tibble::as_tibble()
 
       if (nrow(counts) == 0L) {
         cli::cli_abort(c(
-          "x" = "No Guardian articles for any of {length(gdn_params$keywords)} keywords since {gdn_params$from}.",
-          "i" = "That answer is not credible; it is treated as a failed fetch."
+          "x" = "No Guardian counts for any of {length(gdn_params$keywords)} keywords since {gdn_params$from}.",
+          "i" = "The counts file has {nrow(raw)} row{?s}, none of them in range."
         ))
       }
 

@@ -328,3 +328,54 @@ test_that("hd_guardian_monthly lets an abort through", {
     class = "hd_guardian_http_error"
   )
 })
+
+# ── Review fixes (#1242): the "no key" hint and a page-1 reply that claims pages ──
+
+test_that("an empty key refused with 401 gets the no-key hint", {
+  skip_if_not_installed("httr2")
+  err <- httr2::with_mocked_responses(
+    function(req) .gdn_resp(401L, "{}"),
+    expect_error(
+      hd_guardian("recession", api_key = "", max_pages = 1L),
+      class = "hd_guardian_http_error"
+    )
+  )
+  expect_match(conditionMessage(err), "No GUARDIAN_API_KEY is set", fixed = TRUE)
+})
+
+test_that("a refused non-empty key gets no no-key hint and is never printed", {
+  skip_if_not_installed("httr2")
+  err <- httr2::with_mocked_responses(
+    function(req) .gdn_resp(401L, "{}"),
+    expect_error(
+      hd_guardian("recession", api_key = .gdn_key, max_pages = 1L),
+      class = "hd_guardian_http_error"
+    )
+  )
+  expect_false(grepl("No GUARDIAN_API_KEY is set", conditionMessage(err), fixed = TRUE))
+  expect_false(grepl(.gdn_key, conditionMessage(err), fixed = TRUE))
+})
+
+test_that("page 1 with no results but pages claimed is a bad response", {
+  skip_if_not_installed("httr2")
+  body <- "{\"response\":{\"status\":\"ok\",\"total\":0,\"pages\":3,\"results\":[]}}"
+  err <- httr2::with_mocked_responses(
+    function(req) .gdn_resp(200L, body),
+    expect_error(
+      hd_guardian("recession", api_key = .gdn_key, max_pages = 1L),
+      class = "hd_guardian_bad_response"
+    )
+  )
+  expect_false(grepl(.gdn_key, conditionMessage(err), fixed = TRUE))
+})
+
+test_that("a genuine zero (pages 0, empty results) is still the typed empty table", {
+  skip_if_not_installed("httr2")
+  body <- "{\"response\":{\"status\":\"ok\",\"total\":0,\"pages\":0,\"results\":[]}}"
+  res <- httr2::with_mocked_responses(
+    function(req) .gdn_resp(200L, body),
+    hd_guardian("nothing", api_key = .gdn_key, max_pages = 1L)
+  )
+  expect_identical(nrow(res), 0L)
+  expect_identical(names(res), c("date", "headline", "section", "wordcount", "url"))
+})

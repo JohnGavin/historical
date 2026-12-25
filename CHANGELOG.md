@@ -1,17 +1,18 @@
 # Changelog
 
-## 2026-12-25 (a refused Guardian fetch aborts with its reason instead of being stored as an empty table, Fixes #1242)
+## 2026-12-25 (the Guardian targets read the committed weekly file; a refused fetch aborts with its reason, Fixes #1242)
 
 ### Completed
-- `hd_guardian()` has three outcomes: rows; a real "no articles" answer (HTTP 200, status "ok", no results) as a zero-row tibble with the five typed columns; or an abort naming the reason, with the classes `hd_guardian_http_error` (status other than 200; 401/403 say the key was refused, 429 a rate limit), `hd_guardian_bad_response` (not JSON, no `response`, status not "ok") and `hd_guardian_transport_error` (request did not complete; parent class, host, page, keyword and the cause with the API key removed). A failure on any page aborts; no partial result is returned. The key never appears in a message. When the API reports more pages than `max_pages`, a `hd_guardian_truncated` warning names both numbers.
-- Cause of the fault: the rebuild of 2026-12-23/24 stored an empty table because the default key `test` got HTTP 401 and the old code warned and stopped. `packages/historicaldata` 0.5.1 to 0.5.2.
-- `R/plan_guardian.R`: with no `GUARDIAN_API_KEY` set, `plan_guardian()` defines no target and prints one line (`INDETERMINATE: no GUARDIAN_API_KEY, Guardian targets not defined`). With a key, `gdn_monthly_counts` aborts when all six keywords return zero rows; `gdn_summary`, `gdn_vs_spy` and `gdn_caption` abort on a missing or empty input instead of returning NULL; the SPY read in `gdn_vs_spy` no longer swallows its failure.
-- New tests: 10 mocked package tests (`test-guardian.R`, no network) and `tests/testthat/test-plan-guardian-1242.R`.
+- `R/plan_guardian.R`: the pipeline now reads `data/raw/guardian_monthly.parquet`, which the weekly `data-poll.yml` job fetches with a real key and commits, through a new file target `gdn_file`. No Guardian call and no key in the pipeline. Six targets: `gdn_params`, `gdn_file`, `gdn_monthly_counts`, `gdn_summary`, `gdn_vs_spy`, `gdn_caption`. `gdn_monthly_counts` keeps the six keywords and months from 2020-01, and aborts, naming the reason, when the file is missing, lacks `year_month`, `keyword` or `n_articles`, has a `year_month` that is not `YYYY-MM`, or leaves zero rows. `gdn_summary`, `gdn_vs_spy` and `gdn_caption` abort on a missing or empty input instead of returning NULL; the SPY read in `gdn_vs_spy` no longer swallows its failure. `gdn_params$section` and `$to` were dropped (nothing reads them now).
+- Original fault: the rebuild of 2026-12-23/24 stored an empty table because the default key `test` got HTTP 401 (not authorised) on the laptop and the old code warned and stopped.
+- `hd_guardian()` (used by the weekly job) has three outcomes: rows; a real "no articles" answer (HTTP 200, status "ok", no results, no pages claimed) as a zero-row tibble with the five typed columns; or an abort with class `hd_guardian_http_error` (401/403 say the key was refused, 429 a rate limit), `hd_guardian_bad_response` (not JSON, no `response`, status not "ok", or page 1 empty while pages are claimed) or `hd_guardian_transport_error`. The "no GUARDIAN_API_KEY is set" hint fires for an unset or empty key, never for a refused non-empty key. A failure on any page aborts; no partial result is returned. The key never appears in a message. A weekly fetch that is refused or fails now fails that job with its reason. `packages/historicaldata` 0.5.1 to 0.5.2.
+- `scripts/fetch_guardian.R`: only the key label changed (empty key prints "no key").
+- Tests: mocked package tests (no network) and `tests/testthat/test-plan-guardian-1242.R` (fixture parquet in a temp dir).
 
 ### Known Limitations
-- No live Guardian call was made and no target was built. After merge, `scripts/build.sh` must run in the main checkout (a change under `packages/*/R/` is not tracked by targets).
-- With a key set and a refused fetch, expect four error rows (the fetch names the status; its three dependants say they could not load a dependency). If the key is then removed, those rows stay in the store and the build stays red until a working key is restored or the `gdn_*` records are deleted in the main checkout.
-- `hd_guardian_monthly()` reads at most `max_pages` x 200 articles, so busy keywords have truncated counts; this change only warns (follow-up issue).
+- Capped, partial counts (#1253): the file only changes when a new month first appears, each month is frozen at the count from the week it first appeared, and each weekly fetch is capped at 1,000 articles per keyword. The values are capped samples, not true article counts.
+- The S&P 500 fund (SPY) archive ends around 2026-04, so the correlation in `gdn_vs_spy` uses fewer months than the file holds.
+- No live Guardian call was made and no target was built. After merge, `scripts/build.sh` must run in the main checkout.
 
 ## 2026-12-25 (the weekly commodity refresh no longer moves stored history, Refs #1246)
 

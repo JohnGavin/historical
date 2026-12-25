@@ -1,8 +1,9 @@
 testthat::local_edition(3)
 
-# R/plan_guardian.R after #1242: with no GUARDIAN_API_KEY the targets are not
-# defined (one INDETERMINATE line); the downstream targets abort on a missing or
-# empty input instead of storing NULL. Nothing here calls the Guardian API.
+# R/plan_guardian.R after #1242: the pipeline reads the committed weekly file
+# data/raw/guardian_monthly.parquet (no Guardian API call, no key). It aborts,
+# naming the reason, when that file is missing, malformed or empty; the
+# downstream targets abort on a missing or empty input instead of storing NULL.
 
 .pg_source <- function() {
   env <- new.env(parent = globalenv())
@@ -24,34 +25,99 @@ testthat::local_edition(3)
   tibble::tibble(year_month = character(), keyword = character(), n_articles = integer())
 }
 
-test_that("gdn_key_state reads only whether a key is set", {
-  env <- .pg_source()
-  withr::local_envvar(GUARDIAN_API_KEY = "")
-  expect_identical(env$gdn_key_state(), "absent")
-  withr::local_envvar(GUARDIAN_API_KEY = "SENTINELKEY123")
-  expect_identical(env$gdn_key_state(), "set")
-})
-
-test_that("with no key the plan defines no target and says so once", {
-  env <- .pg_source()
-  withr::local_envvar(GUARDIAN_API_KEY = "")
-  expect_message(out <- env$plan_guardian(), "INDETERMINATE: no GUARDIAN_API_KEY", fixed = TRUE)
-  expect_length(out, 0L)
-})
-
-test_that("with a key the plan defines the five targets", {
-  env <- .pg_source()
-  withr::local_envvar(GUARDIAN_API_KEY = "SENTINELKEY123")
-  tl <- .pg_targets(env)
-  expect_identical(
-    names(tl),
-    c("gdn_params", "gdn_monthly_counts", "gdn_summary", "gdn_vs_spy", "gdn_caption")
+.pg_params <- function() {
+  list(
+    keywords = c("recession", "inflation", "interest rate",
+                 "stock market", "central bank", "trade war"),
+    from     = "2020-01-01"
   )
+}
+
+# Write a fixture parquet in a temp dir that is removed at the end of the test.
+.pg_fixture <- function(df, env = parent.frame()) {
+  dir <- withr::local_tempdir(.local_envir = env)
+  path <- file.path(dir, "guardian_monthly.parquet")
+  arrow::write_parquet(df, path)
+  path
+}
+
+.pg_counts <- function(tl, path) {
+  .pg_run(tl, "gdn_monthly_counts", list(gdn_file = path, gdn_params = .pg_params()))
+}
+
+test_that("the plan defines the six targets whatever GUARDIAN_API_KEY holds", {
+  env <- .pg_source()
+  expected <- c("gdn_params", "gdn_file", "gdn_monthly_counts",
+                "gdn_summary", "gdn_vs_spy", "gdn_caption")
+  withr::local_envvar(GUARDIAN_API_KEY = "")
+  expect_identical(names(.pg_targets(env)), expected)
+  withr::local_envvar(GUARDIAN_API_KEY = "SENTINELKEY123")
+  expect_identical(names(.pg_targets(env)), expected)
+})
+
+test_that("gdn_file is a file target on the committed weekly parquet", {
+  env <- .pg_source()
+  tl <- .pg_targets(env)
+  expect_identical(tl$gdn_file$settings$format, "file")
+  expect_match(
+    as.character(eval(tl$gdn_file$command$expr, envir = globalenv())),
+    "data/raw/guardian_monthly.parquet$"
+  )
+})
+
+test_that("gdn_monthly_counts returns exactly the filtered rows and three columns", {
+  env <- .pg_source()
+  tl <- .pg_targets(env)
+  fixture <- tibble::tibble(
+    year_month = c("2024-02", "2024-01", "2019-12", "2024-01", "2024-01"),
+    keyword    = c("inflation", "inflation", "inflation", "recession", "not a keyword"),
+    n_articles = c(7L, 5L, 99L, 3L, 42L),
+    extra      = "dropped"
+  )
+  out <- .pg_counts(tl, .pg_fixture(fixture))
+  expect_s3_class(out, "tbl_df")
+  expect_identical(names(out), c("year_month", "keyword", "n_articles"))
+  expect_identical(out$keyword, c("inflation", "inflation", "recession"))
+  expect_identical(out$year_month, c("2024-01", "2024-02", "2024-01"))
+  expect_identical(out$n_articles, c(5L, 7L, 3L))
+})
+
+test_that("gdn_monthly_counts aborts when the file is missing", {
+  env <- .pg_source()
+  tl <- .pg_targets(env)
+  gone <- file.path(withr::local_tempdir(), "absent.parquet")
+  expect_error(.pg_counts(tl, gone), "not found")
+})
+
+test_that("gdn_monthly_counts aborts when a column is missing", {
+  env <- .pg_source()
+  tl <- .pg_targets(env)
+  path <- .pg_fixture(tibble::tibble(year_month = "2024-01", keyword = "inflation"))
+  expect_error(.pg_counts(tl, path), "lacks column.*n_articles")
+})
+
+test_that("gdn_monthly_counts aborts on a malformed year_month", {
+  env <- .pg_source()
+  tl <- .pg_targets(env)
+  path <- .pg_fixture(tibble::tibble(
+    year_month = c("2024-01", "2024-1"), keyword = "inflation", n_articles = c(1L, 2L)
+  ))
+  expect_error(.pg_counts(tl, path), "not YYYY-MM")
+})
+
+test_that("gdn_monthly_counts aborts when no row survives the filter", {
+  env <- .pg_source()
+  tl <- .pg_targets(env)
+  path <- .pg_fixture(tibble::tibble(
+    year_month = c("2019-12", "2024-01"),
+    keyword    = c("inflation", "not a keyword"),
+    n_articles = c(1L, 2L)
+  ))
+  expect_error(.pg_counts(tl, path), "No Guardian counts")
 })
 
 test_that("the downstream targets abort on a NULL or zero-row input, never return NULL", {
   env <- .pg_source()
-  withr::local_envvar(GUARDIAN_API_KEY = "SENTINELKEY123")
   tl <- .pg_targets(env)
   for (nm in c("gdn_summary", "gdn_vs_spy")) {
     expect_error(.pg_run(tl, nm, list(gdn_monthly_counts = NULL)), "No stored Guardian counts")
@@ -67,24 +133,8 @@ test_that("the downstream targets abort on a NULL or zero-row input, never retur
   )
 })
 
-test_that("six keywords that all return zero rows abort as a failed fetch", {
-  env <- .pg_source()
-  withr::local_envvar(GUARDIAN_API_KEY = "SENTINELKEY123")
-  tl <- .pg_targets(env)
-  vars <- list(
-    gdn_params = list(keywords = c("a", "b", "c", "d", "e", "f"), section = "business",
-                      from = "2020-01-01", to = NULL),
-    hd_guardian_monthly = function(...) .pg_empty_counts()
-  )
-  expect_error(
-    suppressMessages(.pg_run(tl, "gdn_monthly_counts", vars)),
-    "No Guardian articles for any of 6 keywords"
-  )
-})
-
 test_that("a non-empty summary still gives its caption", {
   env <- .pg_source()
-  withr::local_envvar(GUARDIAN_API_KEY = "SENTINELKEY123")
   tl <- .pg_targets(env)
   cap <- .pg_run(tl, "gdn_caption", list(
     gdn_summary = tibble::tibble(keyword = "recession", total_articles = 1200L)
