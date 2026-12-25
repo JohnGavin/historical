@@ -11,6 +11,10 @@ testthat::local_edition(3)
 #   pairwise: B 1 (CC=F 2026-12-19), C 1,218, D 1 (PDBC 2026-12-12, ratio about 0.750),
 #             E 1 (GC=F 2026-09-19)
 #   chained, GC=F never accepted: B 1, C 1,205, D 1, E 14
+#   chained with pending revisions carried (fm_confirm, the weekly fetch since the
+#   auto-accept change): GC=F PENDING at 2026-09-19_10d74a4 (1,509 revised values),
+#   auto-accepted at 2026-09-26_2516ff0, nothing else accepted, final GC=F equal to
+#   the last version (6,602 rows): B 1, C 1,217, D 1, E 2
 
 source(here::here("scripts", "replay_commodities_merge.R"))
 
@@ -76,4 +80,36 @@ test_that("chained replay: GC=F stays held every week until it is accepted, then
   st2 <- attr(ra, "state")
   last <- v[[length(v)]]
   expect_identical(max(st2$date[st2$series_id == "GC=F"]), max(last$date[last$series_id == "GC=F"]))
+})
+
+test_that("chained replay with pending carried: GC=F pending one week, auto-accepted the next, nothing else accepted", {
+  .rpl_skip()
+  v <- .rpl_versions()
+  tol <- .rpl_tol()
+  r <- rcm_replay_confirm(v, tol)
+  expect_identical(nrow(r), 1221L)
+  expect_identical(.rpl_counts(r), c(A = 0L, B = 1L, C = 1217L, D = 1L, E = 2L, new = 0L))
+  odd <- r[r$rule != "C" | r$label != "merged", ]
+  odd <- odd[order(odd$to, odd$series_id), ]
+  expect_identical(paste(odd$to, odd$series_id, odd$verdict, odd$label),
+                   c("2026-09-19_10d74a4 GC=F PENDING revision pending",
+                     "2026-09-26_2516ff0 GC=F PASS auto-accepted",
+                     "2026-12-12_0e740f6 PDBC PASS re-based",
+                     "2026-12-19_0de46bd CC=F FAIL collapse"))
+  expect_identical(odd$rows_revised[odd$series_id == "GC=F"], c(1509L, 1509L))
+  led <- attr(r, "ledger")
+  expect_identical(nrow(led), 1L)
+  expect_identical(unlist(led[c("accepted_at", "series_id", "how", "first_seen", "rows_revised")],
+                          use.names = FALSE),
+                   c("2026-09-26", "GC=F", "auto", "2026-09-19", "1509"))
+  expect_identical(nrow(attr(r, "pending")), 0L)
+  st <- attr(r, "state")
+  last <- v[[length(v)]]
+  g <- st[st$series_id == "GC=F", ]
+  g <- g[order(g$date), ]
+  l <- last[last$series_id == "GC=F", ]
+  l <- l[order(l$date), ]
+  expect_identical(nrow(g), 6602L)
+  expect_identical(g$date, l$date)
+  expect_true(all(abs(g$value - l$value) / abs(l$value) <= tol))
 })

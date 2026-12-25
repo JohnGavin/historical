@@ -11,24 +11,34 @@
 #
 # Each run merges the live reply into data/raw/commodities.parquet one series at a
 # time by the rules A to E in R/frozen_merge.R (stored past values within the
-# tolerance are kept; a prefix re-basing replaces the series from the reply; any
-# other revision, an invalid value or a collapse holds the series; a stored series
-# with no reply is held as INDETERMINATE while the others merge). It writes a
-# per-series refresh report, data/raw/commodities_refresh.csv, beside the file. The
-# tolerance has one home, data/data_tolerance.tsv.
+# tolerance are kept; a prefix re-basing replaces the series from the reply; an
+# invalid value or a collapse holds the series; a stored series with no reply is
+# held as INDETERMINATE while the others merge). Any other revision (rule E) is
+# held as a pending revision and accepted automatically by fm_confirm() when a
+# later weekly reply, at least FM_CONFIRM_MIN_DAYS days on, repeats it within the
+# tolerance. Files beside the stored file:
+#   commodities_refresh.csv    the per-series refresh report of this run
+#   commodities_pending.parquet the held revisions waiting for their repeat
+#                              (absent: none; zero rows once the last one clears)
+#   commodities_revisions.csv  the ledger, one appended row per accepted revision
+#                              (automatic or by hand); the old values stay in git
+# The tolerance has one home, data/data_tolerance.tsv.
 #
 # Environment:
 #   FRED_API_KEY      required
 #   ACCEPT_REVISION   series ids (comma or space separated) whose held revision
-#                     (rule E) is accepted this run; empty on scheduled runs
-#   GITHUB_RUN_ID     recorded in the report ("local" when unset)
+#                     (rule E) is accepted this run, an override of the wait for a
+#                     repeat; empty on scheduled runs
+#   GITHUB_RUN_ID     recorded in the report and the ledger ("local" when unset)
 #
 # Exit codes:
-#   0  the file and the report were written (a held series is a FAIL row, and a
-#      stored series with no reply an INDETERMINATE row, inside the report, read by
-#      scripts/check_commodities_refresh.R; neither fails here)
-#   3  nothing was written: an error, or no series at all was fetched, so the
-#      workflow's retry ladder polls again
+#   0  the file and the report were written (a held series is a FAIL row, a
+#      pending revision a PENDING row, and a stored series with no reply an
+#      INDETERMINATE row, inside the report, read by
+#      scripts/check_commodities_refresh.R; none of them fails here)
+#   3  nothing was written: an error (including a malformed pending file or
+#      ledger), or no series at all was fetched, so the workflow's retry ladder
+#      polls again
 # There is no exit 1: an error never shares an exit with a held series.
 
 suppressPackageStartupMessages({
@@ -56,6 +66,8 @@ source(file.path(.fc_root(), "R", "frozen_merge.R"))
 fc_paths <- function(root = .fc_root()) {
   list(stored = file.path(root, "data", "raw", "commodities.parquet"),
        report = file.path(root, "data", "raw", "commodities_refresh.csv"),
+       pending = file.path(root, "data", "raw", "commodities_pending.parquet"),
+       ledger = file.path(root, "data", "raw", "commodities_revisions.csv"),
        tolerance = file.path(root, "data", "data_tolerance.tsv"))
 }
 
@@ -223,12 +235,34 @@ fc_parse_accept <- function(x) {
   unique(x[nzchar(x)])
 }
 
-# Merge `fresh` into the stored file and write the file and the report. Both are
-# written to temporary files in the same folder first and renamed only when both
-# writes succeeded, the report last, so an error leaves the old file and the old
-# report in place. Returns list(status, report, merged): status 0 written, 3
-# nothing written (nothing fetched). `write_parquet` is injectable so a test can
-# make the write fail.
+# The stored pending revisions: NULL (none) when the file is absent, else the
+# validated table. A malformed file aborts (class fm_pending_malformed).
+fc_read_pending <- function(path) {
+  if (!file.exists(path)) return(NULL)
+  fm_check_pending(as.data.frame(arrow::read_parquet(path)))
+}
+
+# Aborts (class fc_ledger_malformed) unless an existing ledger's header is
+# FM_LEDGER_COLS; an absent ledger passes.
+fc_check_ledger <- function(path) {
+  if (!file.exists(path)) return(invisible(TRUE))
+  hdr <- names(utils::read.csv(path, nrows = 0L, colClasses = "character", check.names = FALSE))
+  if (!identical(hdr, FM_LEDGER_COLS)) {
+    cli_abort(c("x" = "The revision ledger's columns are not the expected ones: {.file {path}}",
+                "i" = "found: {paste(hdr, collapse = ', ')}"), class = "fc_ledger_malformed")
+  }
+  invisible(TRUE)
+}
+
+# Merge `fresh` into the stored file and write the file, the pending revisions,
+# the ledger and the report. Each is written to a temporary file in the same folder
+# first and renamed only when every write succeeded, the report last, so an error
+# leaves the old files in place. The pending file is written when it exists or a
+# revision is pending (a zero-row file once the last one clears); the ledger only
+# when a row is appended, by copying the old ledger and appending (never
+# rewriting a past row). Returns list(status, report, merged, pending, ledger):
+# status 0 written, 3 nothing written (nothing fetched). `write_parquet` is
+# injectable so a test can make the write fail.
 fc_refresh <- function(fresh, paths = fc_paths(), accept = character(),
                        run_id = "local",
                        run_started_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
@@ -244,8 +278,12 @@ fc_refresh <- function(fresh, paths = fc_paths(), accept = character(),
   } else {
     fresh[0, intersect(FM_COLS, names(fresh)), drop = FALSE]
   }
+  pending <- fc_read_pending(paths$pending)
+  fc_check_ledger(paths$ledger)
+  run_date <- as.Date(substr(run_started_at, 1L, 10L))
 
-  m <- fm_merge(stored, fresh, rel_tol, accept = accept)
+  m <- fm_confirm(stored, fresh, pending, rel_tol, run_date = run_date,
+                  accept = accept, run_id = run_id)
   if (length(m$accept_unknown) > 0L) {
     cli_warn("ACCEPT_REVISION names no stored or fetched series: {.val {m$accept_unknown}}")
   }
@@ -255,25 +293,47 @@ fc_refresh <- function(fresh, paths = fc_paths(), accept = character(),
   out_dir <- dirname(paths$stored)
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
   tmp_data <- tempfile(".commodities-", tmpdir = out_dir, fileext = ".parquet.tmp")
+  tmp_pending <- tempfile(".commodities_pending-", tmpdir = dirname(paths$pending),
+                          fileext = ".parquet.tmp")
+  tmp_ledger <- tempfile(".commodities_revisions-", tmpdir = dirname(paths$ledger),
+                         fileext = ".csv.tmp")
   tmp_report <- tempfile(".commodities_refresh-", tmpdir = dirname(paths$report),
                          fileext = ".csv.tmp")
-  on.exit(unlink(c(tmp_data, tmp_report)), add = TRUE)
+  on.exit(unlink(c(tmp_data, tmp_pending, tmp_ledger, tmp_report)), add = TRUE)
 
+  write_pending <- nrow(m$pending) > 0L || file.exists(paths$pending)
+  write_ledger <- nrow(m$ledger) > 0L
   write_parquet(m$data, tmp_data, compression = "zstd")
-  utils::write.csv(report, tmp_report, row.names = FALSE, na = "")
-  if (!file.rename(tmp_data, paths$stored)) {
-    cli_abort("Could not move the merged file into place: {.file {paths$stored}}",
-              class = "fc_rename_failed")
+  if (write_pending) write_parquet(m$pending, tmp_pending, compression = "zstd")
+  if (write_ledger) {
+    if (file.exists(paths$ledger)) {
+      if (!file.copy(paths$ledger, tmp_ledger, overwrite = TRUE)) {
+        cli_abort("Could not copy the revision ledger: {.file {paths$ledger}}",
+                  class = "fc_rename_failed")
+      }
+      utils::write.table(m$ledger, tmp_ledger, append = TRUE, sep = ",", qmethod = "double",
+                         row.names = FALSE, col.names = FALSE, na = "")
+    } else {
+      utils::write.csv(m$ledger, tmp_ledger, row.names = FALSE, na = "")
+    }
   }
-  if (!file.rename(tmp_report, paths$report)) {
-    cli_abort("Could not move the refresh report into place: {.file {paths$report}}",
-              class = "fc_rename_failed")
+  utils::write.csv(report, tmp_report, row.names = FALSE, na = "")
+
+  moves <- list(c(tmp_data, paths$stored, "the merged file"))
+  if (write_pending) moves <- c(moves, list(c(tmp_pending, paths$pending, "the pending revisions")))
+  if (write_ledger) moves <- c(moves, list(c(tmp_ledger, paths$ledger, "the revision ledger")))
+  moves <- c(moves, list(c(tmp_report, paths$report, "the refresh report")))   # last
+  for (mv in moves) {
+    if (!file.rename(mv[1], mv[2])) {
+      cli_abort("Could not move {mv[3]} into place: {.file {mv[2]}}", class = "fc_rename_failed")
+    }
   }
   cli_inform(c(
     "v" = "{nrow(m$data)} rows, {length(unique(m$data$series_id))} series written to {.file {paths$stored}}",
-    "i" = "Report: {.file {paths$report}}"
+    "i" = "Report: {.file {paths$report}}",
+    "i" = "{length(unique(m$pending$series_id))} revision(s) pending; {nrow(m$ledger)} accepted this run"
   ))
-  list(status = 0L, report = report, merged = m$data)
+  list(status = 0L, report = report, merged = m$data, pending = m$pending, ledger = m$ledger)
 }
 
 .fc_print_report <- function(report) {
@@ -294,8 +354,8 @@ fc_refresh <- function(fresh, paths = fc_paths(), accept = character(),
 fc_main <- function(fetch_fn = fc_fetch_all, paths = fc_paths(),
                     accept = fc_parse_accept(Sys.getenv("ACCEPT_REVISION")),
                     run_id = Sys.getenv("GITHUB_RUN_ID", unset = "local"),
-                    write_parquet = arrow::write_parquet) {
-  run_started_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+                    write_parquet = arrow::write_parquet, now = Sys.time()) {
+  run_started_at <- format(now, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   r <- tryCatch({
     cli_h1("Commodity Data Fetch")
     fm_read_tolerance(paths$tolerance, FC_DATASET)   # fail before any network call
