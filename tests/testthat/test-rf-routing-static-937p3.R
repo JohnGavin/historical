@@ -152,6 +152,8 @@ test_that("scanner: positive control classifies routed, annotated and unrouted c
   got <- .rf_scan_text(src)
   expect_identical(got$status, c("routed", "routed", "unrouted", "unrouted"))
   expect_identical(got$label, c(NA, NA, "TOM", NA))
+  # The whole classification table, small enough to read line by line.
+  expect_snapshot(print(got[, c("line", "status", "rf", "label")], row.names = FALSE))
 })
 
 test_that("scanner: an rf variable assigned in a DIFFERENT function is not routed", {
@@ -160,6 +162,7 @@ test_that("scanner: an rf variable assigned in a DIFFERENT function is not route
     "h <- function(r, rf2) sharpe_ratio_rf(r, rf2, periods_per_year = 12L)"
   )
   expect_identical(.rf_scan_text(src)$status, "unrouted")
+  expect_snapshot(print(.rf_scan_text(src)[, c("line", "status", "rf")], row.names = FALSE))
 })
 
 test_that("scanner reads real files: it finds the sites it is meant to guard (not vacuous)", {

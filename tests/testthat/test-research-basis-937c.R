@@ -52,6 +52,8 @@ test_that("every research label is registered as a TOTAL-basis series (registry 
   }
   # total => rf is kept (not zeroed), so the Sharpe helpers deduct it
   expect_identical(hd_rf_for_basis(c(0.1, 0.2), RESEARCH_LABELS[1]), c(0.1, 0.2))
+  # The registry rows themselves: label -> basis, one line per label.
+  expect_snapshot(print(vapply(RESEARCH_LABELS, hd_return_basis_of, character(1))))
 })
 
 # ── RAFI ────────────────────────────────────────────────────────────────────
@@ -213,6 +215,8 @@ test_that("vmo_results Sharpe is on the excess basis; overlay cash leg earns 0, 
   expect_equal(ov$sharpe, sh(ov_ret))
   expect_gt(abs(bh$sharpe - raw(ret)), 0.2)   # FALSIFICATION: pre-fix value differs
   expect_equal(ov$pct_in_market, round((n - 3) / n * 100, 1))
+  # Output schema of the published table.
+  expect_snapshot(names(out))
 })
 
 # ── JST trend ───────────────────────────────────────────────────────────────
@@ -268,6 +272,7 @@ test_that("jt_pooled Sharpe is on the excess basis (pooled bill rate deducted)",
   expect_gt(abs(row$sharpe - round(.annual_excess_sharpe(by_year$bh, 0), 3)), 0.05)
   row_t <- out[out$strategy == "Pooled Trend (MA-12y)" & out$period == "Full", ]
   expect_equal(row_t$sharpe, row$sharpe)   # trend == buy-and-hold in this toy
+  expect_snapshot(names(out))
 })
 
 test_that("jt_sensitivity tf/bh Sharpe are on the excess basis", {

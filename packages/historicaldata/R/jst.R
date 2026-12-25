@@ -25,6 +25,8 @@
 #'   dplyr::mutate(eq_premium = eq_tr - bill_rate) |>
 #'   dplyr::summarise(mean_premium = mean(eq_premium), .by = iso)
 hd_jst <- function(cache = TRUE) {
+  # Optional-dependency checks go through .hd_has_pkg() so a test can
+  # simulate a missing package in any environment.
   cache_path <- file.path(hd_cache_path(), "jst_macrohistory.rds")
 
   if (cache && file.exists(cache_path)) {
@@ -32,10 +34,10 @@ hd_jst <- function(cache = TRUE) {
     return(readRDS(cache_path))
   }
 
-  if (!requireNamespace("haven", quietly = TRUE)) {
+  if (!.hd_has_pkg("haven")) {
     cli::cli_abort("Package {.pkg haven} required for reading Stata .dta files.")
   }
-  if (!requireNamespace("httr2", quietly = TRUE)) {
+  if (!.hd_has_pkg("httr2")) {
     cli::cli_abort("Package {.pkg httr2} required for downloading JST data.")
   }
 
@@ -74,6 +76,11 @@ hd_jst <- function(cache = TRUE) {
   }
 
   jst
+}
+
+# Internal seam: is an optional package installed? Tests mock this.
+.hd_has_pkg <- function(pkg) {
+  requireNamespace(pkg, quietly = TRUE)
 }
 
 #' JST variable descriptions

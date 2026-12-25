@@ -60,15 +60,15 @@ test_that("hd_jst aborts when cache missing and haven not installed", {
   # the real cache exists but the temp dir (used by the test body) does not.
   # Fix: move skip_if inside with_envvar so both see the same HD_CACHE_DIR.
   # (Issue #315)
-  withr::with_envvar(c(HD_CACHE_DIR = tempdir()), {
-    tmp_cache <- file.path(hd_cache_path(), "jst_macrohistory.rds")
-    if (file.exists(tmp_cache)) file.remove(tmp_cache)
-
-    skip_if(requireNamespace("haven", quietly = TRUE) &&
-              requireNamespace("httr2", quietly = TRUE),
-            "Both haven and httr2 available — network call would occur")
-
-    expect_error(hd_jst(cache = FALSE), "required")
+  # Hermetic (#1233): haven is now installed in the project environment, so
+  # the old self-skip made this test move the skip count between machines.
+  # Simulate "haven absent" through the .hd_has_pkg() seam instead, so the
+  # test runs everywhere and never reaches the network.
+  testthat::local_mocked_bindings(
+    .hd_has_pkg = function(pkg) !identical(pkg, "haven")
+  )
+  withr::with_envvar(c(HD_CACHE_DIR = withr::local_tempdir()), {
+    expect_error(hd_jst(cache = FALSE), "haven.*required")
   })
 })
 

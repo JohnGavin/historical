@@ -69,3 +69,33 @@ entities:
       .hd_validate_metric_units() (#640/#691). This entity MIRRORS that
       function for documentation; it does not replace it. Kept in sync by
       tests/testthat/test-glossary.R.
+
+  perp_etf_ticker:
+    canonical: perp_etf_ticker
+    description: >-
+      The ETF ticker that is the comparator of a Hyperliquid builder-dex
+      (`xyz:`) perp market, e.g. the perp `xyz:GOLD` and the ETF `GLD`
+      (#870, #1105). A perp is synthetic exposure with funding, not the ETF
+      and not the underlying; this entity only names the comparator.
+    source: >-
+      data/hl_cob/perp_etf_map.csv -- the one home of the pairs. The aliases
+      are derived from it at load time by R/glossary.R::load_entity_resolution();
+      they are not copied into data/entity_resolution.yaml.
+
+  k_eff:
+    canonical: k_eff
+    description: >-
+      The `k_eff` column of the results database (#1198): the effective
+      number of tests for a falsification run. From run_date 2026-12-18 it is
+      K_eff_strat, the correlation-aware count from hd_strat_keff_vertox()
+      (#1197). Rows with an earlier run_date were written by the
+      hd_keff_frob() code path, so they hold the Frobenius concentration
+      ratio, which is not a count of tests. The meaning follows the code
+      version that built the run; do not compare the column across the
+      2026-12-18 boundary. Dated fact: every run_date before 2026-12-18 was
+      written by the hd_keff_frob() code path, and 2026-12-18 is the first
+      observed run_date with K_eff_strat (checked 2026-12-21 against the
+      stored results files).
+    source: >-
+      R/plan_falsification.R -- the writer of the column. No stored value is
+      copied into this file.

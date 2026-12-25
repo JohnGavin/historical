@@ -21,6 +21,11 @@ source(here::here("scripts", "fetch_hyperliquid.R"))
 .apm <- .fx("allperpmetas.json")            # BTC SOL MATIC(delisted) xyz:* flx:TSLA(delisted)
 .spot_meta <- .fx("spotmeta.json")
 .spot_ctx <- .fx("spotmetaandassetctxs.json")  # + 2 unlisted @N, 2 outcome #N
+# What the mock serves for spotMeta: the fixture, with @3 pointed at tokens that the trimmed
+# token list does resolve (3 = LICK, 0 = USDC). @3 is now fetched like every listed pair, and
+# its real tokens (index 4) are not in the trimmed list: that would warn on every hl_run test.
+.spot_meta_run <- .spot_meta
+.spot_meta_run$universe[[3]]$tokens <- list(3L, 0L)
 .h1 <- .fx("candles_btc_1h_inprogress.json")    # last bar is IN PROGRESS
 .matic_1d <- .fx("candles_matic_1d.json")
 .matic_1h <- .fx("candles_matic_1h.json")
@@ -40,7 +45,7 @@ source(here::here("scripts", "fetch_hyperliquid.R"))
     switch(body$type,
       allPerpMetas = .apm,
       perpDexs = .dexs,
-      spotMeta = .spot_meta,
+      spotMeta = .spot_meta_run,
       spotMetaAndAssetCtxs = .spot_ctx,
       metaAndAssetCtxs = if (is.null(body$dex)) .mac_core else {
         list(.meta_xyz, lapply(.meta_xyz$universe, function(u)
@@ -530,12 +535,12 @@ test_that("spot guards abort on empty universe or bad payload (snapshot)", {
   expect_snapshot(error = TRUE, hl_parse_spot_markets(.spot_meta, list(1, 2, 3)))
 })
 
-test_that("hl_run writes spot bars as instrument_type spot, traded pairs only", {
+test_that("hl_run writes spot bars as instrument_type spot, for EVERY listed pair (#1099)", {
   out <- withr::local_tempdir()
   res <- .run(.mock_post(), out)
   sp <- arrow::read_parquet(file.path(out, "spot_daily.parquet"))
   expect_true(all(sp$instrument_type == "spot"))
-  expect_setequal(unique(sp$coin), c("PURR/USDC", "@1"))   # @3 has zero 24h volume
+  expect_setequal(unique(sp$coin), c("PURR/USDC", "@1", "@3"))   # @3 has zero 24h volume: still fetched
   expect_equal(res$out_of_scope$n[res$out_of_scope$market_class == "outcome"], 2L)
   pd <- arrow::read_parquet(file.path(out, "perp_daily.parquet"))
   expect_true(all(pd$instrument_type == "perp"))
@@ -728,12 +733,14 @@ test_that("LIVE: hourly BTC candles come back and the in-progress bar is detecta
 # a visible diff, not a silent change.
 
 test_that("snapshot: perp market table from allPerpMetas", {
-  expect_snapshot(print(hl_parse_perp_markets(.apm)))
+  .nm <- c("pair_name", "base_token", "quote_token")   # G1 columns: own tests below
+  expect_snapshot(print(hl_parse_perp_markets(.apm)[setdiff(names(hl_parse_perp_markets(.apm)), .nm)]))
 })
 
 test_that("snapshot: spot market table and out-of-scope counts", {
   s <- hl_parse_spot_markets(.spot_meta, .spot_ctx)
-  expect_snapshot(print(s$markets))
+  expect_snapshot(print(s$markets[setdiff(names(s$markets),
+                                          c("pair_name", "base_token", "quote_token"))]))
   expect_snapshot(print(s$out_of_scope))
 })
 
@@ -1324,4 +1331,599 @@ test_that("--coins keeps exactly the named markets; an unlisted name is INDETERM
   expect_length(asked, 0L)                                  # nothing was fetched
   expect_error(hl_filter_coins(data.frame(coin = "BTC"), c("BTC", NA)), class = "hl_bad_arg")
   expect_identical(hl_filter_coins(data.frame(coin = "BTC"), NULL), data.frame(coin = "BTC"))
+})
+
+# ── G1 (#1099): spot pair names from spotMeta ──────────────────────
+
+test_that("G1: each @NNN resolves to base and quote token names from spotMeta", {
+  n <- suppressWarnings(hl_spot_names(.spot_meta))
+  expect_equal(n$coin, c("PURR/USDC", "@1", "@3"))
+  expect_equal(n$base_token[1:2], c("PURR", "HFUN"))
+  expect_equal(n$quote_token[1:2], c("USDC", "USDC"))
+  expect_equal(n$pair_name[1:2], c("PURR/USDC", "HFUN/USDC"))
+})
+
+test_that("G1: the real fixture's @3 names token index 4, absent from the trimmed token list: NA and a warning, no guess", {
+  expect_warning(n <- hl_spot_names(.spot_meta), class = "hl_unknown_spot_token")
+  expect_true(is.na(n$base_token[n$coin == "@3"]))
+  expect_true(is.na(n$pair_name[n$coin == "@3"]))
+  expect_equal(n$quote_token[n$coin == "@3"], "USDC")   # the resolvable half is kept
+  # Red: a resolver that fell back to the position in the list would name token 4
+  # something; NA here is the check.
+})
+
+test_that("G1: tokens are matched by their `index` field, not by list position", {
+  shuffled <- .spot_meta
+  shuffled$tokens <- rev(.spot_meta$tokens)   # position no longer equals index
+  n <- suppressWarnings(hl_spot_names(shuffled))
+  expect_equal(n$pair_name[1:2], c("PURR/USDC", "HFUN/USDC"))
+  # Red: reading by position from the reversed list would name @1 (tokens 2, 0)
+  # after entries 3 and 1 of the reversed list: PURR/LICK, not HFUN/USDC
+  pos <- vapply(shuffled$tokens, `[[`, "", "name")
+  expect_false(identical(paste0(pos[2 + 1], "/", pos[0 + 1]), "HFUN/USDC"))
+})
+
+test_that("G1: a malformed `tokens` entry (not two indices) is NA with a warning", {
+  bad <- .spot_meta
+  bad$universe[[2]]$tokens <- list(2)
+  expect_warning(n <- hl_spot_names(bad), class = "hl_unknown_spot_token")
+  expect_true(is.na(n$pair_name[n$coin == "@1"]))
+  expect_equal(n$pair_name[n$coin == "PURR/USDC"], "PURR/USDC")
+})
+
+test_that("G1: a fully resolvable spotMeta raises no warning (the warning is not constant noise)", {
+  ok <- .spot_meta
+  ok$universe <- ok$universe[1:2]              # drop @3 (unresolvable in the trimmed fixture)
+  expect_no_warning(hl_spot_names(ok))
+})
+
+test_that("G1: market table carries the names; perps carry NA", {
+  s <- hl_parse_spot_markets(.spot_meta, .spot_ctx)$markets
+  expect_equal(s$base_token[s$coin == "@1"], "HFUN")
+  expect_equal(s$coin, c("PURR/USDC", "@1", "@3"))           # @NNN stays the key
+  p <- hl_parse_perp_markets(.apm)
+  expect_true(all(is.na(p$pair_name) & is.na(p$base_token) & is.na(p$quote_token)))
+})
+
+test_that("G1 end to end: hl_run writes the names into the spot bar files (fixtures, temp dir, no network)", {
+  out <- withr::local_tempdir()
+  res <- .run(.mock_post(), out)
+  expect_equal(res$status, 0L)
+  for (f in c("spot_daily", "spot_hourly")) {
+    sp <- arrow::read_parquet(file.path(out, paste0(f, ".parquet")))
+    expect_setequal(unique(sp$coin), c("PURR/USDC", "@1", "@3"))
+    expect_equal(unique(sp$pair_name[sp$coin == "@1"]), "HFUN/USDC")
+    expect_equal(unique(sp$base_token[sp$coin == "@1"]), "HFUN")
+    expect_equal(unique(sp$quote_token[sp$coin == "@1"]), "USDC")
+    expect_false(anyNA(sp$pair_name))
+  }
+  pd <- arrow::read_parquet(file.path(out, "perp_daily.parquet"))
+  expect_true(all(c("pair_name", "base_token", "quote_token") %in% names(pd)))
+  expect_true(all(is.na(pd$pair_name)))
+  # a second run is idempotent on the key (names did not change the key)
+  .run(.mock_post(), out)
+  sp2 <- arrow::read_parquet(file.path(out, "spot_daily.parquet"))
+  expect_false(anyDuplicated(sp2[c("dex", "coin", "date")]) > 0)
+})
+
+test_that("G1 end to end: an unresolvable token leaves NA in the file and warns; the key stays", {
+  bad <- .spot_meta
+  bad$universe[[2]]$tokens <- list(99, 0)    # @1
+  out <- withr::local_tempdir()
+  expect_warning(.run(.mock_post(list(spotMeta = function(body) bad)), out),
+                 class = "hl_unknown_spot_token")
+  sp <- arrow::read_parquet(file.path(out, "spot_daily.parquet"))
+  expect_true("@1" %in% sp$coin)
+  expect_true(all(is.na(sp$pair_name[sp$coin == "@1"])))
+  expect_equal(unique(sp$pair_name[sp$coin == "PURR/USDC"]), "PURR/USDC")
+})
+
+# ── Complete spot history (#1099) ──────────────────────────────────
+# Every listed spot pair is fetched (no 24 h filter); a spot pair starts at the earlier of the
+# run's start and its own last stored bar, or at the spot floor when the table lacks it; an empty
+# reply from an idle pair is "no bars in window"; --perp=false fetches spot pairs only.
+
+.spot_floor_ms <- as.numeric(as.POSIXct(as.Date("2023-01-01"), tz = "UTC")) * 1000
+.ms_of <- function(x) as.numeric(as.POSIXct(x, tz = "UTC")) * 1000
+
+# A post_fn that records every request (type, coin, interval, start) and then answers like the mock.
+.spy_post <- function(overrides = list()) {
+  env <- new.env()
+  env$req <- data.frame(type = character(), coin = character(), interval = character(),
+                        start = numeric(), stringsAsFactors = FALSE)
+  base <- .mock_post(overrides)
+  env$post <- function(body) {
+    env$req[nrow(env$req) + 1L, ] <- list(
+      body$type, body$req$coin %||% body$coin %||% NA_character_,
+      body$req$interval %||% NA_character_, body$req$startTime %||% body$startTime %||% NA_real_)
+    base(body)
+  }
+  env
+}
+.start_of <- function(spy, coin, itv) {
+  r <- spy$req[spy$req$type == "candleSnapshot" & spy$req$coin == coin & spy$req$interval == itv, ]
+  stopifnot(nrow(r) == 1L)
+  r$start
+}
+# A stored spot table holding only a coin and its bar key.
+.write_stored <- function(out, itv, coin, last) {
+  key <- if (itv == "1d") data.frame(date = as.Date(last)) else data.frame(time = as.POSIXct(last, tz = "UTC"))
+  arrow::write_parquet(cbind(key, data.frame(dex = "", coin = coin, stringsAsFactors = FALSE)),
+                       hl_bars_path(out, "spot", itv))
+}
+.late_start <- as.Date("2026-11-14")
+# Bars for any request, whatever its start: these tests look at the REQUEST, not at the rows.
+.any_bars <- function(body) if (body$req$interval == "1h") .h1 else .candles
+
+test_that("an idle spot pair (zero 24 h volume) is fetched and stored", {
+  spy <- .spy_post()
+  out <- withr::local_tempdir()
+  res <- .run(spy$post, out, coins = c("@3", "BTC"))
+  expect_equal(res$status, 0L)
+  expect_true("@3" %in% spy$req$coin[spy$req$type == "candleSnapshot"])
+  expect_true("@3" %in% arrow::read_parquet(file.path(out, "spot_daily.parquet"))$coin)
+})
+
+test_that("a lagging spot pair starts at its last stored bar, whatever the run's start", {
+  out <- withr::local_tempdir()
+  .write_stored(out, "1d", "@1", "2026-11-10")
+  .write_stored(out, "1h", "@1", "2026-11-12 05:00:00")
+  spy <- .spy_post(list(candleSnapshot = .any_bars))
+  .run(spy$post, out, start = .late_start, intervals = c("1d", "1h"), coins = c("@1", "BTC"))
+  expect_equal(.start_of(spy, "@1", "1d"), .ms_of("2026-11-10"))
+  expect_equal(.start_of(spy, "@1", "1h"), .ms_of("2026-11-12 05:00:00"))
+})
+
+test_that("a spot pair stored beyond the run's start still starts at the run's start (min of the two)", {
+  out <- withr::local_tempdir()
+  .write_stored(out, "1d", "@1", "2026-11-15")
+  spy <- .spy_post()
+  .run(spy$post, out, start = .late_start, intervals = "1d", coins = "@1")
+  expect_equal(.start_of(spy, "@1", "1d"), .ms_of(.late_start))
+})
+
+test_that("a pair absent from one interval's table starts at the spot floor; so does a missing table", {
+  out <- withr::local_tempdir()
+  .write_stored(out, "1d", "PURR/USDC", "2026-11-10")            # @1 is not in the daily table
+  spy <- .spy_post()
+  .run(spy$post, out, start = .late_start, intervals = "1d", coins = c("@1", "PURR/USDC"))
+  expect_equal(.start_of(spy, "@1", "1d"), .spot_floor_ms)
+  expect_equal(.start_of(spy, "PURR/USDC", "1d"), .ms_of("2026-11-10"))
+  spy2 <- .spy_post()                                            # no table at all
+  .run(spy2$post, withr::local_tempdir(), start = .late_start, intervals = "1d", coins = "@1")
+  expect_equal(.start_of(spy2, "@1", "1d"), .spot_floor_ms)
+})
+
+test_that("a perp keeps the run's start; the stored spot tables do not move it", {
+  out <- withr::local_tempdir()
+  .write_stored(out, "1d", "@1", "2026-11-10")
+  spy <- .spy_post()
+  .run(spy$post, out, start = .late_start, intervals = "1d", coins = c("BTC", "@1"))
+  expect_equal(.start_of(spy, "BTC", "1d"), .ms_of(.late_start))
+})
+
+test_that("an empty reply: a zero-volume spot pair is 'no bars in window' and counted; a traded spot pair or a perp stays INDETERMINATE", {
+  empty_for <- function(coin) .spy_post(list(candleSnapshot = function(body) {
+    if (body$req$coin == coin) .empty else .any_bars(body)
+  }))
+  res <- .run(empty_for("@3")$post, withr::local_tempdir(), coins = c("@3", "BTC"))
+  expect_equal(res$status, 0L)
+  expect_equal(res$n_spot_no_bars, 1L)
+  expect_equal(nrow(res$failed), 0L)
+  for (coin in c("@1", "BTC")) {
+    r <- .run(empty_for(coin)$post, withr::local_tempdir(), coins = c("@1", "BTC", "@3"))
+    expect_equal(r$status, 3L, info = coin)
+    expect_true(paste0(":", coin) %in% r$failed$item, info = coin)
+    expect_match(r$failed$reason[r$failed$item == paste0(":", coin)], "empty candle reply")
+  }
+  # a `null` reply is an error, not "no bars": for a zero-volume pair it is a counted skip
+  # (below the cap), for a traded pair it is a failure
+  nul <- function(coin) .spy_post(list(candleSnapshot = function(body) {
+    if (body$req$coin == coin) NULL else .any_bars(body)
+  }))
+  r <- .run(nul("@3")$post, withr::local_tempdir(), coins = c("@3", "BTC"))
+  expect_equal(r$n_spot_idle_failed, 1L)
+  expect_equal(nrow(r$failed), 0L)
+  expect_equal(r$n_spot_no_bars, 0L)
+  r1 <- .run(nul("@1")$post, withr::local_tempdir(), coins = c("@1", "BTC"))
+  expect_true(":@1" %in% r1$failed$item)
+  expect_equal(r1$n_spot_no_bars, 0L)
+})
+
+test_that("--perp=false fetches spot pairs only: no perp candles, no funding, no open interest, no perp files", {
+  spy <- .spy_post()
+  out <- withr::local_tempdir()
+  res <- .run(spy$post, out, perp = FALSE)
+  expect_equal(res$status, 0L)
+  cs <- spy$req[spy$req$type == "candleSnapshot", ]
+  expect_setequal(unique(cs$coin), c("PURR/USDC", "@1", "@3"))
+  expect_false(any(c("fundingHistory", "metaAndAssetCtxs", "perpDexs") %in% spy$req$type))
+  expect_true(file.exists(file.path(out, "spot_daily.parquet")))
+  expect_length(list.files(out, pattern = "^perp_"), 0L)
+})
+
+test_that("--perp=false with --spot=false is a usage error", {
+  expect_error(hl_run(.mock_post(), out_dir = withr::local_tempdir(), end = .end, spot = FALSE, perp = FALSE),
+               class = "hl_bad_arg")
+  rs <- file.path(R.home("bin"), "Rscript")
+  status <- suppressWarnings(system2(rs, c(here::here("scripts", "fetch_hyperliquid.R"),
+                                           "--spot=false", "--perp=false"), stdout = FALSE, stderr = FALSE))
+  expect_equal(status, 2L)
+})
+
+test_that("a rerun over the stored tables changes no stored value (idempotent)", {
+  out <- withr::local_tempdir()
+  .run(.mock_post(), out, intervals = c("1d", "1h"))
+  first <- lapply(c("spot_daily", "spot_hourly", "perp_daily"), function(f)
+    as.data.frame(arrow::read_parquet(file.path(out, paste0(f, ".parquet")))))
+  .run(.mock_post(), out, intervals = c("1d", "1h"))
+  second <- lapply(c("spot_daily", "spot_hourly", "perp_daily"), function(f)
+    as.data.frame(arrow::read_parquet(file.path(out, paste0(f, ".parquet")))))
+  expect_equal(second, first)
+})
+
+# ── A failed idle spot pair is a counted skip, up to a cap (Refs #1099, #870) ───
+# An idle pair (no 24 h volume) whose fetch fails for a determinate reason must not stop the
+# whole weekly publish. Perps, traded spot pairs and rate limiting keep their old behaviour.
+
+# The mock plus `idle` extra zero-volume spot pairs ("@101", "@102", ...) listed in spotMeta and
+# in the spot contexts. `fail` names the coins whose candle request raises `err()`; every other
+# candle request is answered like the plain mock. A `spy` environment records the coins asked.
+.idle_coins <- function(n) if (n == 0L) character() else paste0("@", 100L + seq_len(n))
+.idle_post <- function(idle = 0L, fail = character(), err = function() hl_unavailable("HTTP 404"),
+                       asked = NULL) {
+  coins <- .idle_coins(idle)
+  meta <- .spot_meta_run
+  meta$universe <- c(meta$universe, lapply(seq_len(idle), function(k) {
+    list(tokens = list(3L, 0L), name = coins[k], index = 100L + k, isCanonical = FALSE)
+  }))
+  ctx <- .spot_ctx
+  ctx[[2]] <- c(ctx[[2]], lapply(coins, function(cn) {
+    list(coin = cn, dayNtlVlm = "0.0", markPx = "1.0", midPx = NULL, dayBaseVlm = "0.0")
+  }))
+  base <- .mock_post(list(
+    spotMeta = function(body) meta,
+    spotMetaAndAssetCtxs = function(body) ctx,
+    candleSnapshot = function(body) {
+      if (!is.null(asked)) asked$coins <- c(asked$coins, body$req$coin)
+      if (body$req$coin %in% fail) err()
+      .candles                                   # whatever the start: these tests look at status, not rows
+    }
+  ))
+  base
+}
+.idle_run <- function(post, out, coins, ...) {
+  .run(post, out, coins = coins, intervals = "1d", funding = FALSE, ...)
+}
+.rate_limited <- function() cli::cli_abort("HTTP 429", class = c("hl_rate_limited", "hl_source_unavailable"))
+
+test_that("an idle spot pair that fails is a counted skip: status 0, stored rows unchanged, others written", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  out <- withr::local_tempdir()
+  .write_stored(out, "1d", "@3", "2026-11-10")
+  before <- as.data.frame(arrow::read_parquet(hl_bars_path(out, "spot", "1d")))
+  res <- .idle_run(.idle_post(fail = "@3"), out, c("BTC", "@1", "@3"), start = .late_start)
+  expect_equal(res$status, 0L)
+  expect_equal(res$n_spot_idle_failed, 1L)
+  expect_equal(res$spot_idle_failed$item, ":@3")
+  expect_match(res$spot_idle_failed$reason, "HTTP 404", fixed = TRUE)
+  expect_equal(nrow(res$failed), 0L)
+  expect_equal(res$n_failed, 0L)
+  expect_equal(res$n_not_attempted, 0L)
+  expect_true(":@3" %in% res$skipped)
+  expect_equal(res$n_done, 2L)
+  spot <- as.data.frame(arrow::read_parquet(hl_bars_path(out, "spot", "1d")))
+  expect_equal(spot[spot$coin == "@3", c("dex", "coin", "date")], before[before$coin == "@3", c("dex", "coin", "date")],
+               ignore_attr = TRUE)
+  expect_true("@1" %in% spot$coin)
+  expect_true("BTC" %in% arrow::read_parquet(hl_bars_path(out, "perp", "1d"))$coin)
+})
+
+test_that("with the cap at 0 the same failure is status 1 (the cap, not the skip, decides)", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  res <- .idle_run(.idle_post(fail = "@3"), withr::local_tempdir(), c("BTC", "@1", "@3"),
+                   max_idle_spot_failed = 0L)
+  expect_equal(res$status, 1L)
+  expect_equal(res$failed$item, ":@3")
+  expect_equal(res$n_spot_idle_failed, 0L)
+  expect_equal(res$n_not_attempted, 0L)
+})
+
+test_that("the same error on a TRADED spot pair is still status 1", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  res <- .idle_run(.idle_post(fail = "@1"), withr::local_tempdir(), c("BTC", "@1", "@3"))
+  expect_equal(res$status, 1L)
+  expect_equal(res$failed$item, ":@1")
+  expect_equal(res$n_spot_idle_failed, 0L)
+})
+
+test_that("the same error on a perp is still status 1", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  res <- .idle_run(.idle_post(fail = "BTC"), withr::local_tempdir(), c("BTC", "@1", "@3"))
+  expect_equal(res$status, 1L)
+  expect_equal(res$failed$item, ":BTC")
+  expect_equal(res$n_spot_idle_failed, 0L)
+})
+
+test_that("an idle spot pair that is rate limited stays INDETERMINATE (3) and feeds the streak", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  idle <- c("@3", .idle_coins(2L))
+  res <- .idle_run(.idle_post(idle = 2L, fail = idle, err = .rate_limited), withr::local_tempdir(),
+                   idle, max_rate_limited = 2L)
+  expect_equal(res$status, 3L)
+  expect_equal(nrow(res$failed), 2L)              # two rate-limited failures ...
+  expect_equal(res$n_not_attempted, 1L)           # ... stopped the run before the third pair
+  expect_true(all(res$failed$item %in% paste0(":", idle)))
+})
+
+test_that("six idle failures with the cap at 5 are all failures: status 1, all six listed", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  idle <- .idle_coins(6L)
+  res <- .idle_run(.idle_post(idle = 6L, fail = idle), withr::local_tempdir(), c("BTC", idle))
+  expect_equal(res$status, 1L)
+  expect_setequal(res$failed$item, paste0(":", idle))
+  expect_equal(res$n_spot_idle_failed, 0L)
+  expect_equal(res$n_not_attempted, 0L)
+})
+
+test_that("exactly 5 idle failures with the cap at 5 are skips: status 0, count 5", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  idle <- .idle_coins(5L)
+  res <- .idle_run(.idle_post(idle = 5L, fail = idle), withr::local_tempdir(), c("BTC", idle))
+  expect_equal(res$status, 0L)
+  expect_equal(res$n_spot_idle_failed, 5L)
+  expect_equal(nrow(res$failed), 0L)
+  expect_equal(res$n_not_attempted, 0L)
+})
+
+test_that("when nothing succeeds, idle failures are failures: the all-unavailable INDETERMINATE result is unchanged", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  idle <- c("@3", .idle_coins(2L))                # between 1 and 5 idle pairs and no other market
+  res <- .idle_run(.idle_post(idle = 2L, fail = idle), withr::local_tempdir(), idle)
+  expect_equal(res$status, 3L)
+  expect_match(res$reason, "every request failed: source unavailable", fixed = TRUE)
+  expect_setequal(res$failed$item, paste0(":", idle))
+})
+
+test_that("an idle pair with no context row (traded_24h NA) counts as idle", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  post <- .idle_post(idle = 1L, fail = "@101")
+  no_ctx <- function(body) {
+    r <- post(body)
+    if (body$type == "spotMetaAndAssetCtxs") {
+      r[[2]] <- Filter(function(x) x$coin != "@101", r[[2]])
+    }
+    r
+  }
+  res <- .idle_run(no_ctx, withr::local_tempdir(), c("BTC", "@1", "@101"))
+  expect_equal(res$status, 0L)
+  expect_equal(res$n_spot_idle_failed, 1L)
+})
+
+test_that("a skipped idle pair is refetched next run from its own last stored bar (no hole)", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  out <- withr::local_tempdir()
+  .write_stored(out, "1d", "@3", "2026-11-10")
+  r1 <- .idle_run(.idle_post(fail = "@3"), out, c("BTC", "@1", "@3"), start = .late_start)
+  expect_equal(r1$n_spot_idle_failed, 1L)
+  spy <- .spy_post(list(candleSnapshot = .any_bars))
+  r2 <- .idle_run(spy$post, out, c("BTC", "@1", "@3"), start = .late_start)
+  expect_equal(r2$status, 0L)
+  expect_equal(.start_of(spy, "@3", "1d"), .ms_of("2026-11-10"))
+})
+
+test_that("--resume after a run that ended non-zero requests the skipped idle pair again", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  out <- withr::local_tempdir()
+  # run 1: the idle pair is skipped, and a perp fails, so the status is 1 and the progress file stays
+  r1 <- .idle_run(.idle_post(fail = c("@3", "BTC")), out, c("BTC", "@1", "@3"))
+  expect_equal(r1$status, 1L)
+  expect_equal(r1$n_spot_idle_failed, 1L)
+  expect_false(":@3" %in% readLines(file.path(out, "hl_progress.txt")))
+  asked <- new.env(); asked$coins <- character()
+  r2 <- .idle_run(.idle_post(asked = asked), out, c("BTC", "@1", "@3"), resume = TRUE)
+  expect_equal(r2$status, 0L)
+  expect_setequal(unique(asked$coins), c("BTC", "@3"))     # @1 was done; the skipped pair is not
+})
+
+test_that("on GitHub Actions a skip emits one ::warning:: line naming the count and the pair; elsewhere none", {
+  out_file <- withr::local_tempfile()
+  withr::local_envvar(GITHUB_ACTIONS = "true", GITHUB_OUTPUT = out_file)
+  printed <- capture.output(res <- .idle_run(.idle_post(fail = "@3"), withr::local_tempdir(), c("BTC", "@1", "@3")))
+  expect_equal(res$n_spot_idle_failed, 1L)
+  warn <- grep("^::warning::", printed, value = TRUE)
+  expect_length(warn, 1L)
+  expect_match(warn, "1 idle spot pair(s) failed", fixed = TRUE)
+  expect_match(warn, ":@3", fixed = TRUE)
+  withr::local_envvar(GITHUB_ACTIONS = NA)
+  printed2 <- capture.output(.idle_run(.idle_post(fail = "@3"), withr::local_tempdir(), c("BTC", "@1", "@3")))
+  expect_length(grep("^::warning::", printed2), 0L)
+  withr::local_envvar(GITHUB_ACTIONS = "true")
+  printed3 <- capture.output(.idle_run(.idle_post(), withr::local_tempdir(), c("BTC", "@1", "@3")))
+  expect_length(grep("^::warning::", printed3), 0L)         # a clean run is quiet
+})
+
+test_that("hl_write_idle_output writes spot_idle_failed=<N> (0 on a clean run) and is a no-op without a path or a count", {
+  withr::local_envvar(GITHUB_ACTIONS = NA, GITHUB_OUTPUT = NA)
+  f <- withr::local_tempfile()
+  skipped_run <- .idle_run(.idle_post(fail = "@3"), withr::local_tempdir(), c("BTC", "@1", "@3"))
+  expect_true(hl_write_idle_output(skipped_run, f))
+  expect_identical(readLines(f), "spot_idle_failed=1")
+  g <- withr::local_tempfile()
+  clean_run <- .idle_run(.idle_post(), withr::local_tempdir(), c("BTC", "@1", "@3"))
+  expect_true(hl_write_idle_output(clean_run, g))
+  expect_identical(readLines(g), "spot_idle_failed=0")
+  hl_write_idle_output(skipped_run, g)                         # appends, never overwrites
+  expect_identical(readLines(g), c("spot_idle_failed=0", "spot_idle_failed=1"))
+  h <- withr::local_tempfile()
+  expect_false(hl_write_idle_output(skipped_run, ""))
+  expect_false(hl_write_idle_output(list(status = 3L), h))     # an early INDETERMINATE return has no count
+  expect_false(file.exists(h))
+})
+
+# ── What the exchange itself answered: exchange_last_bar.parquet (#1239) ─────────────────────
+# No network: the mock post above. The record is one row per LISTED market and interval of the
+# four quality-checked grains, whatever the run fetched.
+
+.rec <- function(res, coin, itv, type = NULL) {
+  r <- res$exchange_last
+  r <- r[r$coin == coin & r$interval == itv & (if (is.null(type)) TRUE else r$instrument_type == type), ]
+  stopifnot(nrow(r) == 1L)
+  r
+}
+.fail_for <- function(coin, itvs = c("1d", "1h")) {
+  .mock_post(list(candleSnapshot = function(body) {
+    if (body$req$coin == coin && body$req$interval %in% itvs) hl_unavailable("HTTP 404") else .any_bars(body)
+  }))
+}
+
+test_that("the record has a row per listed market and interval of the four grains, whatever the run fetched", {
+  res <- .run(.mock_post(), withr::local_tempdir(), intervals = "1d", coins = c("@3", "BTC"), funding = FALSE)
+  rec <- res$exchange_last
+  expect_equal(names(rec), c("instrument_type", "dex", "coin", "interval", "is_delisted", "outcome",
+                             "exchange_last", "window_start", "asked_at", "reason"))
+  listed <- nrow(hl_enumerate_markets(.mock_post())$markets)
+  expect_equal(nrow(rec), listed * length(HL_EXCHANGE_LAST_INTERVALS))
+  expect_setequal(rec$interval, HL_EXCHANGE_LAST_INTERVALS)
+  expect_s3_class(rec$exchange_last, "POSIXct")
+  expect_false(anyDuplicated(rec[c("instrument_type", "coin", "interval")]) > 0L)
+  # asked: only the named markets at 1d; every other cell is not_asked, with its reason
+  asked <- rec[rec$outcome != "not_asked", ]
+  expect_setequal(paste(asked$coin, asked$interval), c("BTC 1d", "@3 1d"))
+  na <- rec[rec$outcome == "not_asked", ]
+  expect_match(na$reason[na$coin == "SOL" & na$interval == "1d"], "outside this run's selection")
+  expect_match(na$reason[na$coin == "BTC" & na$interval == "4h"], "interval not requested")
+  expect_true(all(is.na(na$exchange_last)))
+})
+
+test_that("a pair that failed is `failed`, never `empty`; a market's other interval is failed with it", {
+  res <- .run(.fail_for("@1", "1d"), withr::local_tempdir(), coins = c("@1", "BTC"), funding = FALSE)
+  expect_equal(res$status, 1L)
+  for (itv in c("1d", "1h")) {
+    r <- .rec(res, "@1", itv, "spot")
+    expect_equal(r$outcome, "failed", info = itv)
+    expect_match(r$reason, "HTTP 404", info = itv)
+    expect_true(is.na(r$exchange_last), info = itv)
+  }
+  expect_equal(.rec(res, "BTC", "1d")$outcome, "answered")
+  # the failure came at 1d: 1h was never fetched, yet its bars are not stored either
+  late <- .run(.fail_for("@1", "1h"), withr::local_tempdir(), coins = c("@1", "BTC"), funding = FALSE)
+  expect_equal(.rec(late, "@1", "1d", "spot")$outcome, "failed")
+  expect_equal(.rec(late, "@1", "1h", "spot")$outcome, "failed")
+  expect_false("empty" %in% late$exchange_last$outcome)
+})
+
+test_that("an empty reply of a zero-volume spot pair is `empty`; a listed answer carries the newest kept bar", {
+  empty_for <- function(coin) .mock_post(list(candleSnapshot = function(body) {
+    if (body$req$coin == coin) .empty else .any_bars(body)
+  }))
+  res <- .run(empty_for("@3"), withr::local_tempdir(), coins = c("@3", "BTC"), funding = FALSE)
+  expect_equal(.rec(res, "@3", "1d", "spot")$outcome, "empty")
+  expect_equal(.rec(res, "@3", "1h", "spot")$outcome, "empty")
+  d <- .rec(res, "BTC", "1d")
+  expect_equal(d$outcome, "answered")
+  kept <- Filter(function(r) r$T <= .fetch_ms, .candles)       # the in-progress bar is dropped
+  newest <- max(vapply(kept, function(r) r$t, numeric(1))) / 1000
+  expect_equal(as.numeric(d$exchange_last), newest)
+  expect_true(!is.na(d$asked_at) && !is.na(d$window_start))
+})
+
+test_that("an in-progress bar is not the exchange's last bar; a reply of only in-progress bars is answered with none", {
+  res <- .run(.mock_post(), withr::local_tempdir(), intervals = "1h", coins = "BTC", funding = FALSE)
+  starts <- vapply(.h1, function(r) r$t, numeric(1)) / 1000
+  h <- .rec(res, "BTC", "1h")
+  expect_equal(as.numeric(h$exchange_last), sort(starts)[length(starts) - 1L])
+  expect_lt(as.numeric(h$exchange_last), max(starts))
+  only_open <- list(.h1[[length(.h1)]])
+  one <- .run(.mock_post(list(candleSnapshot = function(body) only_open)), withr::local_tempdir(),
+              intervals = "1h", coins = "BTC", funding = FALSE)
+  r <- .rec(one, "BTC", "1h")
+  expect_equal(r$outcome, "answered")
+  expect_true(is.na(r$exchange_last))
+})
+
+test_that("hl_build_exchange_last: a market done in an earlier run is `skipped ... (resume)`, one not reached is `not attempted`", {
+  mk <- data.frame(instrument_type = "perp", dex = "", coin = c("DONE", "NEXT", "OUT", "ASKED"),
+                   is_delisted = FALSE, stringsAsFactors = FALSE)
+  keys <- paste0(mk$dex, ":", mk$coin)
+  asks <- list(":ASKED" = list("1d" = hl_ask("answered", exchange_last = 86400, asked_at = 90000),
+                               "1h" = hl_ask("answered", exchange_last = 86400, asked_at = 90000)))
+  cell <- function(rec, coin, itv) rec[rec$coin == coin & rec$interval == itv, ]
+  # DONE and NEXT are selected; DONE was finished earlier (--resume); NEXT was never reached (a stop)
+  rec <- hl_build_exchange_last(mk, asks, c("1d", "1h"), selected = keys[c(1, 2, 4)], done = keys[1])
+  for (itv in HL_EXCHANGE_LAST_INTERVALS) {
+    expect_equal(cell(rec, "DONE", itv)$outcome, "not_asked", info = itv)
+    expect_equal(cell(rec, "NEXT", itv)$outcome, "not_asked", info = itv)
+  }
+  expect_equal(cell(rec, "DONE", "1d")$reason, "skipped: already done in an earlier run (resume)")
+  expect_equal(cell(rec, "NEXT", "1d")$reason, "not attempted in this run")
+  expect_equal(cell(rec, "OUT", "1d")$reason, "market outside this run's selection")
+  expect_equal(cell(rec, "ASKED", "1d")$outcome, "answered")
+  expect_equal(cell(rec, "DONE", "1h")$reason, "skipped: already done in an earlier run (resume)")
+  # an interval the run did not request outranks "not attempted"
+  rec2 <- hl_build_exchange_last(mk, asks, "1d", selected = keys[c(1, 2, 4)], done = keys[1])
+  expect_equal(cell(rec2, "NEXT", "1h")$reason, "interval not requested in this run")
+  expect_equal(cell(rec2, "NEXT", "1d")$reason, "not attempted in this run")
+  # without the done-keys the resumed market is merely "not attempted": the reason follows the keys
+  rec3 <- hl_build_exchange_last(mk, asks, c("1d", "1h"), selected = keys[c(1, 2, 4)], done = character())
+  expect_equal(cell(rec3, "DONE", "1d")$reason, "not attempted in this run")
+})
+
+test_that("the writer writes the record, replaces an older one, and leaves no temporary file", {
+  out <- withr::local_tempdir()
+  res <- .run(.mock_post(), out, intervals = "1d", coins = "BTC", funding = FALSE)
+  expect_true(hl_write_exchange_last(res, out))
+  path <- file.path(out, HL_EXCHANGE_LAST_FILE)
+  back <- as.data.frame(arrow::read_parquet(path))
+  expect_equal(nrow(back), nrow(res$exchange_last))
+  expect_equal(back$outcome, res$exchange_last$outcome)
+  expect_false(any(grepl("[.]tmp$", list.files(out))))
+  # a later run describes only itself: it replaces the file, it does not merge
+  second <- res
+  second$exchange_last <- res$exchange_last[res$exchange_last$coin == "SOL", ]
+  hl_write_exchange_last(second, out)
+  expect_equal(nrow(as.data.frame(arrow::read_parquet(path))), nrow(second$exchange_last))
+})
+
+test_that("the writer is a no-op on an early INDETERMINATE return, and a failed move removes its temporary file", {
+  out <- withr::local_tempdir()
+  expect_false(hl_write_exchange_last(list(status = 3L), out))
+  expect_equal(list.files(out, all.files = TRUE, no.. = TRUE), character())
+  res <- .run(.mock_post(), withr::local_tempdir(), intervals = "1d", coins = "BTC", funding = FALSE)
+  # planted fault: the target is a folder, so the rename cannot work
+  dir.create(file.path(out, HL_EXCHANGE_LAST_FILE))
+  expect_error(suppressWarnings(hl_write_exchange_last(res, out)), class = "hl_exchange_record_not_written")
+  expect_equal(list.files(out, all.files = TRUE, no.. = TRUE), HL_EXCHANGE_LAST_FILE)
+  # the temporary name never matches the *.parquet pattern the weekly staging step copies
+  expect_false(grepl("[.]parquet$", paste0(HL_EXCHANGE_LAST_FILE, ".tmp")))
+})
+
+test_that("the main function calls the writer; the fetcher's words and grains are the quality code's", {
+  body <- paste(deparse(body(.fetch_hyperliquid_main)), collapse = "\n")
+  expect_match(body, "hl_write_exchange_last\\(res, opt\\(\"out-dir\"", fixed = FALSE)
+  env <- new.env()
+  sys.source(here::here("R", "hl_quality.R"), envir = env)
+  sys.source(here::here("R", "hl_quality_report.R"), envir = env)
+  # every outcome word the fetcher can write: the literal first argument of each hl_ask() call
+  words <- character()
+  walk <- function(e) {
+    if (is.call(e)) {
+      if (identical(e[[1]], quote(hl_ask)) && length(e) >= 2L) {
+        expect_true(is.character(e[[2]]), info = deparse(e))      # never a computed word
+        words <<- c(words, e[[2]])
+      }
+      for (a in as.list(e)) if (!missing(a)) walk(a)
+    }
+  }
+  for (e in parse(here::here("scripts", "fetch_hyperliquid.R"), keep.source = FALSE)) walk(e)
+  expect_setequal(unique(words), env$HLQ_ASK_OUTCOMES)
+  expect_setequal(HL_EXCHANGE_LAST_INTERVALS, unique(env$HL_GATE_BARS$grain))
+})
+
+test_that("snapshot: the record of a small run, by market, interval and outcome", {
+  res <- .run(.mock_post(), withr::local_tempdir(), intervals = "1d", coins = c("@3", "BTC"), funding = FALSE)
+  rec <- res$exchange_last
+  rec <- rec[rec$coin %in% c("@3", "BTC", "MATIC"), c("instrument_type", "coin", "interval", "is_delisted",
+                                                       "outcome", "exchange_last", "reason")]
+  expect_snapshot(print(rec, row.names = FALSE))
 })

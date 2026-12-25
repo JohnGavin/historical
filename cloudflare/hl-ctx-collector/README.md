@@ -7,7 +7,7 @@ the laptop. A daily GitHub Actions job (`.github/workflows/hl-ctx-drain.yml`,
 script `scripts/drain_hl_ctx_kv.R`) turns those values into the public dataset
 on Hugging Face (prefix `hyperliquid/`). KV is only a 10-day buffer.
 
-- `worker.js`: the whole Worker, plain JavaScript, no dependencies, about 100 lines.
+- `worker.js`: the whole Worker, plain JavaScript, no dependencies, about 200 lines.
 - Stored value, key `ctx/<YYYY-MM-DD>/<HHMM>` (UTC slot of the cron event): one JSON
   header line (`format`, `collector` = `cf-1`, `slot`, one entry per reply with
   `dex`, `fetched_at_us`, `status`, `ok`, `bytes`), a newline, then the reply bodies
@@ -16,7 +16,17 @@ on Hugging Face (prefix `hyperliquid/`). KV is only a 10-day buffer.
   the last good exchange list (key `meta/perpdexs`, written on every success, kept 30
   days) and the header says `perp_dexs.source: "cached"` with the failed status. With no
   stored list the value is the header alone, so a failed fetch is told apart from a
-  missing run (#1113).
+  missing run (#1113). The exchange requests are sent one at a time, 1 second apart, so
+  a slot's replies span about 11 seconds, not under 1 second: the replies of one slot are
+  not simultaneous snapshots (compare `fetched_at_us`). Requests that fail (mostly HTTP
+  429, a rate limit) are retried in up to four more passes, after waits of 15, 40, 75 and
+  70 seconds, each pass again one at a time and only over the requests still failing; a
+  retry's reply takes the failed one's place, and a request that fails every time stays
+  `ok:false`. No pass starts that could not end by 260 seconds after the slot's scheduled
+  time (a rule about starting a pass, not a hard end: a pass whose requests hang can end
+  some seconds late). A request with no answer after 10 seconds is abandoned and recorded as status `0`,
+  `ok:false`, like a network failure. A reply's `fetched_at_us` minus the slot time says
+  which pass produced it.
 - Expiry: 10 days (`expirationTtl` 864000), so there is no delete job.
 - Test: `node --test tests/hl_ctx_collector/worker.test.mjs` (also run by the R test
   suite, `tests/testthat/test-hl-ctx-collector.R`). It stubs `fetch` and the KV binding
@@ -24,10 +34,20 @@ on Hugging Face (prefix `hyperliquid/`). KV is only a 10-day buffer.
 
 ## Free-plan limits this stays inside
 
-Cloudflare docs, read 2026-11-22: 100,000 Worker requests a day (we use 288); 50
-subrequests per run, where KV calls count as well as fetches (we use at most 49, in
-the fallback run: `perpDexs`, one retry, one KV read, one KV write, plus 45 exchanges;
-more than 45 exchanges are cut off and `truncated:true` is recorded); 1,000 KV writes a
+Cloudflare docs (<https://developers.cloudflare.com/workers/platform/limits/>), read
+2026-11-22 and again 2026-12-19: 100,000 Worker requests a day (we use 288); 50
+subrequests per run on the free plan, where KV calls count as well as fetches (the Worker
+counts its own and stops at 49 including the slot write: the worst run is `perpDexs`, one
+retry, one KV read, one KV write and five passes over the exchanges, 49 for 11 exchanges
+(four full passes, the fifth cut to one request); at the cap of 22 exchanges the later
+passes shrink to 22, 22 and 1 requests; more than 22 exchanges are cut off and
+`truncated:true` is recorded; the live count is 11); 15
+minutes of wall time per Cron Trigger invocation (a run takes about 260 seconds at most,
+by its own deadline, so the limit is far off; waiting is not CPU time). The deploy
+workflow's liveness check polls for 600 seconds for a new key written after the deploy; the
+cron fires at second :30, so the first qualifying run can start 330 seconds after a deploy
+and writes its frame by about 575 seconds (never later than 330 + 260 = 590). If that poll
+is missed, the old Worker is restored automatically and no data is lost; 1,000 KV writes a
 day (we use 576: the slot value and the stored exchange list, 288 each); 1 GB KV storage (10 days is about 0.7 GB); 10 ms CPU per
 cron run (the Worker only moves bytes). Reading values through the REST API is limited
 to 1,200 requests per 5 minutes; the drain paces itself under that.
@@ -67,7 +87,7 @@ to 1,200 requests per 5 minutes; the drain paces itself under that.
 
 ## Committed file hash
 
-sha256 of `worker.js`: `344b8099000826ee3dac5442b2b85ab47edd890ca35693ab8a3fa980aaea2b2a`
+sha256 of `worker.js`: `bae2cc6aef53e74b3b51553e5d915c23814f08d4f4dbf066e95d3e7c68796d01`
 
 Recompute after any edit (macOS; on Linux use `sha256sum`) and update the line above:
 

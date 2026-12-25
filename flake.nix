@@ -39,7 +39,6 @@
             reviser
             roxygen2
             scales
-            timeDate  # NYSE holiday calendar: holidayNYSE() (#1080)
             targets
             crew
             DT
@@ -61,6 +60,8 @@
             yfscreen
             slider
             RcppRoll
+            haven
+            timeDate
           ];
         };
 
@@ -77,7 +78,7 @@
           quarto
           poppler-utils
           lychee
-          nodejs  # runs the Cloudflare Worker's tests (cloudflare/hl-ctx-collector, #1088)
+          nodejs
         ];
       in
       {

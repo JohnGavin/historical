@@ -151,7 +151,8 @@
 # snapshot: perp market table from allPerpMetas
 
     Code
-      print(hl_parse_perp_markets(.apm))
+      print(hl_parse_perp_markets(.apm)[setdiff(names(hl_parse_perp_markets(.apm)),
+      .nm)])
     Output
         dex       coin symbol market_class instrument_type is_delisted day_ntl_vlm
       1            BTC    BTC    main_perp            perp       FALSE          NA
@@ -171,7 +172,8 @@
 # snapshot: spot market table and out-of-scope counts
 
     Code
-      print(s$markets)
+      print(s$markets[setdiff(names(s$markets), c("pair_name", "base_token",
+        "quote_token"))])
     Output
         dex      coin    symbol market_class instrument_type is_delisted day_ntl_vlm
       1     PURR/USDC PURR/USDC    spot_pair            spot       FALSE   2254455.9
@@ -265,10 +267,10 @@
       [1] 0
       
       $n_markets
-      [1] 8
+      [1] 9
       
       $n_in_progress_dropped
-      [1] 8
+      [1] 9
       
 
 ---
@@ -309,6 +311,7 @@
        [5] "instrument_type" "source"          "open"            "high"           
        [9] "low"             "close"           "volume_base"     "n_trades"       
       [13] "traded"          "close_time"      "market_class"    "is_delisted"    
+      [17] "pair_name"       "base_token"      "quote_token"    
 
 ---
 
@@ -327,4 +330,36 @@
       [1] "2026-11-15/allPerpMetas_all_na.json"           
       [2] "2026-11-15/fundingHistory_at107_na.json"       
       [3] "2026-11-15/fundingHistory_at107_na_100000.json"
+
+# snapshot: the record of a small run, by market, interval and outcome
+
+    Code
+      print(rec, row.names = FALSE)
+    Output
+       instrument_type  coin interval is_delisted   outcome exchange_last
+                  perp   BTC       1d       FALSE  answered    2025-11-05
+                  perp MATIC       1d        TRUE not_asked          <NA>
+                  spot    @3       1d       FALSE  answered    2025-11-05
+                  perp   BTC       1h       FALSE not_asked          <NA>
+                  perp MATIC       1h        TRUE not_asked          <NA>
+                  spot    @3       1h       FALSE not_asked          <NA>
+                  perp   BTC      15m       FALSE not_asked          <NA>
+                  perp MATIC      15m        TRUE not_asked          <NA>
+                  spot    @3      15m       FALSE not_asked          <NA>
+                  perp   BTC       4h       FALSE not_asked          <NA>
+                  perp MATIC       4h        TRUE not_asked          <NA>
+                  spot    @3       4h       FALSE not_asked          <NA>
+                                    reason
+                                      <NA>
+       market outside this run's selection
+                                      <NA>
+        interval not requested in this run
+       market outside this run's selection
+        interval not requested in this run
+        interval not requested in this run
+       market outside this run's selection
+        interval not requested in this run
+        interval not requested in this run
+       market outside this run's selection
+        interval not requested in this run
 

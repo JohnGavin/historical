@@ -24,7 +24,6 @@ on:
         type: choice
         options:
           - ''
-          - kalshi
           - ecb
           - guardian
           - commodities
@@ -36,6 +35,17 @@ on:
         required: false
         default: false
         type: boolean
+      # #1246: the commodity fetch holds a series whose stored past values the vendor
+      # revised (rule E in R/frozen_merge.R) and accepts it automatically once a later
+      # weekly reply repeats the revision (FM_CONFIRM_MIN_DAYS). Naming it here is an
+      # override, never a required step: it replaces that series whole from this run's
+      # reply now; the refresh report and the ledger data/raw/commodities_revisions.csv
+      # record it.
+      accept_revision:
+        description: 'Commodity series ids whose held revision to accept, comma separated (e.g. GC=F); leave blank normally'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write  # Required for git push to main branch
@@ -62,7 +72,9 @@ jobs:
           # macro + cboe_vol + intl_vol are the three components of
           # macro_daily.parquet (#619). They were never polled, which is why
           # that dataset sat frozen at its 2026-04 seed.
-          ALL_SOURCES: 'kalshi ecb guardian commodities cboe_vol macro intl_vol'
+          # Kalshi moved to its own workflow, kalshi-events.yml (#1215): it publishes
+          # derived per-event rows to Hugging Face instead of committing a snapshot here.
+          ALL_SOURCES: 'ecb guardian commodities cboe_vol macro intl_vol'
           PRIMARY_CRON: '0 6 * * 6'
           EVENT_NAME: ${{ github.event_name }}
           EVENT_CRON: ${{ github.event.schedule }}
@@ -211,10 +223,14 @@ jobs:
             stop("Failed to install: ", paste(missing, collapse = ", "))
           }
 
+      # ACCEPT_REVISION is read only by fetch_commodities.R (#1246); it is empty on
+      # schedule events. It reaches the script as an environment variable, never
+      # pasted into the command line.
       - name: Run fetch script
         env:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           GUARDIAN_API_KEY: ${{ secrets.GUARDIAN_API_KEY }}
+          ACCEPT_REVISION: ${{ github.event.inputs.accept_revision }}
         run: Rscript scripts/fetch_${{ matrix.source }}.R
 
       # The poll matrix runs every source in parallel (fail-fast: false), and
@@ -291,6 +307,49 @@ jobs:
 
           echo "::error::Failed to push data for ${{ matrix.source }} after ${max_attempts} attempts -- persistent push rejection or pull failure (not a conflict). See the per-attempt logs above for the specific git error."
           exit 1
+
+  # The red signal for the commodity refresh (#1246). fetch_commodities.R exits 0
+  # whenever it wrote a consistent file and report, even when it held a series
+  # (a revision, an invalid value, a collapse, or a stored series with no reply), so
+  # the commit step and retry ladder behave as before and macro_daily is not blocked
+  # by a commodity problem. The poll leg's `git add -f data/raw/` also commits the
+  # pending revisions (commodities_pending.parquet) and the revision ledger
+  # (commodities_revisions.csv) the fetch writes beside the stored file. This job
+  # reads the report the commodity leg just committed: exit 0 every series PASS or
+  # PENDING (a re-based series is named on a notice line, a revision waiting for its
+  # confirming weekly reply on a warning line), 1 a series is held (a collapse, an
+  # invalid value, or a revision that changed again), 3 the report is missing,
+  # unreadable, or not from this run (for example the commodity leg failed), or a
+  # stored series had no reply. A pending revision is accepted automatically by a
+  # later weekly reply that repeats it; the accept_revision input is an override. A
+  # series the vendor dropped for good stays red until a reviewed pull request
+  # removes it from the stored file.
+  commodities-refresh-verdict:
+    needs: [plan, poll]
+    if: always() && contains(needs.plan.outputs.sources, '"commodities"')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      # The poll jobs commit during this same run, so the checkout above predates them.
+      - name: Pull the report the commodity poll just committed
+        run: git pull --ff-only origin ${{ github.ref_name }}
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: '4.4'
+
+      - name: Install R dependencies
+        shell: Rscript {0}
+        run: |
+          repos <- Sys.getenv("RSPM", unset = "")
+          if (!nzchar(repos)) repos <- "https://cloud.r-project.org"
+          install.packages("cli", repos = repos)
+
+      - name: Read the commodity refresh report
+        run: Rscript scripts/check_commodities_refresh.R --report=data/raw/commodities_refresh.csv --run-id=${{ github.run_id }}
 
   # Rebuilds macro_daily.parquet from the three components the poll now
   # refreshes, and publishes it to HuggingFace — the missing "last mile" that

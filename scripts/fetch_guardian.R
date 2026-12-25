@@ -25,7 +25,7 @@ KEYWORDS <- c("recession", "inflation", "interest rate",
 FROM_DATE <- "2020-01-01"
 
 api_key <- Sys.getenv("GUARDIAN_API_KEY", "test")
-cli_alert_info("API key: {if (api_key == 'test') 'test (1 call/sec)' else 'developer key'}")
+cli_alert_info("API key: {if (!nzchar(api_key)) 'no key' else if (api_key == 'test') 'test (1 call/sec)' else 'developer key'}")
 
 # ── Fetch monthly counts per keyword ──────────────────────────────
 results <- list()

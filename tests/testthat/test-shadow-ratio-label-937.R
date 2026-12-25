@@ -35,6 +35,8 @@ test_that("shadow_summary names the ratio per_trade_ratio and has no `sharpe` co
   r0 <- c(0.02, 0.04, -0.01, 0.03)
   expect_equal(out$per_trade_ratio[out$entry_offset == 0L],
                round(mean(r0) / stats::sd(r0), 2))
+  # Column contract of the published table: the ratio is never labelled a Sharpe.
+  expect_snapshot(names(out))
 })
 
 test_that("shadow_optimal and shadow_caption say per-trade, not annualised, not excess", {
@@ -46,9 +48,12 @@ test_that("shadow_optimal and shadow_caption say per-trade, not annualised, not 
   cap <- .run(.target_command(tg, "shadow_caption"), shadow_optimal = opt)
   expect_match(cap, "per-trade ratio, not annualised, not excess", fixed = TRUE)
   expect_false(grepl("Sharpe", cap, fixed = TRUE))
+  # The caption wording is user-facing prose: a reviewer reads it in the diff.
+  expect_snapshot(cat(cap, "\n"))
 })
 
 test_that("the insufficient-trades caption does not call the analysis a Sharpe either", {
   cap <- .run(.target_command(tg, "shadow_caption"), shadow_optimal = NULL)
   expect_false(grepl("Sharpe", cap, fixed = TRUE))
+  expect_snapshot(cat(cap, "\n"))
 })

@@ -1,0 +1,2 @@
+dataset	rel_tolerance	reason
+commodities	1e-06	Relative difference abs(fresh - stored) / abs(stored) below which a refreshed past value counts as the same value (#1246). Measured over 34 committed weekly versions: differences between two refreshes are single-precision float noise, at most 5.3e-07 (283,649 differing pairs at or below 5.3e-07, one between 5.3e-07 and 1e-06, none between 1e-06 and 1e-05). On a price, 1e-06 is 0.01 basis point of return, against daily moves of about 100 basis points.

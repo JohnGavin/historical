@@ -7,7 +7,8 @@ name: Hyperliquid ctx drain
 #                                 still in KV against what HF holds; no progress marker)
 #   scripts/hf_upload_commit.sh   staging folder -> ONE HF commit, fail-closed, read back
 #   scripts/hl_ctx_gap_report.R   slots due vs on HF vs in KV; kv_not_hf always fails
-#   scripts/check_hl_ctx_coverage.R  7 full days to D-2, >= 99% of slots with parsed rows (#1113)
+#   scripts/check_hl_ctx_coverage.R  7 full days to D-2, >= 99% of slots full, none truncated (#1113);
+#                                 a FAIL is reported (warning, step summary), not red; undecided is red
 # A late start loses nothing (KV keeps 10 days); a missed day is caught up by the next run.
 # Not configured (a secret missing) is exit 3 and the job FAILS: silence is never green.
 #
@@ -132,17 +133,33 @@ jobs:
           echo "gap report exit code: $code"
           exit 0
 
-      # 7 full days ending at D-2, at least 99% of 288 slots with parsed rows, read from the
-      # public dataset (no secret). After the publish step, so a FAIL never holds back
-      # publication; it fails the job through the Verdict step below (#1113).
+      # 7 full days ending at D-2, at least 99% of 288 slots full (every requested exchange
+      # answered) and no truncated slot, read from the public dataset (no secret). After the publish
+      # step, so a FAIL never holds back publication. A FAIL (exit 1) is REPORTED here, as a warning
+      # and in the step summary, and does not turn the job red (owner decision 2026-12-19, #1113);
+      # the Verdict step still goes red when the check could not decide (see there). The table stays
+      # in the log (`| tee`); the exit code is the check's own (PIPESTATUS[0]).
       - name: Coverage check (7 days)
         id: coverage
         run: |
           set +e
-          Rscript scripts/check_hl_ctx_coverage.R --days=7
-          code=$?
+          Rscript scripts/check_hl_ctx_coverage.R --days=7 2>&1 | tee "$RUNNER_TEMP/coverage_check.log"
+          code=${PIPESTATUS[0]}
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "coverage check exit code: $code"
+          # The check's fixed line: how many days it could not decide (absent: left unset, the Verdict goes red).
+          line=$(grep -E '^COVERAGE_UNDECIDED_DAYS=[0-9]+$' "$RUNNER_TEMP/coverage_check.log" | tail -n 1)
+          if [ -n "$line" ]; then echo "undecided=${line#COVERAGE_UNDECIDED_DAYS=}" >> "$GITHUB_OUTPUT"; fi
+          {
+            echo "### Hyperliquid 5-minute coverage, last 7 full days (exit code $code)"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/coverage_check.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$code" = "1" ]; then
+            echo "::warning::coverage below 99% of slots full on at least one day (reported, not red; #1113). See the step summary."
+          fi
           exit 0
 
       # A recovery copy of what was staged (public data only), kept 14 days, whatever happened.
@@ -155,6 +172,9 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      # Worst code of the steps: 1 FAIL outranks 3 INDETERMINATE. Coverage contributes 0 when the check
+      # exited 0 or 1 AND reported 0 undecided days (a coverage FAIL is reported, not red, #1113); any
+      # other exit, a missing code, a missing COVERAGE_UNDECIDED_DAYS line or an undecided day is 3.
       - name: Verdict
         if: always()
         env:
@@ -162,10 +182,15 @@ jobs:
           UPLOAD: ${{ steps.upload.outputs.code }}
           GAP: ${{ steps.gap.outputs.code }}
           COVERAGE: ${{ steps.coverage.outputs.code }}
+          UNDECIDED: ${{ steps.coverage.outputs.undecided }}
         run: |
-          echo "drain=${DRAIN:-unknown} upload=${UPLOAD:-unknown} gap=${GAP:-unknown} coverage=${COVERAGE:-unknown}"
+          echo "drain=${DRAIN:-unknown} upload=${UPLOAD:-unknown} gap=${GAP:-unknown} coverage=${COVERAGE:-unknown} coverage_undecided_days=${UNDECIDED:-unknown}"
+          cov=3
+          case "${COVERAGE:-}" in
+            0|1) if [ "${UNDECIDED:-}" = "0" ]; then cov=0; fi ;;
+          esac
           worst=0
-          for c in "${DRAIN:-3}" "${UPLOAD:-3}" "${GAP:-3}" "${COVERAGE:-3}"; do
+          for c in "${DRAIN:-3}" "${UPLOAD:-3}" "${GAP:-3}" "$cov"; do
             if [ "$c" = "1" ]; then worst=1; fi
             if [ "$c" != "0" ] && [ "$c" != "1" ] && [ "$worst" -eq 0 ]; then worst=3; fi
           done

@@ -12,10 +12,17 @@ hd_delta_z(z_is, z_oos, k_eff_count, n_sim = 5000L, seed = 42L)
 \item{z_oos}{Numeric vector of out-of-sample HAC t-statistics (same order
 as \code{z_is}).}
 
-\item{k_eff_count}{Numeric. Effective number of independent strategies from
-any K_eff method, e.g. \code{\link{hd_keff_frob}} (Frobenius-norm) or
-\code{\link{hd_strat_keff_vertox}} (Vertox correlation-aware count).
-Bare \code{K_eff} is reserved — always pass a method-suffixed value.}
+\item{k_eff_count}{Numeric. Effective number of independent tests, for
+example from \code{\link{hd_strat_keff_vertox}} (correlation-aware
+count). Do not pass \code{\link{hd_keff_frob}}: that is a concentration
+measure, not a number of tests. Bare \code{K_eff} is reserved — always pass a
+method-suffixed value. The count is rounded UP to the next integer (and
+to at least 1) before simulating, because the 99th percentile of the
+null ΔZ falls as the number of tests rises, so rounding down would make
+\code{threshold_99} too high and flag over-fitting less often. A count
+that is an integer only up to solver tolerance (for example 5.0000x)
+therefore rounds up to the next integer; this is the conservative
+direction.}
 
 \item{n_sim}{Integer. Number of simulations for the null distribution
 (default 5000).}

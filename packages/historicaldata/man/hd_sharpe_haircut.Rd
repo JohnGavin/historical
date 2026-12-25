@@ -21,8 +21,10 @@ hd_sharpe_haircut(
 the RAW count of strategies tried, or an already correlation-adjusted
 effective count (e.g. \code{k_eff_leaderboard}) -- see
 "Relationship to deflated Sharpe and K_eff" above for which to use with
-\code{rho}. Need not be an integer (rounded up internally via
-\code{ceiling()} after the \code{rho} adjustment).}
+\code{rho}. Need not be an integer (rounded to nearest internally via
+\code{round()} after the \code{rho} adjustment, like the \code{K_trials}
+convention of its callers; see issue #1224 for the open rounding
+decision).}
 
 \item{rho}{Numeric scalar in \verb{[0, 1)}. Average pairwise correlation
 among the \code{n_tests} trials, used to shrink \code{n_tests} to an

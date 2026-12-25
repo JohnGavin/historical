@@ -1,0 +1,23 @@
+{
+  "cursor": "",
+  "events": [
+    {
+      "event_ticker": "KXFED-26DEC",
+      "series_ticker": "KXFED",
+      "strike_date": "2026-12-09T19:00:00Z",
+      "sub_title": "On Dec 9, 2026"
+    },
+    {
+      "event_ticker": "FED-24DEC",
+      "series_ticker": "KXFED",
+      "strike_date": "2024-12-18T19:00:00Z",
+      "sub_title": "In Dec 18, 2024"
+    },
+    {
+      "event_ticker": "FED-21JUL",
+      "series_ticker": "KXFED",
+      "strike_date": null,
+      "sub_title": "July 2021 meeting"
+    }
+  ]
+}

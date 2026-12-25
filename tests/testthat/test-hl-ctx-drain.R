@@ -66,6 +66,21 @@ test_that("a document keeps ok replies as sent and marks the rest ok:false, on O
   expect_equal(nrow(dplyr::bind_rows(d$frames)), 4L)                  # the one good reply: 4 markets
 })
 
+test_that("a reply the Worker abandoned (status 0, ok:false) is a failed reply, not a corrupt slot (#1113)", {
+  replies <- list(
+    list(dex = "xyz", status = 0L, body = raw(0), offset_s = 12),      # no answer within the timeout
+    list(dex = "flx", status = 200L, body = .hlfx("metaandassetctxs_flx.json"), offset_s = 2))
+  u <- hl_drain_unframe(.hl_kv_value("2026-11-22/1205", replies))     # does not abort as corrupt
+  d <- hl_drain_doc(u$header, u$bodies)
+  doc <- jsonlite::fromJSON(d$line, simplifyVector = FALSE)
+  expect_equal(vapply(doc$replies, function(r) r$status, 1L), c(0L, 200L))
+  expect_equal(vapply(doc$replies, function(r) r$ok, TRUE), c(FALSE, TRUE))
+  expect_equal(c(d$n_ok, d$n_failed), c(1L, 1L))
+  # the control: a non-numeric status (the shape this PR does NOT write) IS refused as corrupt
+  bad <- list(list(dex = "xyz", status = "timeout", body = raw(0), offset_s = 12))
+  expect_error(hl_drain_unframe(.hl_kv_value("2026-11-22/1205", bad)), class = "hl_drain_corrupt")
+})
+
 test_that("the raw line carries the perpDexs status and source; an old header without them gives null (#1113)", {
   line <- function(...) {
     u <- hl_drain_unframe(.hl_kv_value("2026-11-22/1205", list(), perp_ok = FALSE, ...))

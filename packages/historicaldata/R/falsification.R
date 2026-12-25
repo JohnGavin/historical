@@ -434,21 +434,28 @@ hd_null_rejection_rate <- function(strategy_fn, null_series, alpha_level = 0.05)
 
 #' Effective number of independent strategies (K_eff_frob)
 #'
-#' Estimates the effective number of independent tests from a correlation
-#' matrix of strategy returns using the eigenvalue-based formula:
-#' \deqn{K_{\text{eff}} = K^2 / \|\Sigma\|_F^2}
+#' A concentration (diversification) measure of a correlation matrix of
+#' strategy returns, the participation ratio:
+#' \deqn{K_{\text{eff,frob}} = K^2 / \|\Sigma\|_F^2}
 #' where \eqn{\|\Sigma\|_F^2} is the squared Frobenius norm of the
 #' correlation matrix.
+#'
+#' This is NOT a number of tests: it falls when a copy of a strategy is added
+#' (two independent strategies give 2, the same two plus a copy of one give
+#' 1.8), so it must not be used to discount a multiple-testing threshold. For
+#' an effective number of tests use [hd_strat_keff_vertox()].
 #'
 #' @param returns_mat Numeric matrix where columns are strategy return series
 #'   (rows are time periods).
 #'
 #' @return Named list:
 #'   \describe{
-#'     \item{K_eff_frob}{Effective number of independent strategies.}
+#'     \item{K_eff_frob}{Concentration measure (not a number of tests).}
 #'     \item{K}{Total number of strategies (columns).}
 #'     \item{frobenius_norm_sq}{Squared Frobenius norm of the correlation
 #'       matrix.}
+#'     \item{sigma}{The correlation matrix the measure was computed from
+#'       (symmetric, unit diagonal; missing correlations set to 0).}
 #'   }
 #'
 #' @family falsification
@@ -463,7 +470,7 @@ hd_keff_frob <- function(returns_mat) {
   frob2 <- sum(sigma^2)
   K_eff_frob <- K^2 / frob2
 
-  list(K_eff_frob = K_eff_frob, K = K, frobenius_norm_sq = frob2)
+  list(K_eff_frob = K_eff_frob, K = K, frobenius_norm_sq = frob2, sigma = sigma)
 }
 
 
@@ -478,10 +485,17 @@ hd_keff_frob <- function(returns_mat) {
 #' @param z_is Numeric vector of in-sample HAC t-statistics across strategies.
 #' @param z_oos Numeric vector of out-of-sample HAC t-statistics (same order
 #'   as \code{z_is}).
-#' @param k_eff_count Numeric. Effective number of independent strategies from
-#'   any K_eff method, e.g. \code{\link{hd_keff_frob}} (Frobenius-norm) or
-#'   \code{\link{hd_strat_keff_vertox}} (Vertox correlation-aware count).
-#'   Bare `K_eff` is reserved — always pass a method-suffixed value.
+#' @param k_eff_count Numeric. Effective number of independent tests, for
+#'   example from \code{\link{hd_strat_keff_vertox}} (correlation-aware
+#'   count). Do not pass \code{\link{hd_keff_frob}}: that is a concentration
+#'   measure, not a number of tests. Bare `K_eff` is reserved — always pass a
+#'   method-suffixed value. The count is rounded UP to the next integer (and
+#'   to at least 1) before simulating, because the 99th percentile of the
+#'   null ΔZ falls as the number of tests rises, so rounding down would make
+#'   \code{threshold_99} too high and flag over-fitting less often. A count
+#'   that is an integer only up to solver tolerance (for example 5.0000x)
+#'   therefore rounds up to the next integer; this is the conservative
+#'   direction.
 #' @param n_sim Integer. Number of simulations for the null distribution
 #'   (default 5000).
 #' @param seed Integer. Random seed (default 42).
@@ -499,7 +513,7 @@ hd_keff_frob <- function(returns_mat) {
 #' @export
 hd_delta_z <- function(z_is, z_oos, k_eff_count, n_sim = 5000L, seed = 42L) {
   set.seed(seed)
-  K_int   <- max(1L, round(k_eff_count))
+  K_int   <- max(1L, ceiling(k_eff_count))
   z_star_is  <- max(z_is,  na.rm = TRUE)
   z_star_oos <- max(z_oos, na.rm = TRUE)
   delta_z    <- z_star_is - z_star_oos
@@ -532,6 +546,11 @@ hd_delta_z <- function(z_is, z_oos, k_eff_count, n_sim = 5000L, seed = 42L) {
 #' diversification must show that K_eff_frob does not collapse in the crisis regime
 #' (i.e., strategies remain independent precisely when it matters most).
 #'
+#' The K_eff_frob figures returned here are concentration measures of the
+#' correlation structure, as in [hd_keff_frob()]. They are not numbers of
+#' tests, and they must not be used to discount a multiple-testing threshold.
+#' For an effective number of tests use [hd_strat_keff_vertox()].
+#'
 #' The crisis subset is defined as any row where at least one strategy's return
 #' falls below its empirical \code{q}-quantile.  The calm subset is the
 #' complement.
@@ -543,10 +562,11 @@ hd_delta_z <- function(z_is, z_oos, k_eff_count, n_sim = 5000L, seed = 42L) {
 #'
 #' @return Named list with components:
 #'   \describe{
-#'     \item{K_eff_frob_crisis}{Effective number of independent strategies in the
-#'       crisis regime (lower = more correlated = less diversification).}
-#'     \item{K_eff_frob_calm}{Effective number of independent strategies in the
-#'       calm regime.}
+#'     \item{K_eff_frob_crisis}{Concentration measure of the correlation
+#'       structure in the crisis regime (lower = more correlated = less
+#'       diversification; not a number of tests).}
+#'     \item{K_eff_frob_calm}{Concentration measure in the calm regime (not a
+#'       number of tests).}
 #'     \item{n_crisis_days}{Number of crisis-regime observations.}
 #'     \item{n_calm_days}{Number of calm-regime observations.}
 #'     \item{correlation_crisis}{Correlation matrix estimated from crisis days.}
@@ -1268,8 +1288,10 @@ hd_trial_sharpe_var <- function(sharpe, n_obs, min_trades = HD_MIN_TRIAL_TRADES)
 #'   the RAW count of strategies tried, or an already correlation-adjusted
 #'   effective count (e.g. \code{k_eff_leaderboard}) -- see
 #'   "Relationship to deflated Sharpe and K_eff" above for which to use with
-#'   \code{rho}. Need not be an integer (rounded up internally via
-#'   \code{ceiling()} after the \code{rho} adjustment).
+#'   \code{rho}. Need not be an integer (rounded to nearest internally via
+#'   \code{round()} after the \code{rho} adjustment, like the \code{K_trials}
+#'   convention of its callers; see issue #1224 for the open rounding
+#'   decision).
 #' @param rho Numeric scalar in \verb{[0, 1)}. Average pairwise correlation
 #'   among the \code{n_tests} trials, used to shrink \code{n_tests} to an
 #'   effective count \code{M_eff}. Pass \code{0} when \code{n_tests} is

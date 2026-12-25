@@ -26,15 +26,39 @@
 # Success criterion: ANY decomposed variant has net Sharpe > 0
 # (Equity baseline had Sharpe ~0.5; ALL decomposed had Sharpe < 0)
 
+#
+# #1246: the weekly fetch merges into the stored file without moving stored history
+# (R/frozen_merge.R). Two file targets make the pipeline depend on the stored file
+# and on the tolerance's one home, so a refresh or a tolerance edit rebuilds what
+# reads them. qa_commodities_refresh (cue always) reads the refresh report beside
+# the file: FAIL when a series is held or the report was written under a different
+# tolerance; INDETERMINATE when there is no report yet (true until the first weekly
+# run after #1246). A non-PASS is a warning in the build output, never an abort.
+
+source(here::here("R/frozen_merge.R"))
+
 plan_commodities_momentum <- function() {
   list(
+
+    targets::tar_target(commodities_file, here::here("data", "raw", "commodities.parquet"),
+                        format = "file"),
+    targets::tar_target(data_tolerance_file, here::here("data", "data_tolerance.tsv"),
+                        format = "file"),
+    targets::tar_target(
+      qa_commodities_refresh,
+      fm_refresh_check_warn(fm_refresh_check(
+        here::here("data", "raw", "commodities_refresh.csv"),
+        rel_tol = fm_read_tolerance(data_tolerance_file, "commodities")
+      )),
+      cue = targets::tar_cue(mode = "always")
+    ),
 
     # ── Load raw commodities data ─────────────────────────────────────────
     targets::tar_target(commodities_raw, {
       library(arrow)
       library(dplyr)
 
-      raw_path <- here::here("data", "raw", "commodities.parquet")
+      raw_path <- commodities_file
       if (!file.exists(raw_path)) {
         cli::cli_abort("Commodities data not found at {raw_path}")
       }

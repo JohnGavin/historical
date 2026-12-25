@@ -66,6 +66,7 @@ hd_block_boot_sharpe_ci(stats::rnorm(60, 0.008, 0.04), n_draws = 100L, seed = 42
 Other calibration: 
 \code{\link{hd_fpr_equipoise}()},
 \code{\link{hd_interval_coverage}()},
-\code{\link{hd_interval_score}()}
+\code{\link{hd_interval_score}()},
+\code{\link{hd_paired_sharpe_diff}()}
 }
 \concept{calibration}

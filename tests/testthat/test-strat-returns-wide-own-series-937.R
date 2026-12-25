@@ -76,6 +76,8 @@ test_that("Factor MAX / Factor DRIF / Stock MAX enter strat_returns_wide at thei
   expect_equal(sum(!is.na(w$fac_max)),  nrow(toy$fm_portfolio))        # 240, not 60
   expect_equal(sum(!is.na(w$fac_drif)), nrow(toy$drif_portfolio))      # 200, not 60
   expect_equal(sum(!is.na(w$stk_max)),  nrow(toy$stk_max_portfolio))   # 120, not 60
+  # Column schema of the wide table (every strategy has its own column).
+  expect_snapshot(names(w))
 })
 
 test_that("values on the overlap are bit-identical to the old port_returns-sourced series", {

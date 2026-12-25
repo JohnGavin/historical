@@ -1,5 +1,298 @@
 # Changelog
 
+## 2026-12-25 (the Hyperliquid 5-minute Worker gets a fifth retry pass inside 260 s, Refs #1113)
+
+### Completed
+- `cloudflare/hl-ctx-collector/worker.js`: `RETRY_SCHEDULE_MS` is now `[15000, 40000, 75000, 70000]` (four retry passes, a fifth try for a request) and `DEADLINE_MS` is `260000`. The deadline is a rule about starting a pass, not a hard end. Reason: on 2026-12-21..24 the fourth pass recovered 54 of the 65 requests that reached it, and 9 of the 11 that failed all four passes were fine on the next slot's first pass, so a try between 150 s and 300 s is supported by the measurement. The subrequest budget is unchanged (the fifth pass shrinks to one request when 11 exchanges fail every pass: 49 in total).
+- Timing bound: the cron fires at second :30 and the deploy liveness check needs a key written after the deploy, so the first qualifying run can start 330 s after a deploy; its frame is written by about 575 s and never later than 330 + 260 = 590 s, inside the 600 s poll. A missed poll restores the old Worker automatically.
+- Tests (`tests/hl_ctx_collector/worker.test.mjs`): new tests run the shipped constants under mock timers (five requests for a failing exchange, frame before slot + 260 s; with a 200 s deadline, four) and a request that fails four times and succeeds on the fifth; the tests that encoded the old schedule and deadline were updated, none removed. README and `docs/DATA_SOURCES.md` updated; the README's `worker.js` hash recomputed.
+
+### Known Limitations
+- The issue's own PASS (every full day of 7 at 99% or more of 288 slots) needs 7 full days of the new Worker. If days still land at 285, the 99% bar is the question: per (exchange, slot) coverage on 2026-12-21..24 was 12,661 of 12,672. Decide with that data, not before.
+
+## 2026-12-25 (the Guardian targets read the committed weekly file; a refused fetch aborts with its reason, Fixes #1242)
+
+### Completed
+- `R/plan_guardian.R`: the pipeline now reads `data/raw/guardian_monthly.parquet`, which the weekly `data-poll.yml` job fetches with a real key and commits, through a new file target `gdn_file`. No Guardian call and no key in the pipeline. Six targets: `gdn_params`, `gdn_file`, `gdn_monthly_counts`, `gdn_summary`, `gdn_vs_spy`, `gdn_caption`. `gdn_monthly_counts` keeps the six keywords and months from 2020-01, and aborts, naming the reason, when the file is missing, lacks `year_month`, `keyword` or `n_articles`, has a `year_month` that is not `YYYY-MM`, or leaves zero rows. `gdn_summary`, `gdn_vs_spy` and `gdn_caption` abort on a missing or empty input instead of returning NULL; the SPY read in `gdn_vs_spy` no longer swallows its failure. `gdn_params$section` and `$to` were dropped (nothing reads them now).
+- Original fault: the rebuild of 2026-12-23/24 stored an empty table because the default key `test` got HTTP 401 (not authorised) on the laptop and the old code warned and stopped.
+- `hd_guardian()` (used by the weekly job) has three outcomes: rows; a real "no articles" answer (HTTP 200, status "ok", no results, no pages claimed) as a zero-row tibble with the five typed columns; or an abort with class `hd_guardian_http_error` (401/403 say the key was refused, 429 a rate limit), `hd_guardian_bad_response` (not JSON, no `response`, status not "ok", or page 1 empty while pages are claimed) or `hd_guardian_transport_error`. The "no GUARDIAN_API_KEY is set" hint fires for an unset or empty key, never for a refused non-empty key. A failure on any page aborts; no partial result is returned. The key never appears in a message. A weekly fetch that is refused or fails now fails that job with its reason. `packages/historicaldata` 0.5.1 to 0.5.2.
+- `scripts/fetch_guardian.R`: only the key label changed (empty key prints "no key").
+- Tests: mocked package tests (no network) and `tests/testthat/test-plan-guardian-1242.R` (fixture parquet in a temp dir).
+
+### Known Limitations
+- Capped, partial counts (#1253): the file only changes when a new month first appears, each month is frozen at the count from the week it first appeared, and each weekly fetch is capped at 1,000 articles per keyword. The values are capped samples, not true article counts.
+- The S&P 500 fund (SPY) archive ends around 2026-04, so the correlation in `gdn_vs_spy` uses fewer months than the file holds.
+- No live Guardian call was made and no target was built. After merge, `scripts/build.sh` must run in the main checkout.
+
+## 2026-12-25 (a held vendor revision of commodity prices is accepted automatically once a later weekly reply repeats it, Refs #1246)
+
+### Completed
+- `R/frozen_merge.R`: new `fm_confirm()` wraps `fm_merge()`. A rule-E revision (the vendor rewrote past values) is kept as a pending revision with the date first seen (row verdict `PENDING`, label "revision pending"). A later reply at least `FM_CONFIRM_MIN_DAYS` days on (a named constant, the one home of the gap; see `docs/DATA_SOURCES.md`) confirms it when every past date on which it differs from stored beyond the tolerance is in the pending reply and within the tolerance of the pending value; the series is then replaced from that reply through the existing accept path (label "auto-accepted"). Otherwise "revision changed again" (FAIL, red, the wait restarts) or "revision withdrawn" (the reply matches stored again). A hand accept still works and clears the pending revision.
+- `scripts/fetch_commodities.R` reads and writes `data/raw/commodities_pending.parquet` (absent means none; zero rows once the last one clears) and appends one row per accepted revision, automatic or by hand, to the committed ledger `data/raw/commodities_revisions.csv`. A malformed pending file or ledger makes the run exit 3 writing nothing. Report written last; exit codes unchanged (0 or 3).
+- `scripts/check_commodities_refresh.R`: a pending revision keeps the verdict green (exit 0) with one `::warning::` line per series naming the earliest date a reply can confirm it; pending plus a series with no reply is exit 3, pending plus a held series exit 1. The INDETERMINATE reason now names the series. The hold hint describes the `accept_revision` dispatch as an override, not a required step.
+- `scripts/replay_commodities_merge.R`: `rcm_replay_confirm()` replays the 34 committed weekly versions with pending revisions carried: `GC=F` pending at `2026-09-19_10d74a4` (1,509 revised values), auto-accepted at `2026-09-26_2516ff0`, nothing else accepted, final `GC=F` equal to the last version (6,602 rows). The pairwise and plain chained counts are unchanged.
+- `docs/DATA_SOURCES.md` and the comments in `.github/workflows/data-poll.yml` describe the new rule; the poll leg's existing `git add -f data/raw/` commits the two new files.
+
+### Known Limitations
+- Stored history can now change without a person seeing it first; the cover is the repeat, the ledger and git history. That one repeat tells a correction from a glitch is a judgement, not measured: the history holds one revision and no glitch.
+- Not run on GitHub Actions, no live vendor call, no targets built.
+
+## 2026-12-25 (the weekly commodity refresh no longer moves stored history, Refs #1246)
+
+### Completed
+- `scripts/fetch_commodities.R` merges the live reply into `data/raw/commodities.parquet` one series at a time instead of overwriting it, by five rules in the new `R/frozen_merge.R` (a stored series with no reply is held as INDETERMINATE while the others merge; an invalid value (0, NaN, infinite), a collapse or a revision holds the series; values within the tolerance keep the stored value; a prefix re-basing replaces the series from the reply, keeping stored dates the reply no longer has on the reply's basis). The script exits 3, writing nothing, only on an error or when no series was fetched. It writes `data/raw/commodities_refresh.csv`, one row per series, beside the file; file and report are written to temporary files and renamed only when both were written.
+- The tolerance has one home, `data/data_tolerance.tsv`, read by the fetch and by the pipeline.
+- `.github/workflows/data-poll.yml`: a new job `commodities-refresh-verdict` (red when a series is held, `scripts/check_commodities_refresh.R`) and a dispatch input `accept_revision` that accepts a held revision.
+- `docs/_targets.R` (through `R/plan_commodities_momentum.R`): file targets `commodities_file` and `data_tolerance_file`, `commodities_raw` reads the file target, and a check target `qa_commodities_refresh` (warns, never aborts).
+- `scripts/replay_commodities_merge.R` and a test replay the merge over the 34 committed weekly versions read from git history: pairwise one collapse (`CC=F`), one re-basing (`PDBC`), one revision (`GC=F`), 1,218 series-weeks unchanged, as the plan reviewer measured.
+
+### Known Limitations
+- Not run on GitHub Actions and the live vendors were not called: the first real merge, report and verdict come from the first weekly run after the merge.
+- Cocoa futures `CC=F` hold 1 stored row (the 2026-12-19 collapse). A normal refresh restores its history when the vendor returns it again (rule C adds the missing dates); nothing is typed in by hand.
+- The European price target `eur_daily` is not covered yet (later pull request).
+
+## 2026-12-25 (the weekly job takes its market classes from the mapping file, slice 2, Refs #870, #1111)
+
+### Completed
+- The weekly Hyperliquid job (`scripts/fetch_hl_market_reference.R`) no longer holds class rules of its own. It sources `R/market_taxonomy.R` and classes every perpetual from `data/market_taxonomy/map_hyperliquid.csv` (`mt_apply(on_unmapped = "mark")`, then `mt_legacy_hl_class()` for the published `asset_class` word). The mapping file is now the one home of a Hyperliquid perpetual's class, for the job and the targets. Deleted: the job's class constants and class functions, `scripts/hl_asset_class_map.csv` and the `--class-map` flag; a new `--taxonomy-dir` flag points the script at another copy of the three taxonomy files (used by the tests).
+- `perp_markets.parquet` gains two columns, none removed or renamed: `annotation_category` (the exchange's own annotation word, as read) and `annotation_state` (`not_needed`, `asked`, `failed`, `not_asked`), so "the exchange was asked and said nothing" (`unspecified`) and "it was never read" (`not_read`) can be told apart. A word the mapping lacks is published, the market is `unclassified`, and the coverage check FAILs naming the word.
+- Acceptance A1, offline: on all 587 rows of the published table (fixture `tests/testthat/fixtures/hyperliquid/perp_markets_inputs.csv`, written by `data-raw/make_perp_markets_fixture.R` from a pinned dataset commit), the new code gives the same `asset_class`, `underlying` and `class_source`, whether the 14 live markets with no class answer null or an unknown word.
+- `.github/workflows/hl-weekly.yml`: the reference script is its own `continue-on-error` step (`market_reference`). An API or taxonomy-file failure writes nothing and last week's table is published; a specification-page failure still writes the table with the page columns carried forward. The weekly job stays green and publishes the other tables, and a third `if: always()` step of the `bars-gate` job turns the run red. Before, a page failure withheld the whole week.
+- `R/market_taxonomy.R`: `mt_apply()` gains `on_unmapped = "mark"`, a `mapped_source` column and the annotation-state rule; annotation rows fill only a market no earlier row classed; `mt_coverage()` lists unmapped markets; `mt_legacy_hl_class()` reads a no-answer class as `unclassified` and gains `on_missing = "unclassified"`. The target `mt_hl_markets` marks instead of erroring, and `mt_coverage_hl` runs on every build. The mapping's notes no longer name the deleted constants.
+
+### Known Limitations
+- Nothing has run on GitHub Actions: A1 is proved offline on the pinned fixture only. The first weekly run after the merge must print `class changes against the previously published table: 0`.
+- `qa_mt_legacy_agrees` and `tests/testthat/test-market-taxonomy-agreement.R` stay until the first clean weekly run; the `xyz:VIX` / `xyz:DXY` corrections are a later slice.
+
+## 2026-12-24 (quality check Q9P: a pair is judged against the exchange's own newest bar, Fixes #1239)
+
+### Completed
+- The weekly fetch (`scripts/fetch_hyperliquid.R`) now keeps what the exchange itself answered for every listed market and interval (1d, 1h, 15m, 4h) in one small file, `exchange_last_bar.parquet`, beside the bar tables. It is replaced on every run, never downloaded back, and no other output of the fetch changes.
+- Quality check Q9P (is each pair's newest bar up to date; `scripts/hl_quality_gate.R report`) compares a pair's newest bar with the exchange's own. One or more bars behind the exchange is FAIL. Equal to the exchange but old is PASS, labelled "quiet since <date>" (a quiet pair, such as two stablecoin spot pairs, is no longer a failure). A pair the exchange could not be asked about is INDETERMINATE, never PASS. A delisted pair, or one no longer listed, is shown as retired; bars the exchange no longer serves are shown as lost (Q1 reports the hole).
+- Each Q9P row carries a machine word in the results file's existing `detail_class` column (`current`, `quiet`, `behind`, `retired`, `not_asked`, `undecided`, `lost`, `future`: our newest bar is dated after now); no schema change. A record row older than 24 hours, or with no time, cannot retire a pair on its own (the record as a whole is as old as its newest row): such a pair is INDETERMINATE. The 9-day limit now only decides when an up-to-date pair is labelled quiet.
+
+### Known Limitations
+- Not run on GitHub Actions yet: the record is first written by the weekly run, so the real counts per class, and that the two quiet pairs come out quiet, can be read only from the first run after the merge (published `hyperliquid/quality_results.parquet`, rows with `check_id == "Q9P"`).
+
+## 2026-12-24 (row-order gate: the market reference table is exempt, Refs #1233, #870)
+
+### Completed
+- After the market vocabulary landed, the row-order gate could not decide `mt_hl_markets_raw` (587 rows, one per market; its only date column says when the row was fetched), so every build ended "did not run". Added one allow-list row exempting it as a reference table. Gate on the real store: INDETERMINATE 1 before, 0 after; allow-listed 38 to 39.
+
+## 2026-12-24 (our own market vocabulary and the Hyperliquid perpetual mapping, slice 1, Refs #870, #1111)
+
+### Completed
+- New committed files under `data/market_taxonomy/`: `vocab.csv` (every column's definition and every allowed value, written once), `venues.csv`, and `map_hyperliquid.csv` (rule rows that turn what the Hyperliquid table says into `asset_class`, `asset_subclass` and `instrument_type`, in the weekly job's order of precedence).
+- New `R/market_taxonomy.R`: `mt_apply()` aborts on a source value no mapping row covers; `mt_coverage()` answers PASS, FAIL or INDETERMINATE (a live market with class `unspecified` is a FAIL, one never read is INDETERMINATE); `mt_legacy_hl_class()` reads the new words back as the class word the job publishes today.
+- Funds are classed by what they hold, by a rule on the description text, written from a new fixture of our own published fund rows (`tests/testthat/fixtures/hyperliquid/perp_markets_funds.csv`, made by `data-raw/make_perp_markets_funds_fixture.R`, pinned to a named dataset commit). A leveraged or inverse fund is subclass `leveraged_fund`; a mixed fund such as `xyz:URNM` is class `unspecified`.
+- New plan `R/plan_market_taxonomy.R` in `docs/_targets.R`: three file targets, `mt_hl_markets`, `mt_coverage_hl` and the gate `qa_mt_legacy_agrees`. Nothing in the cost-of-beta chain reads them.
+- New tests, including one that sources the weekly job and requires the mapping to agree with its constants, its class map and its output on fixtures.
+
+### Known Limitations
+- No page, scheduled job or published file changes. The new targets have not been built (a worktree has no store); `mt_coverage_hl` is expected to be FAIL from the first build, listing `xyz:URNM`, which is the check working.
+- Until slice 2, the Hyperliquid class rules have two homes (the job's constants and the mapping file); the agreement tests hold them together.
+
+## 2026-12-24 (add haven to the environment; drop a stale allow-list row, Refs #1233)
+
+### Completed
+- Added the `haven` R package (reads Stata/SAS/SPSS files) so the long-run macro-history targets can build. No pin moved: `flake.lock` is unchanged.
+- Declared `timeDate` (NYSE holiday calendar) in `tproject.toml`. It was only in `flake.nix`, so every `t update` dropped it.
+- Removed the `kalshi_markets` row from `data/series_order_allow.tsv`: no target of that name exists since #1217.
+- Test `hd_jst aborts when cache missing and haven not installed` no longer skips itself when `haven` is installed: `hd_jst()` checks optional packages through an internal helper `.hd_has_pkg()`, which the test mocks, so the test runs everywhere and the package-suite skip count stays 16.
+
+## 2026-12-23 (weekly job saves per-market quality results as one file, Refs #1099)
+
+### Completed
+- The weekly Hyperliquid job now also writes `hyperliquid/quality_results.parquet` (Parquet: a compact column-based file format): one row per check result of each market and table, the gate's reasons, depeg days (days the stablecoin pairs left their 1:1 peg), and the column list of each staged table. It is built outside the stage and moved in only when whole and valid; the schema (version 1) is `HLQ_RESULTS_COLS` in `R/hl_quality_results.R`.
+- The report logic moved to `R/hl_quality_report.R` and the gate saves a row for every reason it can block (`--rows-out`). The publish decision and the job-log table are unchanged, pinned by tests written before the move.
+- New check Q9 pair age (a market's newest bar may be at most 9 days old, PROVISIONAL), in the results file only; a stale delisted market is shown, not failed.
+
+### Known Limitations
+- Nothing reads the file yet and the page does not change. The 9-day limit and the size of the file are unverified until the first weekly run.
+- Every spot pair carries `is_delisted = FALSE`, so a dead spot pair shows as a stale FAIL until the quiet-pair check of #1239.
+
+## 2026-12-23 (leaderboard settings line states the real Failed rule, Refs #1230)
+
+### Completed
+- The settings line above the Full Period table said a deflated-Sharpe p above the fail cut-off fails a strategy. The real rule (`.sv_one()` in `R/strategy_verdict.R`) also needs net CAGR (compound annual growth rate) below its own threshold, and a hindsight (not tradeable) or no-alpha falsification result fails whatever p is (roborev 18110). The line now says exactly that, every number read from `STRATEGY_VERDICT_RULE` via `hd_leaderboard_levels()` (new field `verdict_fail_net_cagr`).
+- Tests (`tests/testthat/test-leaderboard-levels.R`): today's-text expectation is built from the rule, not typed numbers; each fail cut-off changed alone changes the line; the literal guard covers the new text; one shared walker helper (`.lv_find_calls`) serves both call-guard tests, so the self-check exercises the real walker. Falsified: a typed value in the line turned 3 checks red, a non-recursing walker turned 3 red; restored, 0 failures.
+- No other copy of the wrong claim exists in `docs/leaderboard.qmd`, its tooltips or the caption.
+
+### Known Limitations
+- The page was not rendered (a worktree has no store); the text change shows after the next render.
+
+## 2026-12-22 (stop duckplyr replacing dplyr verbs pipeline-wide; date-order gate for stored series, Refs #1233)
+
+### Completed
+- `docs/_targets.R`: `"duckplyr"` removed from `tar_option_set(packages = ...)`. targets attaches every entry with `require()`, and attaching duckplyr overwrites 54 dplyr `*.data.frame` methods for the whole session; `left_join()`, `summarise(.by =)` and `distinct()` then lose row order. Nothing in `R/` or `docs/_targets.R` calls a duckplyr function unprefixed. The five library-path spots (`R/plan_stock_backtest.R` x3, `R/plan_universe_pit.R`, `R/plan_ltr_momentum.R`) only call `duckplyr::read_parquet_duckdb()`/`hd_sp500_equity_spans()` namespaced, which loads without attaching, and the joins and summaries there run after `collect()` on plain data frames; no change needed.
+- New `scripts/check_series_order.R` (tripwire, not proof): reads every stored target of a store (read-only) and checks the date column of each table (one list level down too) is strictly increasing: any Date or POSIXct column; with several, the one named `date`, else INDETERMINATE ("several date columns, none named date"; N/A for a one-row table). Default store and allow-list are resolved from the script's own location, so it runs from any directory. On the real store this moved the counts from PASS=169 FAIL=34 INDETERMINATE=0 N/A=770 to PASS=187 FAIL=36 INDETERMINATE=50 N/A=700 (two new FAILs, `cb_events` by `activation_date` and `fip_portfolio` by `as_of_date`, previously unexamined; the 50 INDETERMINATE are mostly window/summary tables); within each series for a panel (key inferred: smallest set of up to 3 non-numeric columns making key plus date unique). Exit 0 PASS / 1 FAIL / 2 usage / 3 INDETERMINATE. Allow-list `data/series_order_allow.tsv` (columns target, path, index, key, reason; reason mandatory, written `<category>: <why>`): a row with `index` (and optional `key`) makes the gate CHECK that table on that Date/POSIXct column (not an exemption); a row with an empty `index` exempts it (counted ALLOW-LISTED, summary line by category); a row naming a table that is not in the store, or an index/key column that is missing, is INDETERMINATE (stale row). All 50 per-table INDETERMINATE are resolved by rows: 13 now checked (monthly return series by `as_of_date`, signal panels by `as_of_date`+`ticker`, spike/period/kalshi event series, `cb_vs_spy`), 37 exempt (19 window-metrics, 12 ticker-metadata, 4 event-list, 1 snapshot, 1 results-registry). Real store: PASS=200 FAIL=36 INDETERMINATE=0 N/A=700 ALLOW-LISTED=37; the 36 FAIL tables are unchanged and none is exempt, so the gate exits 1 until the rebuild and 0 after it. `scripts/build.sh` runs it as Step 2d after `tar_make()` (FAIL -> build exit 1, 2 or 3 -> build exit 2, and a non-zero status skips `--render`).
+- Tests: `test-duckplyr-not-attached-1233.R` (real `docs/_targets.R` sourced in a fresh process, `targets:::load_packages()`, method owner read; positive control with `library(duckplyr)`; falsified by restoring `"duckplyr"`: FAIL 5) and `test-check-series-order-1233.R` (scratch stores; allow-list index, key, exempt, missing-reason, stale-row and missing-column rows each falsified once (break, red, restore); incl. a non-`date` POSIXct index, several date columns, and cwd-independence, each falsified; 14 of 15 mutations of the script went red, the 15th is an equivalent mutant).
+- Review round 4 (roborev 18114, 18117, 18118, 18121): (A) an exempt allow-list row now excuses only a FAIL or shape-based INDETERMINATE from a table that WAS read, via an explicit per-unit `exemptable` flag (unreadable objects, "check errored" and stale rows are never exemptable and stay INDETERMINATE, exit 3); (B) an allow-list `key` that yields one row per group (>= 2 dated rows) is INDETERMINATE naming the row, not a vacuous PASS; (C) `build.sh` Step 2.5 (meta snapshot) also requires the series-order status to be 0; (D) the series-order "could not decide" exit-2 path is taken only when `tar_make()`, `check_pipeline_errors.R`, the cross-check and package staleness are all clean, otherwise the FAIL block (exit 1) reports the gate as undecided; (E) a series-order FAIL (status 1) exits 1 with no PASS line, now proven by running the extracted status block with stub statuses; (F) three allow-list rows added: `cb_events` (index `activation_date`, key `series_id`, now checked) and `aw_clustering$worst`/`$best` (ranked top-10 lists, exempt). Real store: PASS=201 FAIL=33 INDETERMINATE=0 N/A=700 ALLOW-LISTED=39. The 33 remaining FAIL tables are real out-of-order series from duckplyr joins (`left_join`/`summarise`) and are expected to pass after the rebuild. Tests: 5 new blocks in `test-check-series-order-1233.R`, each falsified once (break, red, restore).
+- Run read-only against the current store the gate reports PASS=169 FAIL=34 INDETERMINATE=0 N/A=770 (203 tables examined, 26 s). That is the point: it stays red until the owner-approved full rebuild.
+
+### Known Limitations
+- Stored numbers change only after the full invalidation and rebuild (Step 3 of the plan; owner approved 2026-12-22, runs after merge): targets has no cue that tracks `packages`.
+- A table with several date columns is checked only through an allow-list row naming its index; a series wrong in a way that keeps dates increasing, is not covered.
+- PR #1231 also edits `docs/_targets.R`; it merged first and main was merged into this branch.
+
+## 2026-12-22 (leaderboard shows the levels in use, derived from their homes, Refs #1230)
+
+### Completed
+- `docs/leaderboard.qmd` now prints one line above the Full Period table with the verdict p cut-offs (keep below, fail above), the detection alpha and power, and the bootstrap interval level, draws and block length. Each is read from where it is set: `STRATEGY_VERDICT_RULE`, the formals of `hd_detection_power()`, and the `boot_params` target. New `hd_leaderboard_levels()` and two formatters (decimals for p/alpha, percents for levels/power/bounds) in `R/leaderboard_caption.R`.
+- Replaced the typed copies of those levels: three in `R/leaderboard_caption.R` (Detection and Sharpe CI bullets), the detection badge tooltips, the Sharpe CI warning tooltip, and the Robustness bootstrap headers and caption. No value and no target command changed; today's text is identical.
+- `historicaldata` is now loaded in the setup chunk (it was loaded at the Sharpe Comparison chunk, after first use).
+- Tests: new `tests/testthat/test-leaderboard-levels.R` (follows-the-home, today's-text equality, literal guard, call guard on `R/plan_leaderboard.R`); each falsified once (break, red, restore).
+
+### Known Limitations
+- `docs/avoid-worst-days.qmd` still types the same bootstrap settings (follow-up on #1230). Comments that restate numbers are left alone.
+- The page cannot be rendered in a worktree (no store); the early `load_all` move is the main render risk, to check after merge with `scripts/build.sh --render`.
+
+## 2026-12-22 (crypto rescue test: PASS / FAIL / INDETERMINATE with no typed threshold, Refs #1230)
+
+### Completed
+- `crypto_indeterminate_text()` and `crypto_sharpe_verdict()`: a missing Sharpe-interval bound is unknown, not "not distinguishable from zero". The text now says "the Sharpe interval could not be computed" (no "smallest detectable Sharpe NA"), and the interval path can give neither PASS nor FAIL when either bound is NA (roborev 18098, Refs #1230).
+- `crypto_rescue_test` no longer says `rescue_success = net_sharpe > 0`. Pure helpers `crypto_sharpe_verdict()` and `crypto_paired_gap()` (`R/crypto_momentum_helpers.R`) and target `crypto_sharpe_inference` (one row per variant) give a verdict: PASS if the block-bootstrap interval of the geometric Sharpe is above 0, the deflated-Sharpe p-value is at most `alpha`, and the strategy is not clearly worse than its alternative; FAIL if the interval is wholly below 0 or the paired gap to the alternative is clearly negative; else INDETERMINATE. `rescue_success` is true only for a BTC-Adjusted PASS.
+- Owner decision 2026-12-22: no hand-typed parameters. New target `inference_params` (`R/plan_inference_params.R`) is the one home for alpha (0.10), interval level (0.90), target power, draws, seed and minimum paired days; `crypto_sharpe_inference` and `crypto_rescue_test` read it, so a change rebuilds exactly those two. The "minimum Sharpe worth trading" constant (`sharpe_min`) is removed.
+- New columns: `mde_sharpe` (smallest detectable Sharpe at this history, approximate, symmetric interval assumed), `boot_half_width`, and the gap to the alternative (`alternative`, `gap_sharpe`, `gap_lo`, `gap_hi`, `gap_p_mean_diff`, `n_paired`, `gap_reason`). Baseline is compared with BTC buy-and-hold (simple return decides; the log-return leg is reported as `gap_*_btc_log`), BTC-Adjusted with Baseline. The gap is an arithmetic Sharpe, the interval a geometric one.
+- Fix: the backtest `performance` table is not date-sorted (198 non-unit date steps in the current store), so the verdict bootstrap paired non-neighbouring days; `crypto_ordered_net_ret()` sorts by date first.
+- Hover explanations: glossary entries `mde_sharpe` and `gap_sharpe` plus a generic `hd_glossary_popover()`.
+- Tests: `test-crypto-rescue-verdict-1230.R` (alpha and level from arguments, gap-only FAIL, NA gap bound never PASS/FAIL, no numeric literal beyond 0/1/2 in the rule code, popovers). Six mutations each turn it red; restored, 0 failures.
+- roborev follow-up on PR #1231 (Refs #1230): the INDETERMINATE text now names the condition that blocked PASS (interval not above zero, deflated p above alpha, comparison not computed) through `crypto_indeterminate_text()`, every value read from the verdict row or `inference_params`; the `n_paired` test now proves pairing by date (partly overlapping, offset series, gap checked against a hand computation, positional pairing gives another gap); a missing gap bound with an interval wholly below zero is FAIL (tested); stale "Net Sharpe > 0" headers, the roxygen of `crypto_sharpe_verdict()`, two glossary phrases, a plan comment, the inner_join allow-list wording and the sort comment (cause: #1233) corrected.
+
+### Known Limitations
+- Not migrated here: `boot_params` (R/plan_bootstrap_ci.R), the leaderboard's detection power and the paired-test defaults still carry their own levels; moving them changes published verdicts (e.g. `(1 - 0.90) / 2` is 0.04999999999999999, not 0.05). Follow-up.
+- Target results update only after `scripts/build.sh` in the main checkout. Uses the project-wide K (20) as a conservative hurdle. `net_ret` is a weighted sum of log returns compounded as simple, as the backtest does.
+
+## 2026-12-22 (crypto momentum: keep backtest rows in date order under duckplyr, Refs #1233)
+
+### Completed
+- `docs/_targets.R` attaches duckplyr, whose `left_join()` does not keep the left table's row order. `apply_rebalance_costs()` (shared by `backtest_crypto_momentum()` and `backtest_weekly_momentum()`) joined turnover onto the portfolio returns that way, so `performance` came back out of date order and the `cumprod()`/`cummax()` drawdown ran on scrambled rows. The join is now an order-preserving `match()` lookup.
+- Both backtests sort by date right before the cumulative block (`sort_and_check_dates()`), which also aborts with class `backtest_dates_not_increasing` on a duplicated or missing date (a duplicate-date guard, not an order check).
+- Tests: new `test-crypto-row-order-1233.R`, duckplyr attached only inside each test block (`withr::local_package`), with a last test that dplyr's `left_join` method is back. Falsified: reverting the two R files gives FAIL 8; restored gives FAIL 0, PASS 17.
+- Expected effect on stored numbers (from the stored signals and returns): `crypto_bt_baseline` max drawdown -0.6752 -> -0.6780; `crypto_bt_btc_adj` -0.8172 -> -0.8421. The four `sol_bt_*` targets were already sorted and do not change.
+
+### Known Limitations
+- Stored targets update only after `scripts/build.sh` in the main checkout. Open PR #1231 also edits `R/crypto_momentum_helpers.R` and `R/plan_crypto_momentum.R`; whichever merges second must rebase and rerun `scripts/verify.sh`.
+
+## 2026-12-21 (crypto momentum windows in calendar days, Refs #1196)
+
+### Completed
+- Owner decision 2026-12-21 ("365 and 1,095 days"): crypto returns are one row per calendar day, so `crypto_mom_params$lookback` is now `CRYPTO_PERIODS_PER_YEAR` (365, was 252) and the new `crypto_mom_params$sharpe_window` is `3L * CRYPTO_PERIODS_PER_YEAR` (1,095, was a literal 756 default in the rolling-Sharpe target, now passed explicitly). `build_crypto_signals(lookback=)` defaults to the constant.
+- Separate commit, beyond the literal ask: `crypto_mom_params$beta_window` and `calculate_btc_beta(lookback=)` default also move to 365, so the beta matches the momentum window (`mom_total - beta * btc_mom`).
+- Effects (measured on current data): no ticker dropped; first signal 113 days later; first date with at least 10 eligible tickers 2021-02-16 -> 2021-06-09; rolling Sharpe starts about 452 rows later.
+- Tests: new `test-crypto-momentum-windows-1196.R` (params, no literal window in the rolling-Sharpe target, function defaults). Falsified: reverting to 252/756 gives 4 failures.
+- Out of scope: `SOL_LOOKBACK`/`SOL_BETA_WIN`, `R/solana_defi_data.R` (dead code), package `hd_rolling_sharpe(ann_factor=252)`.
+
+### Known Limitations
+- Target results update only after `scripts/build.sh` in the main checkout.
+
+## 2026-12-20 (crypto momentum rebalance costs, Refs #1196)
+
+### Completed
+- `apply_rebalance_costs()` (shared by `backtest_crypto_momentum()` and `backtest_weekly_momentum()`) now aborts with class `rebalance_date_not_in_calendar` when a charged rebalance date has no row in the returns calendar, instead of dropping its cost silently. The conservation check now compares against all charged rebalance costs.
+- A rebalance on the final calendar date is no longer charged: no position from it is ever held. Net return and Sharpe rise slightly on every run.
+- Tests: new `test-crypto-momentum-costs-1196.R` (both functions); `test-crypto-momentum-no-lookahead.R` updated where it expected the last-day cost.
+- Finding 3 (owner decision 2026-12-21: 365): both backtests and the rolling Sharpe in `plan_crypto_momentum.R` annualise with `CRYPTO_PERIODS_PER_YEAR <- 365L` (`R/crypto_momentum_helpers.R`; new `periods_per_year` argument). Sharpe magnitude rises by about sqrt(365/252) = 1.20 and keeps its sign. The momentum lookback, beta window and the 756-day rolling window (all 252/756 rows, about 8 and 25 months on calendar-daily data) are unchanged, for a separate owner decision. Test: `test-crypto-momentum-costs-1196.R`.
+
+### Known Limitations
+- Published crypto and Solana momentum numbers change only after `scripts/build.sh` in the main checkout (targets: `crypto_bt_baseline`, `crypto_bt_btc_adj`, `sol_bt_*`, and everything downstream, plus their dashboards).
+
+## 2026-12-20 (fix: S46 allow-list for the bdbb hypothesis close rows)
+
+- fix(rlog): `S46_RLOG_DUP_ALLOWLIST` now carries the two bdbb hypothesis uuids (c0e60522 BTC, e9357c9b SOL; 2 rows each: sealed "proposed" row at 2026-09-19 22:16:32 UTC + close row appended by `explorations/bdbb_r_sizing/close_hypotheses.R` at 22:44:55 UTC; file names carry local BST time, one hour ahead of the UTC timestamps; among claim and seal fields only `status` differs, `timestamp` and `git_commit` are restamped by `hd_rlog_append()`). The allow-list test now requires every entry to match the tracked log exactly. Fixes `test-qa-rlog-uuid-s46.R` failing on main since #869. Log files untouched. Refs #869.
+
+## 2026-12-20 (session summary: Kalshi as a risk input, #1215; OpenBB, #1216)
+
+### Completed
+- #1215 raised and pre-registered (plan reviewed by Fable in 5 rounds, then 2 more for the gate revision). Step 1 (#1217) and Step 2 (#1218) merged. The weekly `kalshi-events` workflow published its first `kalshi_events.parquet` (196 events) to Hugging Face. `scripts/build.sh` passed after each merge, with 0 errored targets.
+- Step 1 gate: the original rule (20 distinct values of s) failed for every type, because it was capped by n (GDP 17) and by the range of s at 0.01. Revision 1, the owner's decision, replaced it with two tie checks (one value at most 25%; median ties at most 25%). All four types pass, and the revision counts as one more trial.
+- Step 2: refuted. The u coefficient is -0.568 (one-sided p 0.983), and the managed Sharpe is 0.69 against 0.85 unmanaged. The sample is frozen at 2026-12-10, and a confirmation rerun matched every number. K is now 18. The result is recorded in #1215.
+- #1216 raised (OpenBB Open Data Platform: no runtime dependency; a source catalogue comes next). #1096 and #1103 were closed.
+- PDFs moved out of the public repo tree to the knowledge base (llm/knowledge/raw/papers/2026-12-20/).
+
+### Failed Approaches
+- Fetching the PNAS paper (doi 10.1073/pnas.2615627123): WebFetch and curl both got 403, and Europe PMC and arXiv have no copy. Only the Crossref abstract was available, so the paper must not be cited for claims.
+- Copying PDFs into the main checkout's ignored `data/raw/`: blocked by the public-repo document guard. Papers go to the knowledge base instead.
+- The first Step 1 run used half-width edge bins, which the plan does not specify. It was conformed to the plan's full width before the gate was rerun.
+
+### Accuracy / Metrics
+- Package tests: 1378 (up from 1346); `verify.sh` baselines unchanged (root 3 failed / 2 skipped; package 1 failed / 16 skipped).
+
+### Known Limitations
+- The week-before snapshot robustness line is not in the published table.
+- Oil and dollar are dropped on Fed days, because their FRED observation time is not confirmed from a committed source.
+- The research-log admission rows for #1215 were sealed after the result, and they say so.
+
+## 2026-12-20 (Kalshi release distributions, Step 2: the one pre-registered pooled test, #1215)
+
+### Completed
+- `packages/historicaldata/R/kalshi_step2.R` (version 0.5.0, new exports `hd_kalshi_u`, `hd_kalshi_event_days`,
+  `hd_kalshi_move`, `hd_kalshi_outcomes`, `hd_kalshi_cr1`, `hd_kalshi_u_test`, `hd_kalshi_u_boot`,
+  `hd_kalshi_book_prices`, `hd_kalshi_basket`, `hd_kalshi_sharpe`, `hd_kalshi_book`, `hd_kalshi_step2`): percentile u,
+  event days, release-day outcomes, month-clustered (CR1, implemented and tested against a hand case) regression,
+  the equal-risk basket and the managed book, and the verdict. `R/plan_kalshi.R`: three targets gated on `kalshi_step2$runs`.
+- `scripts/seed_kalshi_step2_trials.R`: K in the research log rose from 16 to 18 (the Revision 1 gate change and this test),
+  with admission, `testing` and outcome rows. The admission rows were sealed AFTER the result (the S51 admission
+  gate failed `verify.sh` on a first, unsealed attempt) and say so; the pre-registration of record is the plan in #1215.
+- Result, run once on the published table (125 event days, 50 months): u coefficient -0.568 (month-clustered SE 0.261,
+  one-sided p 0.983); managed Sharpe 0.686 against 0.849 unmanaged after a 10 bp cost. FAIL on both halves of the rule.
+  Oil and the dollar index are dropped on Fed days because no committed source confirms their observation time.
+
+## 2026-12-20 (Kalshi release distributions, Step 1: parser, weekly derived table, reports, #1215)
+
+### Completed
+- `packages/historicaldata/R/kalshi.R` (version 0.4.0, new exports `hd_kalshi_*`): paced httr2 fetch helpers
+  for both Kalshi endpoint sets, parsers that abort on an unknown ticker prefix or field, the distribution
+  builder (CDF monotone outward from the mode; mean, `s`, modal probability, `s` from 5-95 cent strikes),
+  the per-event row with quality columns and a usable flag, and the gate, calibration and power reports.
+- `scripts/kalshi_events.R` and `.github/workflows/kalshi-events.yml`: weekly, append-only, guarded
+  publication of derived per-event rows to Hugging Face (`kalshi_events.parquet`); raw prices are never
+  stored. Replaces `scripts/fetch_kalshi.R` and the `kalshi` source of `data-poll.yml`.
+- `R/plan_kalshi.R`: the live-API targets are gone; targets read the stored table and build the gate,
+  calibration and power reports and the Step 2 decision.
+
+- Revision 1 of the Step 1 gate (#1215): edge-bin mass now sits one full adjacent width beyond the
+  outer strikes (half-width kept as `s_halfwidth`, a robustness column); `hd_kalshi_gate()` reports the
+  original gate (`orig_pass`) and the revised one (`pass`: largest share on one value, and the share of
+  events with 8 priors that tie the prior median); new export `hd_kalshi_prior_median()` for Step 2.
+  Rerun on all 196 settled events: all four types fail the original gate (14 to 16 distinct values) and
+  pass the revised one; 125 usable event days after the 8-prior rule (minimum 80).
+
+### Owner action
+- The published `kalshi_events.parquet` holds `s` on the old half-width rule and has no `s_halfwidth`
+  column; the append-only guard and `ke_cast_like` will refuse new rows until the table is rebuilt once
+  on the new rule (needs the owner's decision).
+- After merge: dispatch `kalshi-events` once with `first_run` on, then run `scripts/build.sh` in the main
+  checkout (the plan targets changed and a `packages/*/R` change needs Step 2c).
+
+## 2026-12-19 (Hyperliquid 5-minute collector: stagger, longer retries, coverage reported, #1113)
+
+### Completed
+- `cloudflare/hl-ctx-collector/worker.js`: exchange requests go out one at a time, 1 s apart (a slot's
+  replies now span about 11 s, not under 1 s); failed requests are retried after 15, 40 and 75 s inside
+  slot + 200 s and a 49-subrequest budget; a request with no answer in 10 s is recorded as status 0.
+- `.github/workflows/hl-ctx-drain.yml`: a coverage FAIL is reported (warning and step summary), not red;
+  an undecided coverage check (exit 3, or any undecided day, read from the new `COVERAGE_UNDECIDED_DAYS=<n>`
+  line of `scripts/check_hl_ctx_coverage.R`) stays red.
+
+### Owner action
+- Merge deploys the Worker. Measure 7 post-deploy days against the thresholds in the PR before any
+  further change; the 99% bar is unchanged.
+
+## 2026-12-12 (paired Sharpe-difference test, #991)
+
+### Completed
+- #991: new exported `hd_paired_sharpe_diff()` in `packages/historicaldata` (version 0.3.0):
+  paired block-bootstrap interval for the difference of two arithmetic Sharpe ratios (same block
+  indices for both arms) plus an exact or Monte Carlo two-sided sign-flip p-value. Too few
+  observations returns NA with a `reason`, never an error. No gate and no consumer wiring.
+- The interval-coverage part of #991 is already met by `qa_interval_coverage` and
+  `test-calibration.R`; no new coverage test was added.
+
+### Owner action
+- After merge, run `scripts/build.sh` in the main checkout: the change touches `packages/*/R`, so
+  Step 2c must prove no target is stale.
+
 ## 2026-12-07 to 2026-12-09 (Cloudflare collectors to CI, cost-of-beta fixes, roborev triage)
 
 ### Completed

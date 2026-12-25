@@ -32,13 +32,59 @@ day <- as.Date("2026-11-29")
 .etf <- tibble::tibble(coin = "xyz:GOLD", etf = "GLD", etf_kind = "spot", expense_ratio = 0.004,
                        distribution_yield = 0, rf = 0.04, etf_reason = NA_character_)
 
+# The published market table (perp_markets): one row per (dex, coin) with its stored class.
+.markets <- tibble::tibble(dex = c("", "xyz"), coin = c("BTC", "xyz:GOLD"),
+                           is_delisted = FALSE, asset_class = c("crypto", "commodity"))
+
 .build <- function(...) {
   args <- list(set = .set, funding_all = .fa, vol = .vol, params = .params, dex_params = .dp,
-               spread = .spread, cfg = cfg, etf = .etf)
+               spread = .spread, cfg = cfg, etf = .etf, markets = .markets)
   over <- list(...)
   args[names(over)] <- over
   do.call(hl_cob_build_table, args)
 }
+
+# Same coin name on two exchanges, different stored classes (a join on coin alone cannot pass).
+.two <- function(markets) {
+  d <- c("xyz", "flx")
+  cn <- c("TSLA", "TSLA")
+  hl_cob_build_table(
+    set = tibble::tibble(dex = d, coin = cn, rank = 1:2, selection = "top N",
+                         traded_value_median_usd = 1e8),
+    funding_all = dplyr::mutate(.fa[1:2, ], dex = d, coin = cn),
+    vol = dplyr::mutate(.vol[1:2, ], dex = d, coin = cn),
+    params = dplyr::mutate(.params[1:2, ], dex = d, coin = cn),
+    dex_params = .dp[0, ], spread = dplyr::mutate(.spread[1:2, ], dex = d, coin = cn),
+    cfg = cfg, etf = .etf, markets = markets)
+}
+
+test_that("the class is joined by dex AND coin: one coin name on two exchanges keeps both classes", {
+  mk <- tibble::tibble(dex = c("xyz", "flx"), coin = c("TSLA", "TSLA"),
+                       asset_class = c("equity", "unclassified"))
+  d <- hl_cob_page_table(.two(mk), "long", "since_listing")
+  expect_equal(d$class[d$rank == 1L], "equity")
+  expect_equal(d$class[d$rank == 2L], "unclassified")
+  # the order of the markets table must not matter
+  d2 <- hl_cob_page_table(.two(mk[2:1, ]), "long", "since_listing")
+  expect_equal(d2$class[d2$rank == 1L], "equity")
+})
+
+test_that("the class column sits directly after market and passes the stored value through", {
+  d <- hl_cob_page_table(.build(), "long", "since_listing")
+  expect_equal(names(d)[1:2], c("market", "class"))
+  expect_equal(d$class[d$market == "BTC"], "crypto")
+  mk <- dplyr::mutate(.markets, asset_class = c("crypto", "unclassified"))
+  d <- hl_cob_page_table(.build(markets = mk), "long", "since_listing")
+  expect_equal(d$class[d$market == "xyz:GOLD"], "unclassified")
+})
+
+test_that("a markets table that cannot give every class aborts, each with its own condition", {
+  expect_error(.build(markets = .markets[c("dex", "coin")]), class = "hl_cob_markets_no_class")
+  expect_error(.build(markets = rbind(.markets, .markets[1, ])), class = "hl_cob_markets_duplicate_key")
+  expect_error(.build(markets = .markets[1, ]), class = "hl_cob_markets_missing_market")
+  na_mk <- dplyr::mutate(.markets, asset_class = c("crypto", NA_character_))
+  expect_error(.build(markets = na_mk), class = "hl_cob_markets_na_class")
+})
 
 test_that("one row per market x side x window; a short pays the negative of a long", {
   t <- .build()

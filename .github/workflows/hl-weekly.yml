@@ -10,14 +10,31 @@ name: Hyperliquid weekly history
 #   scripts/hl_history_guard.R start-date  the --start for the fetcher, derived from the
 #                                          tables, so the run asks the API only for what is new
 #   scripts/fetch_hyperliquid.R            incremental upsert onto the downloaded tables
-#   scripts/fetch_hl_market_reference.R    market names / definitions
+#   scripts/fetch_hl_market_reference.R    market names / definitions / classes, its own
+#                                          continue-on-error step (see below)
 #   scripts/hl_history_guard.R guard       new rows >= old, earliest date <= old, old keys
 #                                          within new keys, per table; any violation = exit 1
 #   scripts/hl_history_guard.R pack        raw replies -> one tar per UTC day, gzipped members
 #   scripts/hf_upload_commit.sh            tables + the tar in ONE commit, read back
 # A step that fails stops the job and NOTHING is published: a partial fetch (a market that
 # failed) is never published, because the next run's start date would then skip its gap.
+# The one exception is the quality gate (scripts/hl_quality_gate.R, #870 #1099): when the bar
+# tables fail it (or cannot be judged), ONLY the eight bar tables are withheld; snapshot,
+# funding and reference tables and the packed raw replies still publish (they cannot all be
+# refetched), and the bars-gate job turns the run red. The bar tables stay at last week's
+# version until a fix, or a line with a reason in data/hl_quality_exceptions.tsv, is merged.
 # Not configured (HF_TOKEN missing) is exit 3 and the job FAILS: silence is never green.
+# The other exception (#1099): a fetch that fails for an IDLE spot pair (no 24 h volume), at most
+# 5 of them in a run and only when another market succeeded, is a counted skip and does not stop
+# the publish: the fetcher warns, writes spot_idle_failed=<N> to the fetch step's output, and the
+# bars-gate job turns the run red after the publish when N is above 0 (or cannot be read). A skipped
+# pair is refetched next run from its own last stored bar, so it gets no hole. Perp failures and
+# failures of traded spot pairs still stop the job before anything is published: a perp has one
+# run-wide start, so a week published without one of its markets could leave it a hole.
+# The third exception (#870, #1111): the market reference step (perp_markets.parquet) is
+# continue-on-error. When it fails, the rest of the week still publishes (last week's
+# perp_markets.parquet, or on a specification-page failure the refreshed table with the page
+# columns carried forward), and the bars-gate job turns the run red.
 #
 # Runtime. Measured: a FULL fetch (--start=2023-01-01, every market's whole funding history)
 # had run 9 h 10 min on the laptop and was still going (2026-11-22), which is why the start
@@ -30,9 +47,20 @@ name: Hyperliquid weekly history
 # One-off 4-hour backfill (#1103), run from Actions with backfill_4h=true: only --intervals=4h,
 # no funding, from 2023-01-01: one candle request per market (weight 20 + floor(rows / 60) =
 # 103 for a full 5,000-bar reply, so at most 103 / 15 = 6.9 s paced at 900 weight a minute).
-# About 700 markets: at most 700 x 6.9 s = 80 minutes, less for markets younger than 5,000
-# bars; plus parquet rewrites and setup (about 15 minutes). Under 100 minutes, well inside the
-# 300-minute cap. The weekly run then keeps 4h current.
+# The total duration is not stated: an earlier estimate (under 100 minutes) counted about 700
+# markets, before every listed spot pair was fetched (#1099), and has not been re-measured. The
+# job is capped at 300 minutes. The weekly run then keeps 4h current.
+# One-off spot backfill (#1099), run from Actions with backfill_spot=true: every listed spot pair
+# (361 on 2026-12-17), spot only (--perp=false: no perp candles, no funding, no open-interest
+# rows), intervals 1d,1h,15m,4h, from 2023-01-01. Until the weekly run fetched every listed spot
+# pair, a pair idle on the run day was skipped and came back with only the last few days, so
+# holes and truncated starts remain in the stored spot tables, and 15-minute bars expire from
+# the API daily (it keeps 5,000). This one run repairs holes and truncated starts together.
+# Estimated: at most 361 pairs x 4 requests x 103 weight / 900 a minute = 165 minutes, plus
+# parquet rewrites and setup; the job is capped at 300 minutes. The weekly run no longer skips
+# idle pairs: about 115 of the 361 trade in 24 hours, so it fetches about 246 more pairs, about
+# 27 more minutes. A pair idle for more than 5,000 bars of an interval keeps a permanent gap of
+# untraded bars, which quality check Q1 keeps reporting: expected. The dispatch is an owner step.
 # No --resume: a fresh runner has no progress file, and a run that does not finish is simply
 # started again next week from the unchanged tables on Hugging Face.
 #
@@ -51,7 +79,7 @@ name: Hyperliquid weekly history
 #               published, from the published perp_daily and perp_markets. Its first write is the
 #               dispatch run with trade_set_only=true. A failure there (for example the legs alone
 #               exceeding the cap of 15: exit 3) leaves the tables published.
-# The three dispatch inputs are exclusive; two at once fail the run (exit 2), never a green no-op.
+# The four dispatch inputs are exclusive; two at once fail the run (exit 2), never a green no-op.
 #
 # Secret: HF_TOKEN (write access to the dataset; only the publish step sees it).
 # Every action is pinned by full commit SHA (external-code rule); the tag is in the comment.
@@ -73,6 +101,10 @@ on:
         description: 'One-off: write hyperliquid/trade_set.json only, the first write (#1103)'
         type: boolean
         default: false
+      backfill_spot:
+        description: 'One-off: fetch every listed spot pair (spot only, 1d,1h,15m,4h) from 2023-01-01 to repair holes and truncated starts (#1099)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -91,15 +123,16 @@ jobs:
       B4H: ${{ inputs.backfill_4h }}
       B5M: ${{ inputs.backfill_5m }}
       TSO: ${{ inputs.trade_set_only }}
+      BSP: ${{ inputs.backfill_spot }}
     steps:
       - name: At most one dispatch input
         run: |
           n=0
-          for v in "$B4H" "$B5M" "$TSO"; do
+          for v in "$B4H" "$B5M" "$TSO" "$BSP"; do
             if [ "$v" = "true" ]; then n=$((n + 1)); fi
           done
           if [ "$n" -gt 1 ]; then
-            echo "::error::at most one of backfill_4h, backfill_5m, trade_set_only may be true (exit 2)"
+            echo "::error::at most one of backfill_4h, backfill_5m, trade_set_only, backfill_spot may be true (exit 2)"
             exit 2
           fi
           echo "dispatch inputs ok ($n set)"
@@ -112,6 +145,10 @@ jobs:
     env:
       HD_HF_REPO: JohnGavin/finance-data
       HD_HF_REPO_VISIBILITY: public
+    outputs:
+      bars: ${{ steps.gate.outputs.bars }}
+      spot_idle_failed: ${{ steps.fetch.outputs.spot_idle_failed }}
+      market_reference: ${{ steps.market_reference.outcome }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
@@ -143,7 +180,7 @@ jobs:
           # take about an hour; see data-poll.yml).
           repos <- Sys.getenv("RSPM", unset = "")
           if (!nzchar(repos)) repos <- "https://cloud.r-project.org"
-          need <- c("arrow", "dplyr", "cli", "httr2", "jsonlite", "rlang", "here")
+          need <- c("arrow", "dplyr", "cli", "httr2", "jsonlite", "rlang", "here", "pointblank")
           install.packages(need, repos = repos)
           missing <- need[!need %in% rownames(installed.packages())]
           if (length(missing) > 0L) stop("Failed to install: ", paste(missing, collapse = ", "))
@@ -155,15 +192,25 @@ jobs:
 
       # Public read: no token. Exit 3 unless the seed marker and EVERY expected table came
       # down whole (readable, and not fewer rows than the marker recorded at seed).
+      # hl_old_marker.json is the marker as it was before this run (the quality gate needs it).
       - name: Download the tables from Hugging Face
         run: |
-          Rscript scripts/hl_history_guard.R download --dir=hl_dist
+          Rscript scripts/hl_history_guard.R download --dir=hl_dist --marker-out=hl_old_marker.json
           cp -R hl_dist hl_old
 
       - name: Fetch what is new
+        id: fetch
         env:
           BACKFILL_4H: ${{ inputs.backfill_4h }}
+          BACKFILL_SPOT: ${{ inputs.backfill_spot }}
         run: |
+          if [ "$BACKFILL_SPOT" = "true" ]; then
+            # One-off (#1099): every listed spot pair, spot only, from 2023-01-01. The same
+            # guard, gate, pack and publish steps follow.
+            echo "Backfilling every listed spot pair from 2023-01-01"
+            Rscript scripts/fetch_hyperliquid.R --out-dir=hl_dist --raw-dir=hl_raw --perp=false --funding=false --intervals=1d,1h,15m,4h --start=2023-01-01
+            exit $?
+          fi
           if [ "$BACKFILL_4H" = "true" ]; then
             # One-off (#1103): the API keeps the last 5,000 bars per interval, so 4-hour bars
             # reach back to 2024-08 for BTC while hourly ones reach only 2026-04. Only 4h is
@@ -180,7 +227,29 @@ jobs:
           esac
           echo "Fetching from $start"
           Rscript scripts/fetch_hyperliquid.R --out-dir=hl_dist --raw-dir=hl_raw --intervals=1d,1h,15m,4h --start="$start"
-          Rscript scripts/fetch_hl_market_reference.R --out-dir=hl_dist --raw-dir=hl_raw
+
+      # The market reference table, perp_markets.parquet (#1084, #1111, #870). Its own step, so
+      # that its failure never withholds the week's other tables (continue-on-error):
+      #   - API failure, or a taxonomy file (data/market_taxonomy/) missing or malformed: the
+      #     script writes nothing, and last week's perp_markets.parquet (downloaded into
+      #     hl_dist) is published unchanged.
+      #   - Specification-page failure: the script still writes the table (API columns
+      #     refreshed, page columns carried forward) and that table is published; a market new
+      #     this week has no page category yet, so it is classed by annotation or left
+      #     unclassified until the page returns.
+      # Either way the step's outcome is exported, and the bars-gate job turns the run red.
+      - name: Market reference table
+        id: market_reference
+        if: ${{ !inputs.backfill_4h && !inputs.backfill_spot }}
+        continue-on-error: true
+        run: Rscript scripts/fetch_hl_market_reference.R --out-dir=hl_dist --raw-dir=hl_raw
+
+      # Asset-class coverage (#1111): shows a red step when a live market is unclassified,
+      # but never blocks the publish (an unclassified market is a to-do, not data loss).
+      - name: Asset-class coverage
+        if: ${{ !inputs.backfill_4h && !inputs.backfill_spot }}
+        continue-on-error: true
+        run: Rscript scripts/fetch_hl_market_reference.R --check-coverage --out-dir=hl_dist
 
       - name: Guard, nothing may be lost
         run: Rscript scripts/hl_history_guard.R guard --old-dir=hl_old --new-dir=hl_dist
@@ -197,6 +266,41 @@ jobs:
           Rscript scripts/hl_history_guard.R pack --raw-dir=hl_raw --out-dir=hf_stage/hyperliquid/raw/weekly --name="${GITHUB_RUN_ID}"
           find hf_stage -type f | sort
 
+      # Quality gate on the files that ship (#870, #1099). Exit 0: everything publishes. Any
+      # other exit (1 a bar breaks a rule, 3 could not decide, or a crash): the eight bar
+      # tables are withheld, the rest still publishes, and the bars-gate job fails the run.
+      # `withhold` copies the withheld bar tables to hl_stage_full for the report and the
+      # artifact. If `withhold` fails, or this step TIMES OUT, the job fails and NOTHING is
+      # published, not only the bar tables.
+      - name: Quality gate, bar tables
+        id: gate
+        timeout-minutes: 30
+        run: |
+          # hl_work is outside the stage: the gate rows and the results file are written here first
+          mkdir -p hl_work
+          rc=0
+          Rscript scripts/hl_quality_gate.R gate --dir=hf_stage/hyperliquid --rows-out=hl_work/hl_gate_rows.rds || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            echo "bars=ok" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::error::quality gate exit $rc: the bar tables are withheld from this publish."
+          Rscript scripts/hl_quality_gate.R withhold --dir=hf_stage/hyperliquid --old-marker=hl_old_marker.json --keep=hl_stage_full/hyperliquid
+          echo "bars=withheld" >> "$GITHUB_OUTPUT"
+
+      # Never blocks. In a withheld week it reads the kept copy, so the report still sees the bars.
+      # It also writes the per-market results (hyperliquid/quality_results.parquet) into the stage:
+      # built in hl_work, outside the stage, and moved in only when whole and valid. If it fails the
+      # file is simply absent from this publish and last week's stays on Hugging Face.
+      - name: Quality report
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          dir=hf_stage/hyperliquid
+          bars=published
+          if [ -d hl_stage_full ]; then dir=hl_stage_full/hyperliquid; bars=withheld; fi
+          Rscript scripts/hl_quality_gate.R report --dir="$dir" --gate-rows=hl_work/hl_gate_rows.rds --out=hf_stage/hyperliquid/quality_results.parquet --tmp-dir=hl_work --bars="$bars"
+
       # The only step that sees HF_TOKEN.
       - name: Publish to Hugging Face (one commit)
         env:
@@ -204,21 +308,91 @@ jobs:
         run: |
           bash scripts/hf_upload_commit.sh hf_stage "data: hyperliquid weekly history $(date -u +%Y-%m-%d) (Refs #1088)"
 
-      # A recovery copy of what was staged (public data only), kept 14 days, whatever happened.
+      # A recovery copy of what was staged (public data only), kept 60 days, whatever happened.
       - name: Keep the staged files as an artifact
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: hl-weekly-stage-${{ github.run_id }}
-          path: hf_stage
-          retention-days: 14
+          # hl_stage_full exists only when the quality gate withheld the bar tables.
+          path: |
+            hf_stage
+            hl_stage_full
+          retention-days: 60
           if-no-files-found: ignore
+
+  # Turns the run red when the quality gate withheld the bar tables. Its own job: the rest of
+  # the weekly job has already published, and trade-set (which needs only weekly) still runs
+  # from the previous bar tables, so hl-1m.yml keeps a market list.
+  bars-gate:
+    needs: weekly
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail if the bar tables were withheld
+        env:
+          BARS: ${{ needs.weekly.outputs.bars }}
+        run: |
+          if [ "$BARS" != "ok" ]; then
+            echo "::error::the bar tables were not published this week (quality gate): see the weekly job. They stay held until a fix or a line in data/hl_quality_exceptions.tsv is merged; 15-minute history starts to be lost after about six weekly runs."
+            exit 1
+          fi
+          echo "bar tables published"
+
+      # A failed IDLE spot pair is left out of the fetch without stopping the publish (up to 5,
+      # scripts/fetch_hyperliquid.R, #1099). The fetcher writes spot_idle_failed=<N> to the
+      # step output; here the run turns red when N is above 0, so a skipped pair is never green
+      # and never lost in a warning. An empty or non-numeric value is "could not decide", also
+      # red. Both steps of this job report independently (always()), so a withheld-bars week and
+      # a skipped pair are both shown. The tables were already published by then: only the
+      # pair's rows are missing, and the next run refetches it from its last stored bar.
+      - name: Fail if an idle spot pair was left out
+        if: always()
+        env:
+          IDLE: ${{ needs.weekly.outputs.spot_idle_failed }}
+        run: |
+          case "$IDLE" in
+            ''|*[!0-9]*)
+              echo "::error::could not decide: the fetch step reported no usable count of skipped idle spot pairs (got '$IDLE'): see the weekly job."
+              exit 1
+              ;;
+          esac
+          if [ "$IDLE" -gt 0 ]; then
+            echo "::error::$IDLE idle spot pair(s) failed and were left out of this run. Everything else was published; the next run refetches them from their last stored bar. See the weekly job's warning for the names."
+            exit 1
+          fi
+          echo "no idle spot pair was left out"
+
+      # The market reference step of the weekly job is continue-on-error (#870 slice 2), so the
+      # weekly job stays green and this week's other tables publish when it fails. Here the run
+      # turns red: `failure` means the market reference step failed, so the published
+      # perp_markets.parquet is either last week's or refreshed with the page columns carried
+      # forward (a specification-page failure): see the weekly job's step log.
+      # `success` and `skipped` (a backfill run) are green; any other value is "could not
+      # decide", also red. Independent of the two steps above (always()).
+      - name: Fail if the market reference step failed
+        if: always()
+        env:
+          MARKET_REFERENCE: ${{ needs.weekly.outputs.market_reference }}
+        run: |
+          case "$MARKET_REFERENCE" in
+            success|skipped)
+              echo "market reference step: $MARKET_REFERENCE"
+              exit 0
+              ;;
+            failure)
+              echo "::error::the market reference step failed, so the published perp_markets.parquet is either last week's or refreshed with the page columns carried forward: see the weekly job's 'Market reference table' step log. The other tables were published."
+              exit 1
+              ;;
+          esac
+          echo "::error::could not decide: the weekly job reported no usable outcome of the market reference step (got '$MARKET_REFERENCE')."
+          exit 1
 
   # The 5-minute candles as one file per UTC day (#1103). Its own job: a failure here never
   # blocks the tables, and the tables' failure never blocks this.
   five-minute:
     needs: inputs
-    if: ${{ !inputs.backfill_4h && !inputs.trade_set_only }}
+    if: ${{ !inputs.backfill_4h && !inputs.trade_set_only && !inputs.backfill_spot }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     env:
@@ -304,7 +478,7 @@ jobs:
   # perp_markets. Runs alone for the first write (trade_set_only=true).
   trade-set:
     needs: [inputs, weekly]
-    if: ${{ !cancelled() && !inputs.backfill_4h && !inputs.backfill_5m && (needs.weekly.result == 'success' || needs.weekly.result == 'skipped') }}
+    if: ${{ !cancelled() && !inputs.backfill_4h && !inputs.backfill_5m && !inputs.backfill_spot && (needs.weekly.result == 'success' || needs.weekly.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:

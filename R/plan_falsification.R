@@ -974,23 +974,18 @@ plan_falsification <- function() {
     # Cross-strategy targets
     # ═══════════════════════════════════════════════════════════════════
 
+    # Effective number of tests: correlation of MONTHLY returns over the one
+    # common window, not a join on date of daily and monthly series (#1198).
+    # Logic and the alignment live in R/falsification_keff.R.
     targets::tar_target(fals_keff, {
-      library(dplyr)
-
-      all_rets <- Reduce(
-        function(a, b) dplyr::full_join(a, b, by = "date"),
-        list(
-          fals_avoid_worst_input |> dplyr::rename(avoid_worst = strategy_ret),
-          fals_drif_input        |> dplyr::rename(drif        = strategy_ret),
-          fals_fac_max_input     |> dplyr::rename(fac_max     = strategy_ret),
-          fals_rsc_input         |> dplyr::rename(rsc         = strategy_ret),
-          fals_ltr_input         |> dplyr::rename(ltr         = strategy_ret),
-          fals_tom_input         |> dplyr::rename(tom         = strategy_ret)
-        )
-      )
-
-      mat <- as.matrix(all_rets[, c("avoid_worst", "drif", "fac_max", "rsc", "ltr", "tom")])
-      hd_keff_frob(mat)
+      fals_keff_compute(list(
+        avoid_worst = fals_avoid_worst_input,
+        drif        = fals_drif_input,
+        fac_max     = fals_fac_max_input,
+        rsc         = fals_rsc_input,
+        ltr         = fals_ltr_input,
+        tom         = fals_tom_input
+      ))
     }),
 
     targets::tar_target(fals_delta_z, {
@@ -1012,7 +1007,7 @@ plan_falsification <- function() {
         fals_ff_tom$alpha_tstat_hac
       )
 
-      hd_delta_z(z_is, z_oos, k_eff_count = fals_keff$K_eff_frob)
+      hd_delta_z(z_is, z_oos, k_eff_count = fals_keff$K_eff_strat)
     }),
 
 
@@ -1022,8 +1017,9 @@ plan_falsification <- function() {
 
     targets::tar_target(fals_tail_independence, {
 
-      aligned <- align_period(
-        series = list(
+      strategies <- c("avoid_worst", "drif", "fac_max", "rsc", "ltr", "tom")
+      mat <- fals_align_monthly(
+        list(
           avoid_worst = fals_avoid_worst_input,
           drif        = fals_drif_input,
           fac_max     = fals_fac_max_input,
@@ -1031,23 +1027,8 @@ plan_falsification <- function() {
           ltr         = fals_ltr_input,
           tom         = fals_tom_input
         ),
-        to_period = "month",
-        anchor    = "end_bizday",
-        method    = "compound",
-        value_col = "strategy_ret",
-        min_obs   = 1L
-      )
-
-      strategies <- c("avoid_worst", "drif", "fac_max", "rsc", "ltr", "tom")
-      mat <- as.matrix(aligned[, strategies])
-      mat <- mat[stats::complete.cases(mat), ]
-
-      if (nrow(mat) < 24L) {
-        cli::cli_abort(c(
-          "x" = "fals_tail_independence: only {nrow(mat)} aligned monthly observations.",
-          "i" = "Need >= 24. Check input series ranges and {.fn align_period} configuration."
-        ))
-      }
+        label = "fals_tail_independence"
+      )$mat
 
       tail_keff <- hd_tail_keff_frob(mat, q = 0.05)
 
@@ -1589,8 +1570,8 @@ plan_falsification <- function() {
         tag_2 = c("daily", "monthly", "monthly", "daily", "monthly", "daily")
       )
 
-      # K_eff_frob and delta_z (same for all strategies in a run)
-      rows$k_eff   <- fals_keff$K_eff_frob
+      # K_eff_strat and delta_z (same for all strategies in a run)
+      rows$k_eff   <- fals_keff$K_eff_strat
       rows$delta_z <- fals_delta_z$delta_z
 
       # ── Trade-level metrics (#61) ─────────────────────────────────

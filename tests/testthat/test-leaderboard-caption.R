@@ -8,7 +8,19 @@ testthat::local_edition(3)
 
 source(here::here("R/glossary.R"))
 source(here::here("R/column_popover.R"))
+source(here::here("R/strategy_verdict.R"))  # STRATEGY_VERDICT_RULE, read by hd_leaderboard_levels()
 source(here::here("R/leaderboard_caption.R"))
+
+# Levels as the page reads them: boot_params as the target holds them, and a
+# stand-in for hd_detection_power() (the package is not loaded in this test).
+# (Test inputs, not production values; test-leaderboard-levels.R checks the
+# real homes.)
+.lc_levels <- function() {
+  hd_leaderboard_levels(
+    list(n_draws = 1000L, block_size = 3L, ci_lo = 0.05, ci_hi = 0.95),
+    detection_fn = function(alpha = 0.05, target_power = 0.80) NULL
+  )
+}
 
 # 13 strategies; 7 at 2.0x gross; 3 non-credible; 5 ssr covered; etc.
 .lc_fixture <- function() {
@@ -35,7 +47,8 @@ source(here::here("R/leaderboard_caption.R"))
 .lc_build <- function(full = .lc_fixture(), ...) {
   hd_leaderboard_caption(
     full, gh_base = "https://github.com/JohnGavin/historical", git_sha = "abc123",
-    kraw = 17L, keff = 9.4, has_sharpe_ci = TRUE, n_ci_crosses_zero = 4L, ...
+    kraw = 17L, keff = 9.4, has_sharpe_ci = TRUE, n_ci_crosses_zero = 4L,
+    levels = .lc_levels(), ...
   )
 }
 

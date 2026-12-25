@@ -4,7 +4,8 @@ A Cloudflare Worker (a small program that Cloudflare runs for you) with a cron t
 Every 5 minutes it fetches the `l2Book` order book (20 levels a side) of every market in the
 liquid set L three times, 20 seconds apart, and stores the raw reply text, unparsed, in one
 Cloudflare D1 row (D1 is Cloudflare's free SQLite database). Nothing runs on the laptop.
-A GitHub Actions job every 3 hours (`.github/workflows/hl-book-drain.yml`, script
+A GitHub Actions job, started late by GitHub's scheduler (cadence: header of
+`.github/workflows/hl-book-drain.yml`; a late run catches up on everything in D1; script
 `scripts/drain_hl_l2book_d1.R`) parses the rows into per-day files on Hugging Face and then
 deletes the rows it has published and read back. D1 is only a buffer of about 14 hours.
 

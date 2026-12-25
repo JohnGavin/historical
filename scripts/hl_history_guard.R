@@ -30,7 +30,7 @@
 #              10,000 files per folder, and a day holds about 10,000 raw files.
 #
 # Usage (every directory is given, none is guessed):
-#   Rscript scripts/hl_history_guard.R download   --dir=D
+#   Rscript scripts/hl_history_guard.R download   --dir=D [--marker-out=FILE]
 #   Rscript scripts/hl_history_guard.R guard      --old-dir=D --new-dir=D
 #   Rscript scripts/hl_history_guard.R start-date --dir=D        (prints YYYY-MM-DD)
 #   Rscript scripts/hl_history_guard.R mark       --dir=D --out=FILE   (FILE written only if changed)
@@ -265,8 +265,9 @@ hl_hist_pack_days <- function(raw_dir, out_dir, name, skip_days = character()) {
 # `client` = list(hf_list(path), hf_download(path, dest)). Returns list(status, tbl, why,
 # marker). status 0 only if the marker is on HF and EVERY expected table (the required
 # ones, plus every table the marker lists) was downloaded, reads, and has at least the
-# rows the marker recorded at seed time.
-hl_hist_download <- function(client, dir, root = HL_HIST_ROOT) {
+# rows the marker recorded at seed time. `marker_out`: keep a copy of that marker there
+# (hl_quality_gate.R withhold needs the marker as it was before this run).
+hl_hist_download <- function(client, dir, root = HL_HIST_ROOT, marker_out = NULL) {
   dir.create(dir, recursive = TRUE, showWarnings = FALSE)
   marker_rel <- paste0(root, "/", HL_HIST_MARKER)
   on_hf <- client$hf_list(root)
@@ -276,6 +277,9 @@ hl_hist_download <- function(client, dir, root = HL_HIST_ROOT) {
   }
   marker_path <- tempfile("hl_marker_", fileext = ".json")
   client$hf_download(marker_rel, marker_path)
+  if (!is.null(marker_out) && !file.copy(marker_path, marker_out, overwrite = TRUE)) {
+    cli::cli_abort(c("x" = "cannot write {.file {marker_out}}"), class = "hl_hist_marker_out")
+  }
   marker <- jsonlite::fromJSON(marker_path, simplifyVector = FALSE)
   if (!is.list(marker$tables) || length(marker$tables) == 0L) {
     return(list(status = 3L, tbl = NULL, marker = marker, why = "the seed marker lists no tables"))
@@ -342,22 +346,25 @@ hl_hist_mark <- function(client, dir, out, root = HL_HIST_ROOT) {
 
 # ── Command line ────────────────────────────────────────────────────
 .hist_usage <- paste0(
-  "usage: hl_history_guard.R download --dir=D | guard --old-dir=D --new-dir=D | ",
+  "usage: hl_history_guard.R download --dir=D [--marker-out=FILE] | guard --old-dir=D --new-dir=D | ",
   "start-date --dir=D | mark --dir=D --out=FILE | pack --raw-dir=D --out-dir=D --name=N")
 .hist_required <- list(download = "dir", guard = c("old-dir", "new-dir"), `start-date` = "dir",
                        mark = c("dir", "out"),
                        pack = c("raw-dir", "out-dir", "name"))
+.hist_optional <- list(download = "marker-out")
 
 .hist_main <- function(args = commandArgs(trailingOnly = TRUE), client = NULL) {
   cmd <- if (length(args) > 0L) args[1] else ""
   opts <- args[-1]
   need <- .hist_required[[cmd]]
   if (is.null(need)) { message(.hist_usage); return(2L) }
-  bad <- opts[!grepl(paste0("^--(", paste(need, collapse = "|"), ")=.+$"), opts)]
-  val <- vapply(need, function(n) {
+  allowed <- c(need, .hist_optional[[cmd]])
+  bad <- opts[!grepl(paste0("^--(", paste(allowed, collapse = "|"), ")=.+$"), opts)]
+  get <- function(n) {
     hit <- grep(paste0("^--", n, "="), opts, value = TRUE)
     if (length(hit) == 0L) NA_character_ else sub(paste0("^--", n, "="), "", hit[1])
-  }, character(1))
+  }
+  val <- vapply(need, get, character(1))
   if (length(bad) > 0L || anyNA(val)) {
     message(.hist_usage, "\nmissing or unknown argument(s)", if (length(bad) > 0L) paste(":", paste(bad, collapse = " ")))
     return(2L)
@@ -366,7 +373,10 @@ hl_hist_mark <- function(client, dir, out, root = HL_HIST_ROOT) {
 
   if (cmd == "download") {
     if (is.null(client)) client <- hl_drain_hf_client()
-    res <- tryCatch(hl_hist_download(client, val[["dir"]]), error = function(e) e)
+    marker_out <- get("marker-out")
+    res <- tryCatch(hl_hist_download(client, val[["dir"]],
+                                     marker_out = if (is.na(marker_out)) NULL else marker_out),
+                    error = function(e) e)
     if (inherits(res, "error")) return(undecided(res))
     if (!is.null(res$tbl)) print(res$tbl, row.names = FALSE)
     if (res$status != 0L) message("INDETERMINATE: ", res$why)

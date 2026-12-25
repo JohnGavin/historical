@@ -350,56 +350,77 @@ plan_falsification_vignette <- function() {
         "Mkt-RF through Mom = factor betas. ",
         highest_r2_name, " has the highest factor exposure (R² = ", highest_r2_pct, "%). ",
         best_alpha_name, " has the strongest alpha (t = ", best_alpha_t, "). ",
-        "Source: ", a_("hd_factor_null_test()", paste0(gh, "/packages/historicaldata/R/falsification.R#L738")), ", ",
+        "Source: ", a_("hd_factor_null_test()", paste0(gh, "/packages/historicaldata/R/falsification.R#L758")), ", ",
         "daily factor data from ",
         a_("Ken French Data Library", "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html"), "."
       )
     }),
 
 
-    # ── K_eff_frob and Delta-Z ────────────────────────────────────────────
+    # ── K_eff_strat, K_eff_frob and Delta-Z (#1187) ───────────────────────
+    # The number of tests is the simulated K_eff_strat. K_eff_frob is a
+    # concentration measure that falls when a copy is added, so it is shown
+    # on its own row and never feeds the upper-bound figure.
     targets::tar_target(fals_vig_multiplicity, {
-      harvey_t <- round(sqrt(2 * log(fals_keff$K_eff_frob)), 2)
+      max_t_bound <- round(sqrt(2 * log(fals_keff$K_eff_strat)), 2)
 
       tibble::tibble(
         Metric = c(
-          "K (strategies tested)", "K_eff_frob (independent strategies)",
-          "Independence ratio (K_eff_frob/K)",
+          "K (strategies tested)",
+          "Effective number of tests (K_eff_strat)",
+          "Independence ratio (K_eff_strat/K)",
+          "Concentration (K_eff_frob, not a number of tests)",
           "Best IS t-stat", "Best OOS t-stat",
           "Delta-Z (IS-OOS gap)",
-          "Harvey threshold (sqrt(2*log(K_eff_frob)))"
+          "Upper bound on expected largest t under no skill (sqrt(2*log(K_eff_strat)); not a 5% threshold)"
         ),
         Value = as.character(c(
           6,
+          round(fals_keff$K_eff_strat, 2),
+          round(fals_keff$K_eff_strat / 6, 2),
           round(fals_keff$K_eff_frob, 2),
-          round(fals_keff$K_eff_frob / 6, 2),
           round(fals_delta_z$z_star_is, 2),
           round(fals_delta_z$z_star_oos, 2),
           round(fals_delta_z$delta_z, 2),
-          harvey_t
+          max_t_bound
         ))
       )
     }),
 
     targets::tar_target(fals_vig_multiplicity_caption, {
-      keff <- round(fals_keff$K_eff_frob, 2)
+      keff <- round(fals_keff$K_eff_strat, 2)
+      frob <- round(fals_keff$K_eff_frob, 2)
       dz   <- round(fals_delta_z$delta_z, 2)
-      harvey_t <- round(sqrt(2 * log(fals_keff$K_eff_frob)), 2)
+      max_t_bound <- round(sqrt(2 * log(fals_keff$K_eff_strat)), 2)
+      n_strat <- ncol(fals_keff$sigma)
 
       gh <- "https://github.com/JohnGavin/historical/blob/main"
       a_ <- function(text, url) paste0('<a href="', url, '" target="_blank" rel="noopener noreferrer">', text, '</a>')
 
       paste0(
         "Multiple testing adjustment. ",
-        "K_eff_frob = ", keff,
-        " (spectral participation ratio from pairwise correlation matrix) ",
-        "measures how many truly independent strategies exist among the 6 tested. ",
+        "K_eff_strat = ", keff,
+        " is the effective number of tests: the number of independent strategies ",
+        "whose expected largest squared z-score equals that of the ", n_strat, " tested, ",
+        "found by simulation from their correlation matrix. ",
+        "The correlation is of monthly returns over the ", fals_keff$n_obs,
+        " months from ", format(fals_keff$date_start, "%Y-%m"), " to ",
+        format(fals_keff$date_end, "%Y-%m"),
+        " in which all ", n_strat, " strategies have a value (daily series are compounded to months first). ",
+        "The count is approximate: monthly returns stand in for the test statistics, ",
+        "which are each computed on their own sample, and it moves by a few tenths with the ",
+        "simulation draw and the choice of window. ",
+        "K_eff_frob = ", frob,
+        " is a concentration measure only (it falls when a copy of a strategy is added), ",
+        "so it is not used to count tests. ",
         "Delta-Z = ", dz, " measures the gap between the best in-sample and best ",
         "out-of-sample t-statistics. ",
-        "Harvey et al. (2016) threshold = sqrt(2*log(K_eff_frob)) = ", harvey_t,
-        ". A strategy's HAC t must exceed this to survive multiplicity correction. ",
-        "Source: ", a_("hd_keff_frob()", paste0(gh, "/packages/historicaldata/R/falsification.R#L456")), ", ",
-        a_("hd_delta_z()", paste0(gh, "/packages/historicaldata/R/falsification.R#L500")), "."
+        "Upper bound on the expected largest t-statistic under no skill = sqrt(2*log(K_eff_strat)) = ", max_t_bound,
+        ": a reference level, not a 5% critical value (with ", n_strat, " strategies it is below 1.96), ",
+        "so exceeding it does not establish significance. ",
+        "Source: ", a_("hd_strat_keff_vertox()", paste0(gh, "/packages/historicaldata/R/hd_strat_keff_vertox.R#L66")), ", ",
+        a_("hd_keff_frob()", paste0(gh, "/packages/historicaldata/R/falsification.R#L463")), ", ",
+        a_("hd_delta_z()", paste0(gh, "/packages/historicaldata/R/falsification.R#L514")), "."
       )
     }),
 
@@ -482,9 +503,9 @@ plan_falsification_vignette <- function() {
         "Mean lower tail dependence (lambda_L) across the 15 strategy pairs is ",
         round(mean(fals_tail_independence$tail_dependence$lambda_L, na.rm = TRUE), 3),
         " -- under independence this converges to the 0.05 quantile used to define the tail. ",
-        "Source: ", a_("hd_tail_keff_frob()", paste0(gh, "/packages/historicaldata/R/falsification.R#L558")), ", ",
-        a_("hd_tail_dependence()", paste0(gh, "/packages/historicaldata/R/falsification.R#L638")), ", ",
-        a_("hd_drawdown_overlap()", paste0(gh, "/packages/historicaldata/R/falsification.R#L687")), "."
+        "Source: ", a_("hd_tail_keff_frob()", paste0(gh, "/packages/historicaldata/R/falsification.R#L578")), ", ",
+        a_("hd_tail_dependence()", paste0(gh, "/packages/historicaldata/R/falsification.R#L658")), ", ",
+        a_("hd_drawdown_overlap()", paste0(gh, "/packages/historicaldata/R/falsification.R#L707")), "."
       )
     }),
 
