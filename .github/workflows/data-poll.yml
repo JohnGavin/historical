@@ -35,6 +35,14 @@ on:
         required: false
         default: false
         type: boolean
+      # #1246: the commodity fetch holds a series whose stored past values the vendor
+      # revised (rule E in R/frozen_merge.R). Naming it here replaces that series whole
+      # from this run's reply; the committed refresh report records the date and size.
+      accept_revision:
+        description: 'Commodity series ids whose held revision to accept, comma separated (e.g. GC=F); leave blank normally'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write  # Required for git push to main branch
@@ -212,10 +220,14 @@ jobs:
             stop("Failed to install: ", paste(missing, collapse = ", "))
           }
 
+      # ACCEPT_REVISION is read only by fetch_commodities.R (#1246); it is empty on
+      # schedule events. It reaches the script as an environment variable, never
+      # pasted into the command line.
       - name: Run fetch script
         env:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           GUARDIAN_API_KEY: ${{ secrets.GUARDIAN_API_KEY }}
+          ACCEPT_REVISION: ${{ github.event.inputs.accept_revision }}
         run: Rscript scripts/fetch_${{ matrix.source }}.R
 
       # The poll matrix runs every source in parallel (fail-fast: false), and
@@ -292,6 +304,42 @@ jobs:
 
           echo "::error::Failed to push data for ${{ matrix.source }} after ${max_attempts} attempts -- persistent push rejection or pull failure (not a conflict). See the per-attempt logs above for the specific git error."
           exit 1
+
+  # The red signal for the commodity refresh (#1246). fetch_commodities.R exits 0
+  # whenever it wrote a consistent file and report, even when it held a series
+  # (a revision or a collapse), so the commit step and retry ladder behave as before
+  # and macro_daily is not blocked by a commodity revision. This job reads the
+  # report the commodity leg just committed: exit 0 every series PASS (a re-based
+  # series is named on a notice line), 1 a series is held, 3 the report is missing,
+  # unreadable, or not from this run (for example the commodity leg failed). A held
+  # series stays held, and this job red, every week until it is accepted through
+  # the accept_revision input.
+  commodities-refresh-verdict:
+    needs: [plan, poll]
+    if: always() && contains(needs.plan.outputs.sources, '"commodities"')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      # The poll jobs commit during this same run, so the checkout above predates them.
+      - name: Pull the report the commodity poll just committed
+        run: git pull --ff-only origin ${{ github.ref_name }}
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: '4.4'
+
+      - name: Install R dependencies
+        shell: Rscript {0}
+        run: |
+          repos <- Sys.getenv("RSPM", unset = "")
+          if (!nzchar(repos)) repos <- "https://cloud.r-project.org"
+          install.packages("cli", repos = repos)
+
+      - name: Read the commodity refresh report
+        run: Rscript scripts/check_commodities_refresh.R --report=data/raw/commodities_refresh.csv --run-id=${{ github.run_id }}
 
   # Rebuilds macro_daily.parquet from the three components the poll now
   # refreshes, and publishes it to HuggingFace — the missing "last mile" that
