@@ -6,8 +6,11 @@
 # overwrite the file), so merging version i into version i-1 shows how each rule
 # would have classed each series that week.
 #   pair   every week merges into the previous committed version
-#   chain  every week merges into the result of the previous merge, as the new
-#          fetch would have; `accept` names a series to accept at one version
+#   chain  every week merges into the result of the previous merge (fm_merge()
+#          alone); `accept` names a series to accept at one version
+#   chain with pending carried (rcm_replay_confirm())  as the weekly fetch runs
+#          now: fm_confirm() carries each held revision to the next week, which
+#          accepts it when it repeats the revision
 #
 # Usage: Rscript scripts/replay_commodities_merge.R [END_REF]
 #   END_REF  the last commit to replay up to (default HEAD)
@@ -108,6 +111,33 @@ rcm_replay <- function(versions, rel_tol, mode = c("pair", "chain"), accept = li
   r
 }
 
+# The chain as the weekly fetch now runs it: fm_confirm() with the pending
+# revisions carried from week to week, each week's run date being the commit date
+# in its label. One row per series per week as rcm_replay(); attributes "state"
+# (the merged table after the last week), "pending" (what is still pending) and
+# "ledger" (every acceptance, in order).
+rcm_replay_confirm <- function(versions, rel_tol, min_days = FM_CONFIRM_MIN_DAYS) {
+  labels <- names(versions)
+  state <- versions[[1]]
+  pending <- NULL
+  ledger <- list()
+  out <- vector("list", length(versions) - 1L)
+  for (i in seq(2L, length(versions))) {
+    m <- fm_confirm(state, versions[[i]], pending, rel_tol,
+                    run_date = as.Date(substr(labels[i], 1L, 10L)), min_days = min_days,
+                    run_id = labels[i])
+    out[[i - 1L]] <- data.frame(to = labels[i], m$report, stringsAsFactors = FALSE)
+    ledger[[i - 1L]] <- m$ledger
+    state <- m$data
+    pending <- m$pending
+  }
+  r <- do.call(rbind, out)
+  attr(r, "state") <- state
+  attr(r, "pending") <- pending
+  attr(r, "ledger") <- do.call(rbind, ledger)
+  r
+}
+
 if (sys.nframe() == 0L) {
   args <- commandArgs(trailingOnly = TRUE)
   end_ref <- if (length(args) > 0L) args[1] else "HEAD"
@@ -128,6 +158,14 @@ if (sys.nframe() == 0L) {
                                "rows_revised", "max_rel_change", "ratio", "break_date")],
             row.names = FALSE, digits = 10)
     }
+    r <- rcm_replay_confirm(versions, tol)
+    cat("\n===== chain with pending revisions carried ===== series-weeks:", nrow(r), "\n")
+    print(table(rule = r$rule, label = r$label))
+    print(r[r$rule != "C" | r$label != "merged",
+            c("to", "series_id", "rule", "verdict", "label", "accept", "rows_revised",
+              "max_rel_change", "confirm_from")], row.names = FALSE, digits = 10)
+    cat("\nledger:\n")
+    print(attr(r, "ledger"), row.names = FALSE)
     0L
   }, error = function(e) {
     message("INDETERMINATE: ", conditionMessage(e))

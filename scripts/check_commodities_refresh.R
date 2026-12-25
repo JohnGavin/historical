@@ -13,10 +13,13 @@
 #     --tolerance  also require the tolerance recorded in the report to equal the
 #                  one in this file (else FAIL)
 #
-# Exit codes: 0 every series PASS; 1 a series is held (FAIL) or the tolerance
-# differs; 2 usage; 3 the report is missing, unreadable, or not from this run, or
-# (with no FAIL) a stored series had no reply (rule A, held as INDETERMINATE).
-# A re-based series (rule D) stays green and is named on a ::notice:: line.
+# Exit codes: 0 every series PASS or PENDING; 1 a series is held (FAIL) or the
+# tolerance differs; 2 usage; 3 the report is missing, unreadable, or not from this
+# run, or (with no FAIL) a stored series had no reply (rule A, held as
+# INDETERMINATE). A re-based series (rule D) stays green and is named on a
+# ::notice:: line. A revision waiting for its confirming weekly reply (PENDING)
+# stays green and is named on a ::warning:: line with the earliest date a reply can
+# confirm it.
 
 .ccr_root <- function() {
   # --file names the running script only when this file is run by Rscript; when it
@@ -37,19 +40,27 @@ source(file.path(.ccr_root(), "R", "frozen_merge.R"))
   "[--report=PATH] [--run-id=ID] [--tolerance=PATH]"
 )
 
-# What the operator can do about each held series, by the rule that held it. Only a
-# series held by rule E (label "revised") can be accepted; the merge refuses the accept
-# for a collapse or an invalid value, which clear when the vendor's reply is valid again.
+# Labels of a series held by rule E: "revised" (fm_merge() alone) and "revision
+# changed again" (fm_confirm(): the vendor's revision moved between weekly replies).
+CCR_REVISED_LABELS <- c("revised", "revision changed again")
+
+# What the operator can do about each held series, by the rule that held it. A
+# series held by rule E waits again for a weekly reply that repeats its revision and
+# is then accepted automatically; the accept_revision input is an override, never a
+# required step. The merge refuses the accept for a collapse or an invalid value,
+# which clear when the vendor's reply is valid again.
 ccr_hold_hint <- function(series) {
   held <- series[series$verdict == "FAIL", , drop = FALSE]
-  revised <- held$series_id[held$label == "revised"]
-  stuck <- held$series_id[held$label != "revised"]
+  revised <- held$series_id[held$label %in% CCR_REVISED_LABELS]
+  stuck <- held$series_id[!held$label %in% CCR_REVISED_LABELS]
   parts <- character()
   if (length(revised) > 0L) {
     parts <- c(parts, sprintf(paste0(
-      "%s: held as revised, and stays held each week until its revision is accepted: dispatch ",
+      "%s: held because the vendor's revision of past values changed again between weekly ",
+      "replies; it is accepted automatically once a later weekly reply, at least %d days on, ",
+      "repeats it within the tolerance. Override only if you want it accepted now: dispatch ",
       "this workflow with source=commodities and accept_revision=<series id>"),
-      paste(revised, collapse = ", ")))
+      paste(revised, collapse = ", "), FM_CONFIRM_MIN_DAYS))
   }
   if (length(stuck) > 0L) {
     why <- paste0(stuck, " (", held$label[match(stuck, held$series_id)], ")")
@@ -97,6 +108,15 @@ ccr_main <- function(args = commandArgs(trailingOnly = TRUE), out = function(...
                 id, chk$series$rows_not_returned[i], chk$series$ratio[i],
                 if (is.na(chk$series$break_date[i])) "none: every shared date re-based"
                 else chk$series$break_date[i]))
+  }
+  for (id in chk$pending) {
+    i <- which(chk$series$series_id == id & chk$series$verdict == "PENDING")[1]
+    out(sprintf(paste0("::warning::%s (%s) holds a vendor revision of its stored history, ",
+                       "waiting for a confirming weekly reply: a reply on or after %s that ",
+                       "repeats it within the tolerance accepts it automatically ",
+                       "(revised dates %s to %s)"),
+                id, chk$series$source[i], chk$series$confirm_from[i],
+                chk$series$first_revised_date[i], chk$series$last_revised_date[i]))
   }
   if (chk$status == "FAIL") {
     out("::error::FAIL: ", chk$reason, ". ", ccr_hold_hint(chk$series))

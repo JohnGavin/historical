@@ -36,8 +36,11 @@ on:
         default: false
         type: boolean
       # #1246: the commodity fetch holds a series whose stored past values the vendor
-      # revised (rule E in R/frozen_merge.R). Naming it here replaces that series whole
-      # from this run's reply; the committed refresh report records the date and size.
+      # revised (rule E in R/frozen_merge.R) and accepts it automatically once a later
+      # weekly reply repeats the revision (FM_CONFIRM_MIN_DAYS). Naming it here is an
+      # override, never a required step: it replaces that series whole from this run's
+      # reply now; the refresh report and the ledger data/raw/commodities_revisions.csv
+      # record it.
       accept_revision:
         description: 'Commodity series ids whose held revision to accept, comma separated (e.g. GC=F); leave blank normally'
         required: false
@@ -309,13 +312,18 @@ jobs:
   # whenever it wrote a consistent file and report, even when it held a series
   # (a revision, an invalid value, a collapse, or a stored series with no reply), so
   # the commit step and retry ladder behave as before and macro_daily is not blocked
-  # by a commodity problem. This job reads the report the commodity leg just
-  # committed: exit 0 every series PASS (a re-based series is named on a notice
-  # line), 1 a series is held, 3 the report is missing, unreadable, or not from this
-  # run (for example the commodity leg failed), or a stored series had no reply. A
-  # held revision stays held, and this job red, every week until it is accepted
-  # through the accept_revision input; a series the vendor dropped for good stays
-  # red until a reviewed pull request removes it from the stored file.
+  # by a commodity problem. The poll leg's `git add -f data/raw/` also commits the
+  # pending revisions (commodities_pending.parquet) and the revision ledger
+  # (commodities_revisions.csv) the fetch writes beside the stored file. This job
+  # reads the report the commodity leg just committed: exit 0 every series PASS or
+  # PENDING (a re-based series is named on a notice line, a revision waiting for its
+  # confirming weekly reply on a warning line), 1 a series is held (a collapse, an
+  # invalid value, or a revision that changed again), 3 the report is missing,
+  # unreadable, or not from this run (for example the commodity leg failed), or a
+  # stored series had no reply. A pending revision is accepted automatically by a
+  # later weekly reply that repeats it; the accept_revision input is an override. A
+  # series the vendor dropped for good stays red until a reviewed pull request
+  # removes it from the stored file.
   commodities-refresh-verdict:
     needs: [plan, poll]
     if: always() && contains(needs.plan.outputs.sources, '"commodities"')
