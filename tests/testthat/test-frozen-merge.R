@@ -373,3 +373,227 @@ test_that("the check warns on a non-PASS and is silent on a PASS", {
   expect_warning(fm_refresh_check_warn(list(status = "FAIL", reason = "x {y}")), "FAIL")
   expect_no_warning(fm_refresh_check_warn(list(status = "PASS", reason = "ok")))
 })
+
+# ── fm_confirm(): a held revision accepted once a later reply repeats it ──
+
+DAY0 <- as.Date("2026-09-19")
+.fc_s <- function() .fm_mk("GC=F", .fm_days(10), 100 + 0:9)
+# a revised reply: date 2 moved by 10%, one new date
+.fc_f1 <- function() {
+  s <- .fc_s()
+  v <- s$value
+  v[2] <- v[2] * 1.1
+  .fm_mk("GC=F", c(s$date, as.Date("2026-01-11")), c(v, 120))
+}
+
+test_that("first sight of a revision: PENDING, stored held, the reply kept as pending", {
+  s <- .fc_s()
+  f1 <- .fc_f1()
+  m <- fm_confirm(s, f1, NULL, TOL, DAY0)
+  r <- .fm_rep(m, "GC=F")
+  expect_identical(c(r$rule, r$verdict, r$label), c("E", "PENDING", "revision pending"))
+  expect_identical(r$confirm_from, format(DAY0 + FM_CONFIRM_MIN_DAYS))
+  expect_identical(.fm_rows(m, "GC=F"), s)
+  expect_identical(names(m$pending), FM_PENDING_COLS)
+  expect_identical(m$pending$value, f1$value)
+  expect_true(all(m$pending$first_seen == DAY0))
+  expect_identical(nrow(m$ledger), 0L)
+  expect_identical(names(m$ledger), FM_LEDGER_COLS)
+})
+
+test_that("a later run younger than the minimum days stays PENDING and leaves pending unchanged", {
+  s <- .fc_s()
+  f1 <- .fc_f1()
+  m1 <- fm_confirm(s, f1, NULL, TOL, DAY0)
+  for (age in c(0L, 1L, FM_CONFIRM_MIN_DAYS - 1L)) {
+    m <- fm_confirm(s, f1, m1$pending, TOL, DAY0 + age)
+    r <- .fm_rep(m, "GC=F")
+    expect_identical(c(r$verdict, r$label), c("PENDING", "revision pending"))
+    expect_identical(r$confirm_from, format(DAY0 + FM_CONFIRM_MIN_DAYS))
+    expect_identical(m$pending, m1$pending)
+    expect_identical(.fm_rows(m, "GC=F"), s)
+    expect_identical(nrow(m$ledger), 0L)
+  }
+})
+
+test_that("a repeat at least the minimum days later is auto-accepted from that reply: pending cleared, one ledger row", {
+  s <- .fc_s()
+  f1 <- .fc_f1()
+  m1 <- fm_confirm(s, f1, NULL, TOL, DAY0)
+  f2 <- rbind(f1, .fm_mk("GC=F", "2026-01-12", 121))
+  run <- DAY0 + FM_CONFIRM_MIN_DAYS
+  m <- fm_confirm(s, f2, m1$pending, TOL, run, run_id = "77")
+  r <- .fm_rep(m, "GC=F")
+  expect_identical(unlist(r[c("rule", "verdict", "label", "accept")], use.names = FALSE),
+                   c("E", "PASS", "auto-accepted", "auto"))
+  expect_identical(.fm_rows(m, "GC=F"), .fm_rows(list(data = f2), "GC=F"))
+  expect_identical(nrow(m$pending), 0L)
+  expect_identical(names(m$pending), FM_PENDING_COLS)
+  expect_identical(nrow(m$ledger), 1L)
+  expect_identical(unlist(m$ledger[c("accepted_at", "run_id", "series_id", "source", "how",
+                                     "first_seen", "rows_revised")], use.names = FALSE),
+                   c(format(run), "77", "GC=F", "yahoo", "auto", format(DAY0), "1"))
+  expect_identical(c(m$ledger$first_revised_date, m$ledger$last_revised_date),
+                   rep(format(s$date[2]), 2))
+})
+
+test_that("old enough but different again: FAIL 'revision changed again', pending replaced, first_seen reset", {
+  s <- .fc_s()
+  m1 <- fm_confirm(s, .fc_f1(), NULL, TOL, DAY0)
+  f3 <- s
+  f3$value[2] <- f3$value[2] * 1.2
+  run <- DAY0 + 7L
+  m <- fm_confirm(s, f3, m1$pending, TOL, run)
+  r <- .fm_rep(m, "GC=F")
+  expect_identical(c(r$verdict, r$label), c("FAIL", "revision changed again"))
+  expect_identical(r$confirm_from, format(run + FM_CONFIRM_MIN_DAYS))
+  expect_identical(.fm_rows(m, "GC=F"), s)
+  expect_identical(m$pending$value, f3$value)
+  expect_true(all(m$pending$first_seen == run))
+  expect_identical(nrow(m$ledger), 0L)
+})
+
+test_that("a reply that matches stored again withdraws the revision: PASS, pending cleared", {
+  s <- .fc_s()
+  m1 <- fm_confirm(s, .fc_f1(), NULL, TOL, DAY0)
+  m <- fm_confirm(s, s, m1$pending, TOL, DAY0 + 7L)
+  r <- .fm_rep(m, "GC=F")
+  expect_identical(c(r$rule, r$verdict, r$label), c("C", "PASS", "revision withdrawn"))
+  expect_identical(nrow(m$pending), 0L)
+  expect_identical(.fm_rows(m, "GC=F"), s)
+  expect_identical(nrow(m$ledger), 0L)
+})
+
+test_that("a hand accept clears the pending revision and writes a 'manual' ledger row", {
+  s <- .fc_s()
+  f1 <- .fc_f1()
+  m1 <- fm_confirm(s, f1, NULL, TOL, DAY0)
+  m <- fm_confirm(s, f1, m1$pending, TOL, DAY0 + 1L, accept = "GC=F")
+  r <- .fm_rep(m, "GC=F")
+  expect_identical(c(r$verdict, r$label, r$accept), c("PASS", "accepted", "applied"))
+  expect_identical(.fm_rows(m, "GC=F"), .fm_rows(list(data = f1), "GC=F"))
+  expect_identical(nrow(m$pending), 0L)
+  expect_identical(c(m$ledger$how, m$ledger$first_seen), c("manual", format(DAY0)))
+  # a hand accept with nothing pending: first_seen empty
+  m0 <- fm_confirm(s, f1, NULL, TOL, DAY0, accept = "GC=F")
+  expect_identical(m0$ledger$how, "manual")
+  expect_true(is.na(m0$ledger$first_seen))
+})
+
+test_that("a pending series whose reply later collapses or holds an invalid value keeps its pending revision", {
+  s <- .fc_s()
+  m1 <- fm_confirm(s, .fc_f1(), NULL, TOL, DAY0)
+  col <- fm_confirm(s, s[9:10, ], m1$pending, TOL, DAY0 + 7L)
+  expect_identical(c(.fm_rep(col, "GC=F")$verdict, .fm_rep(col, "GC=F")$label), c("FAIL", "collapse"))
+  expect_identical(col$pending, m1$pending)
+  bad <- .fc_f1()
+  bad$value[5] <- NaN
+  inv <- fm_confirm(s, bad, m1$pending, TOL, DAY0 + 7L)
+  expect_identical(.fm_rep(inv, "GC=F")$label, "invalid value")
+  expect_identical(inv$pending, m1$pending)
+  expect_identical(.fm_rows(inv, "GC=F"), s)
+  # no reply at all (rule A): pending kept as well
+  other <- .fm_mk("SI=F", .fm_days(3), 1:3)
+  na <- fm_confirm(rbind(s, other), other, m1$pending, TOL, DAY0 + 7L)
+  expect_identical(.fm_rep(na, "GC=F")$verdict, "INDETERMINATE")
+  expect_identical(na$pending, m1$pending)
+})
+
+test_that("confirmation is judged within the tolerance, never by equality", {
+  tight <- 2e-6
+  s <- .fc_s()
+  v <- s$value
+  v[2:4] <- v[2:4] * 1.01
+  f1 <- .fm_mk("GC=F", s$date, v)
+  m1 <- fm_confirm(s, f1, NULL, tight, DAY0)
+  expect_identical(.fm_rep(m1, "GC=F")$verdict, "PENDING")
+  # the repeat carries float noise of 5e-07 relative on every date: confirmed
+  noisy <- f1
+  noisy$value <- noisy$value * (1 + 5e-07 * rep(c(1, -1), length.out = nrow(noisy)))
+  ok <- fm_confirm(s, noisy, m1$pending, tight, DAY0 + 7L)
+  expect_identical(.fm_rep(ok, "GC=F")$label, "auto-accepted")
+  # one revised date differs from the pending value by 1e-05: not confirmed
+  off <- f1
+  off$value[3] <- off$value[3] * (1 + 1e-05)
+  no <- fm_confirm(s, off, m1$pending, tight, DAY0 + 7L)
+  expect_identical(.fm_rep(no, "GC=F")$label, "revision changed again")
+})
+
+test_that("a later reply still in rule E but lacking the pending revised dates is not a confirmation", {
+  # stored: 9 dates at 100. Week 1 (pending): dates 1-4 revised (to 150..180, not
+  # one ratio, so not a re-basing), date 6 absent. Week 2: lacks dates 1-4 (still at
+  # least half the stored rows), and revises date 6, which week 1 never had. Every
+  # date week 1 and week 2 share agrees.
+  d <- .fm_days(10)
+  s <- .fm_mk("X", d[1:9], rep(100, 9))
+  week1 <- .fm_mk("X", d[-6], c(150, 160, 170, 180, rep(100, 5)))
+  week2 <- .fm_mk("X", d[5:10], c(100, 120, rep(100, 4)))
+  m1 <- fm_confirm(s, week1, NULL, TOL, DAY0)
+  expect_identical(.fm_rep(m1, "X")$verdict, "PENDING")
+  expect_identical(.fm_rep(fm_merge(s, week2, TOL), "X")$rule, "E")
+  m2 <- fm_confirm(s, week2, m1$pending, TOL, DAY0 + 7L)
+  expect_identical(c(.fm_rep(m2, "X")$verdict, .fm_rep(m2, "X")$label),
+                   c("FAIL", "revision changed again"))
+  expect_identical(.fm_rows(m2, "X"), s)
+  expect_identical(nrow(m2$ledger), 0L)
+})
+
+test_that("other series merge as fm_merge() does; a pending revision touches only its own series", {
+  s <- rbind(.fc_s(), .fm_mk("SI=F", .fm_days(10), 20 + 0:9))
+  f <- rbind(.fc_f1(), .fm_mk("SI=F", c(.fm_days(10), as.Date("2026-01-11")), c(20 + 0:9, 30)))
+  m <- fm_confirm(s, f, NULL, TOL, DAY0)
+  plain <- fm_merge(s, f, TOL)
+  expect_identical(.fm_rows(m, "SI=F"), .fm_rows(plain, "SI=F"))
+  expect_identical(.fm_rep(m, "SI=F")$label, "merged")
+  expect_identical(unique(m$pending$series_id), "GC=F")
+})
+
+test_that("a malformed pending table aborts with fm_pending_malformed", {
+  p <- fm_confirm(.fc_s(), .fc_f1(), NULL, TOL, DAY0)$pending
+  expect_identical(fm_check_pending(NULL), fm_empty_pending())
+  expect_identical(fm_check_pending(p), p)
+  no_fs <- p[FM_COLS]
+  expect_error(fm_check_pending(no_fs), class = "fm_pending_malformed")
+  chr <- p
+  chr$first_seen <- as.character(chr$first_seen)
+  expect_error(fm_check_pending(chr), class = "fm_pending_malformed")
+  na <- p
+  na$first_seen[1] <- NA
+  expect_error(fm_check_pending(na), class = "fm_pending_malformed")
+  two <- p
+  two$first_seen[1] <- DAY0 - 1L
+  expect_error(fm_check_pending(two), class = "fm_pending_malformed")
+  expect_error(fm_check_pending(rbind(p, p[1, ])), class = "fm_pending_malformed")
+  inf <- p
+  inf$value[1] <- Inf
+  expect_error(fm_check_pending(inf), class = "fm_pending_malformed")
+  expect_error(fm_confirm(.fc_s(), .fc_f1(), na, TOL, DAY0), class = "fm_pending_malformed")
+  expect_error(fm_confirm(.fc_s(), .fc_f1(), NULL, TOL, "2026-09-19"), class = "fm_bad_input")
+})
+
+test_that("the refresh check: a PENDING row keeps PASS; with a rule-A row INDETERMINATE; with a FAIL FAIL", {
+  s <- rbind(.fc_s(), .fm_mk("SI=F", .fm_days(10), 20 + 0:9))
+  f <- rbind(.fc_f1(), s[s$series_id == "SI=F", ])
+  pend <- fm_confirm(s, f, NULL, TOL, DAY0)
+  chk <- fm_refresh_check(.fm_write_report(pend), rel_tol = TOL)
+  expect_identical(chk$status, "PASS")
+  expect_identical(chk$pending, "GC=F")
+  expect_match(chk$reason, "waits for a confirming weekly reply")
+  expect_true("PENDING" %in% FM_VERDICTS)
+
+  noreply <- fm_confirm(s, .fc_f1(), NULL, TOL, DAY0)   # SI=F has no reply
+  chk <- fm_refresh_check(.fm_write_report(noreply))
+  expect_identical(chk$status, "INDETERMINATE")
+  expect_match(chk$reason, "SI=F (no reply)", fixed = TRUE)
+
+  f2 <- f
+  f2$value[f2$series_id == "SI=F"][2:4] <- c(50, 0.001, 70)   # not a re-basing: rule E
+  m1 <- fm_confirm(s, f2, NULL, TOL, DAY0)
+  f3 <- f2
+  f3$value[f3$series_id == "SI=F"][2] <- 60                  # changed again
+  m2 <- fm_confirm(s, f3, m1$pending[m1$pending$series_id == "SI=F", ], TOL, DAY0 + 7L)
+  chk <- fm_refresh_check(.fm_write_report(m2))
+  expect_identical(chk$status, "FAIL")
+  expect_identical(chk$failed, "SI=F")
+  expect_identical(chk$pending, "GC=F")
+})

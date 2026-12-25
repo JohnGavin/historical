@@ -47,24 +47,52 @@
 #      largest relative change and the first and last revised date.
 # A series new to the stored table is added whole (label "new", PASS).
 #
-# Accepting a held revision: a series id passed in `accept` replaces that series
-# whole from the reply, only when it is in rule E this run (label "accepted",
-# PASS). Named in rule A, invalid or B it is refused; in rule C, D or new it is not
-# needed.
+# Accepting a held revision by hand: a series id passed in `accept` replaces that
+# series whole from the reply, only when it is in rule E this run (label
+# "accepted", PASS). Named in rule A, invalid or B it is refused; in rule C, D or
+# new it is not needed.
+#
+# Accepting a held revision automatically (fm_confirm(), the weekly fetch): a rule-E
+# reply is kept as a pending revision (verdict PENDING, label "revision pending")
+# with the date it was first seen. A later reply, at least FM_CONFIRM_MIN_DAYS days
+# after that date (so a retry the same weekend never counts), confirms it when every
+# date on which that later reply differs from stored beyond the tolerance (the
+# latest stored date exempt, as in rule C) is in the pending reply and within the
+# tolerance of the pending value. A confirmed series is replaced from the later
+# reply through the same path as a hand accept (label "auto-accepted", PASS, accept
+# "auto"), and one row is appended to the revision ledger. Old enough but not
+# confirmed: label "revision changed again", FAIL, and the pending revision is
+# replaced by the new reply with its first-seen date reset. A pending series whose
+# reply matches stored again (rule C) is cleared, label "revision withdrawn", PASS;
+# one in rule D or new is cleared; one in rule A, invalid or B keeps its pending
+# revision. A hand accept clears the pending revision and writes a "manual" ledger
+# row.
 #
 # The tolerance has one home, data/data_tolerance.tsv (read by fm_read_tolerance()).
 
 FM_COLS <- c("date", "value", "series_id", "source")
 FM_TOL_COLS <- c("dataset", "rel_tolerance", "reason")
-FM_VERDICTS <- c("PASS", "FAIL", "INDETERMINATE")
+# Row verdicts. PENDING is a row verdict only; the check status is PASS, FAIL or
+# INDETERMINATE (fm_refresh_check()).
+FM_VERDICTS <- c("PASS", "FAIL", "INDETERMINATE", "PENDING")
 # Rule D needs at least this many re-based shared dates before the break.
 FM_REBASE_MIN_DATES <- 2L
+# A pending revision is confirmed only by a reply at least this many days after it
+# was first seen (the weekly run is 7 days apart; retries the same weekend are not).
+FM_CONFIRM_MIN_DAYS <- 6L
 FM_REPORT_COLS <- c(
   "run_started_at", "run_id", "dataset", "rel_tolerance",
   "series_id", "source", "rule", "verdict", "label", "accept",
   "rows_stored", "rows_reply", "rows_shared", "rows_within_tol", "rows_revised",
   "rows_added", "rows_not_returned", "rows_written", "max_rel_change",
-  "first_revised_date", "last_revised_date", "ratio", "break_date"
+  "first_revised_date", "last_revised_date", "ratio", "break_date", "confirm_from"
+)
+# The pending-revision store: the held reply rows plus the date first seen.
+FM_PENDING_COLS <- c(FM_COLS, "first_seen")
+# The revision ledger: one row per accepted revision, automatic or by hand.
+FM_LEDGER_COLS <- c(
+  "accepted_at", "run_id", "series_id", "source", "how", "first_seen",
+  "rows_revised", "max_rel_change", "first_revised_date", "last_revised_date"
 )
 
 # Message text is passed through "{...}" so a brace in a path or a series id is
@@ -163,6 +191,15 @@ fm_read_tolerance <- function(path, dataset) {
 
 # ── One series ─────────────────────────────────────────────────────
 
+# Relative difference of `fv` from the reference `sv`: abs(fv - sv) / abs(sv); a
+# reference of exactly 0 equals only a value of exactly 0 (0), anything else Inf.
+.fm_rel <- function(fv, sv) {
+  rel <- abs(fv - sv) / abs(sv)
+  zero <- sv == 0
+  rel[zero] <- ifelse(fv[zero] == 0, 0, Inf)
+  rel
+}
+
 # x: stored rows of one series, y: reply rows of the same series, both sorted by
 # date. Returns the rule, verdict, label and the counts of the report.
 .fm_classify <- function(x, y, rel_tol) {
@@ -195,8 +232,7 @@ fm_read_tolerance <- function(path, dataset) {
   # a stored 0 equals only a reply of exactly 0 (relative difference 0); any other
   # reply on that date is outside the tolerance (Inf)
   zero <- sv == 0
-  rel <- abs(fv - sv) / abs(sv)
-  rel[zero] <- ifelse(fv[zero] == 0, 0, Inf)
+  rel <- .fm_rel(fv, sv)
   within <- rel <= rel_tol
   r$rows_within_tol <- sum(within)
   r$rows_revised <- sum(!within)
@@ -301,7 +337,7 @@ fm_merge <- function(stored, fresh, rel_tol, accept = character()) {
       rows_not_returned = as.integer(not_returned), rows_written = nrow(out),
       max_rel_change = cl$max_rel_change, first_revised_date = cl$first_revised_date,
       last_revised_date = cl$last_revised_date, ratio = cl$ratio, break_date = cl$break_date,
-      stringsAsFactors = FALSE
+      confirm_from = NA_character_, stringsAsFactors = FALSE
     )
   }
   data <- if (length(parts) > 0L) do.call(rbind, parts) else stored[0, , drop = FALSE]
@@ -310,6 +346,186 @@ fm_merge <- function(stored, fresh, rel_tol, accept = character()) {
   report <- if (length(rows) > 0L) do.call(rbind, rows) else NULL
   known_ids <- unique(c(stored$series_id, fresh$series_id))
   list(data = data, report = report, accept_unknown = setdiff(accept, known_ids))
+}
+
+# ── Pending revisions: accepted once a later reply repeats them ─────
+
+# A zero-row pending table with the right column types.
+fm_empty_pending <- function() {
+  data.frame(date = as.Date(character()), value = numeric(), series_id = character(),
+             source = character(), first_seen = as.Date(character()), stringsAsFactors = FALSE)
+}
+
+# A valid pending table (FM_PENDING_COLS), or NULL treated as none. Aborts (class
+# fm_pending_malformed) on anything .fm_check_frame() refuses, a value that is not
+# finite, a first_seen that is not one Date per series, or a missing first_seen.
+fm_check_pending <- function(pending) {
+  if (is.null(pending)) return(fm_empty_pending())
+  if (!is.data.frame(pending) || !"first_seen" %in% names(pending)) {
+    .fm_abort("The pending table is not a data frame with a first_seen column",
+              "fm_pending_malformed")
+  }
+  core <- tryCatch(.fm_check_frame(pending, "pending"), fm_bad_input = function(e) {
+    cli::cli_abort(c("x" = "The pending table is malformed"),
+                   class = c("fm_pending_malformed", "fm_error"), parent = e, call = NULL)
+  })
+  fs <- as.data.frame(pending)$first_seen
+  if (!inherits(fs, "Date") || anyNA(fs)) {
+    .fm_abort("The pending table's first_seen must be a Date with no missing value",
+              "fm_pending_malformed")
+  }
+  if (!all(is.finite(core$value))) {
+    .fm_abort("The pending table has a value that is not finite", "fm_pending_malformed")
+  }
+  n_fs <- tapply(as.integer(fs), .fm_key(core), function(v) length(unique(v)))
+  if (any(n_fs != 1L)) {
+    .fm_abort("The pending table has more than one first_seen for a series",
+              "fm_pending_malformed")
+  }
+  out <- data.frame(core, first_seen = fs, stringsAsFactors = FALSE)
+  out <- .fm_sort(out)
+  rownames(out) <- NULL
+  out[FM_PENDING_COLS]
+}
+
+# TRUE when the reply `y` confirms the pending reply `p` for a series stored as `x`
+# (all three sorted by date): every shared date (latest stored date exempt) on which
+# `y` differs from stored beyond the tolerance is in `p` and within the tolerance
+# of the pending value there.
+.fm_confirms <- function(x, y, p, rel_tol) {
+  latest <- max(x$date)
+  xs <- x[x$date != latest, , drop = FALSE]
+  m <- match(as.integer(xs$date), as.integer(y$date))
+  ok <- !is.na(m)
+  fv <- y$value[m[ok]]
+  out <- .fm_rel(fv, xs$value[ok]) > rel_tol
+  if (!any(out)) return(FALSE)
+  rev_dates <- as.integer(xs$date[ok][out])
+  mp <- match(rev_dates, as.integer(p$date))
+  if (anyNA(mp)) return(FALSE)
+  all(.fm_rel(fv[out], p$value[mp]) <= rel_tol)
+}
+
+#' Merge a fresh reply, accepting a held revision once a later reply repeats it
+#'
+#' Wraps fm_merge(): see the header of this file for the rules.
+#' @param stored,fresh,rel_tol,accept as fm_merge(); `accept` is the hand override.
+#' @param pending the pending-revision table (FM_PENDING_COLS), or NULL for none.
+#' @param run_date the run's date (Date, UTC).
+#' @param min_days the least number of days between first sight and confirmation.
+#' @param run_id recorded in the ledger rows.
+#' @return list(data, report, pending, ledger, accept_unknown): `pending` the table
+#'   to store for the next run (possibly zero rows); `ledger` the rows to append
+#'   (FM_LEDGER_COLS, all text, possibly zero rows).
+fm_confirm <- function(stored, fresh, pending, rel_tol, run_date,
+                       min_days = FM_CONFIRM_MIN_DAYS, accept = character(), run_id = "local") {
+  .fm_check_tol(rel_tol)
+  if (!inherits(run_date, "Date") || length(run_date) != 1L || is.na(run_date)) {
+    .fm_abort("run_date must be one Date", "fm_bad_input")
+  }
+  if (!is.numeric(min_days) || length(min_days) != 1L || !is.finite(min_days) || min_days < 0) {
+    .fm_abort("min_days must be one non-negative number", "fm_bad_input")
+  }
+  pending <- fm_check_pending(pending)
+  stored <- .fm_check_frame(stored, "stored")
+  fresh <- .fm_check_frame(fresh, "fresh", allow_nan = TRUE)
+  manual <- unique(accept[!is.na(accept) & nzchar(accept)])
+
+  m0 <- fm_merge(stored, fresh, rel_tol, accept = manual)
+  r0 <- m0$report
+  rk <- .fm_key(r0)
+  pk <- .fm_key(pending)
+  sk <- .fm_key(stored)
+  fk <- .fm_key(fresh)
+  by_date <- function(d) d[order(d$date), , drop = FALSE]
+
+  drop_keys <- character()
+  add <- list()
+  confirmed <- character()
+  ledger <- list()
+  over <- list()   # key -> list(verdict, label, confirm_from)
+  ledger_row <- function(j, how, fs) {
+    data.frame(accepted_at = format(run_date), run_id = as.character(run_id),
+               series_id = r0$series_id[j], source = r0$source[j], how = how,
+               first_seen = if (is.na(fs)) NA_character_ else format(fs),
+               rows_revised = as.character(r0$rows_revised[j]),
+               max_rel_change = .fm_num_text(r0$max_rel_change[j], 6L),
+               first_revised_date = r0$first_revised_date[j],
+               last_revised_date = r0$last_revised_date[j], stringsAsFactors = FALSE)
+  }
+  as_pending <- function(k) {
+    y <- fresh[fk == k, FM_COLS, drop = FALSE]
+    data.frame(y, first_seen = rep(run_date, nrow(y)), stringsAsFactors = FALSE)
+  }
+
+  for (j in seq_len(NROW(r0))) {
+    k <- rk[j]
+    has_p <- k %in% pk
+    p <- by_date(pending[pk == k, , drop = FALSE])
+    fs <- if (has_p) p$first_seen[1] else as.Date(NA)
+    rule <- r0$rule[j]
+    if (identical(r0$accept[j], "applied")) {
+      drop_keys <- c(drop_keys, k)
+      ledger[[length(ledger) + 1L]] <- ledger_row(j, "manual", fs)
+      next
+    }
+    if (rule == "E") {
+      if (!has_p) {
+        add[[k]] <- as_pending(k)
+        over[[k]] <- list("PENDING", "revision pending", format(run_date + min_days))
+      } else if (as.numeric(run_date - fs) < min_days) {
+        over[[k]] <- list("PENDING", "revision pending", format(fs + min_days))
+      } else if (.fm_confirms(by_date(stored[sk == k, , drop = FALSE]),
+                              by_date(fresh[fk == k, , drop = FALSE]), p, rel_tol)) {
+        drop_keys <- c(drop_keys, k)
+        confirmed <- c(confirmed, k)
+        ledger[[length(ledger) + 1L]] <- ledger_row(j, "auto", fs)
+      } else {
+        drop_keys <- c(drop_keys, k)
+        add[[k]] <- as_pending(k)
+        over[[k]] <- list("FAIL", "revision changed again", format(run_date + min_days))
+      }
+    } else if (has_p && rule %in% c("C", "D", "new")) {
+      drop_keys <- c(drop_keys, k)
+      if (rule == "C") over[[k]] <- list("PASS", "revision withdrawn", NA_character_)
+    }
+  }
+
+  m <- m0
+  if (length(confirmed) > 0L) {
+    ids <- r0$series_id[match(confirmed, rk)]
+    m <- fm_merge(stored, fresh, rel_tol, accept = union(manual, ids))
+    applied <- .fm_key(m$report)[m$report$accept %in% "applied"]
+    stray <- setdiff(applied, c(confirmed, rk[r0$accept %in% "applied"]))
+    if (length(stray) > 0L) {
+      .fm_abort("A confirmed series id is shared by another held series in a different source",
+                "fm_bad_input", paste(sub("\r", " ", stray, fixed = TRUE), collapse = ", "))
+    }
+  }
+  report <- m$report
+  k2 <- .fm_key(report)
+  if (length(confirmed) > 0L) {
+    i <- match(confirmed, k2)
+    report$label[i] <- "auto-accepted"
+    report$accept[i] <- "auto"
+  }
+  for (k in names(over)) {
+    i <- match(k, k2)
+    report$verdict[i] <- over[[k]][[1]]
+    report$label[i] <- over[[k]][[2]]
+    report$confirm_from[i] <- over[[k]][[3]]
+  }
+
+  keep <- pending[!(pk %in% drop_keys), , drop = FALSE]
+  pend <- do.call(rbind, c(list(keep), unname(add)))
+  pend <- .fm_sort(pend)
+  rownames(pend) <- NULL
+  led <- if (length(ledger) > 0L) do.call(rbind, ledger) else {
+    stats::setNames(as.data.frame(replicate(length(FM_LEDGER_COLS), character(), simplify = FALSE),
+                                  stringsAsFactors = FALSE), FM_LEDGER_COLS)
+  }
+  list(data = m$data, report = report, pending = pend[FM_PENDING_COLS],
+       ledger = led[FM_LEDGER_COLS], accept_unknown = m0$accept_unknown)
 }
 
 # ── The refresh report ─────────────────────────────────────────────
@@ -343,22 +559,25 @@ fm_report_table <- function(report, dataset, rel_tol, run_id, run_started_at) {
 #   FAIL: a series is FAIL; or (when `rel_tol` is given) the tolerance recorded in
 #     the report is not the tolerance in the file, so the stored file was merged
 #     under a different tolerance.
-#   PASS otherwise.
-# Returns list(status, reason, rebased, failed, series); `series` holds only text
-# columns (dates as text).
+#   PASS otherwise. A PENDING series (a revision waiting for its confirming reply)
+#     does not lower a PASS; it is listed in `pending`.
+# Returns list(status, reason, rebased, failed, pending, series); `series` holds only
+# text columns (dates as text).
 fm_refresh_check <- function(report_path, rel_tol = NULL, run_id = NULL) {
   res <- function(status, reason, d = NULL) {
     if (is.null(d)) {
       return(list(status = status, reason = reason, rebased = character(),
-                  failed = character(), series = NULL))
+                  failed = character(), pending = character(), series = NULL))
     }
     list(status = status, reason = reason,
          rebased = d$series_id[d$rule == "D" & d$verdict == "PASS"],
          failed = d$series_id[d$verdict == "FAIL"],
+         pending = d$series_id[d$verdict == "PENDING"],
          series = d[c("series_id", "source", "rule", "verdict", "label", "accept",
                       "first_revised_date", "last_revised_date", "ratio", "break_date",
-                      "rows_not_returned")])
+                      "rows_not_returned", "confirm_from")])
   }
+  named <- function(i) paste(sprintf("%s (%s)", d$series_id[i], d$label[i]), collapse = ", ")
   if (!file.exists(report_path)) {
     return(res("INDETERMINATE", sprintf("the refresh report %s does not exist", report_path)))
   }
@@ -401,8 +620,15 @@ fm_refresh_check <- function(report_path, rel_tol = NULL, run_id = NULL) {
     return(res("FAIL", sprintf("%d series held (%s)", n_fail,
                                paste(d$series_id[d$verdict == "FAIL"], collapse = ", ")), d))
   }
-  if (any(d$verdict == "INDETERMINATE")) {
-    return(res("INDETERMINATE", "a series had no reply", d))
+  und <- which(d$verdict == "INDETERMINATE")
+  if (length(und) > 0L) {
+    return(res("INDETERMINATE", sprintf("%d series undecided: %s", length(und), named(und)), d))
+  }
+  pend <- which(d$verdict == "PENDING")
+  if (length(pend) > 0L) {
+    return(res("PASS", sprintf(paste0(
+      "%d series, %d PASS and %d holding a revision that waits for a confirming weekly reply (%s)"),
+      nrow(d), nrow(d) - length(pend), length(pend), paste(d$series_id[pend], collapse = ", ")), d))
   }
   res("PASS", sprintf("%d series, all PASS", nrow(d)), d)
 }
