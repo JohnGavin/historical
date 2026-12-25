@@ -19,11 +19,12 @@ on Hugging Face (prefix `hyperliquid/`). KV is only a 10-day buffer.
   missing run (#1113). The exchange requests are sent one at a time, 1 second apart, so
   a slot's replies span about 11 seconds, not under 1 second: the replies of one slot are
   not simultaneous snapshots (compare `fetched_at_us`). Requests that fail (mostly HTTP
-  429, a rate limit) are retried in up to three more passes, after waits of 15, 40 and 75
-  seconds, each pass again one at a time and only over the requests still failing; a
+  429, a rate limit) are retried in up to four more passes, after waits of 15, 40, 75 and
+  70 seconds, each pass again one at a time and only over the requests still failing; a
   retry's reply takes the failed one's place, and a request that fails every time stays
-  `ok:false`. No pass starts that could not end by 200 seconds after the slot's scheduled
-  time. A request with no answer after 10 seconds is abandoned and recorded as status `0`,
+  `ok:false`. No pass starts that could not end by 260 seconds after the slot's scheduled
+  time (a rule about starting a pass, not a hard end: a pass whose requests hang can end
+  some seconds late). A request with no answer after 10 seconds is abandoned and recorded as status `0`,
   `ok:false`, like a network failure. A reply's `fetched_at_us` minus the slot time says
   which pass produced it.
 - Expiry: 10 days (`expirationTtl` 864000), so there is no delete job.
@@ -37,11 +38,16 @@ Cloudflare docs (<https://developers.cloudflare.com/workers/platform/limits/>), 
 2026-11-22 and again 2026-12-19: 100,000 Worker requests a day (we use 288); 50
 subrequests per run on the free plan, where KV calls count as well as fetches (the Worker
 counts its own and stops at 49 including the slot write: the worst run is `perpDexs`, one
-retry, one KV read, one KV write and four passes over the exchanges, 48 for 11 exchanges;
-at the cap of 22 exchanges the later passes shrink to 22, 22 and 1 requests; more than 22
-exchanges are cut off and `truncated:true` is recorded; the live count is 11); 15
-minutes of wall time per Cron Trigger invocation (a run takes about 200 seconds at most,
-by its own deadline, so the limit is far off; waiting is not CPU time); 1,000 KV writes a
+retry, one KV read, one KV write and five passes over the exchanges, 49 for 11 exchanges
+(four full passes, the fifth cut to one request); at the cap of 22 exchanges the later
+passes shrink to 22, 22 and 1 requests; more than 22 exchanges are cut off and
+`truncated:true` is recorded; the live count is 11); 15
+minutes of wall time per Cron Trigger invocation (a run takes about 260 seconds at most,
+by its own deadline, so the limit is far off; waiting is not CPU time). The deploy
+workflow's liveness check polls for 600 seconds for a new key written after the deploy; the
+cron fires at second :30, so the first qualifying run can start 330 seconds after a deploy
+and writes its frame by about 575 seconds (never later than 330 + 260 = 590). If that poll
+is missed, the old Worker is restored automatically and no data is lost; 1,000 KV writes a
 day (we use 576: the slot value and the stored exchange list, 288 each); 1 GB KV storage (10 days is about 0.7 GB); 10 ms CPU per
 cron run (the Worker only moves bytes). Reading values through the REST API is limited
 to 1,200 requests per 5 minutes; the drain paces itself under that.
@@ -81,7 +87,7 @@ to 1,200 requests per 5 minutes; the drain paces itself under that.
 
 ## Committed file hash
 
-sha256 of `worker.js`: `23735a807b65d7c25e90cc5c7452318867477757e1ebf8b68086c796fcd80ce1`
+sha256 of `worker.js`: `bae2cc6aef53e74b3b51553e5d915c23814f08d4f4dbf066e95d3e7c68796d01`
 
 Recompute after any edit (macOS; on Linux use `sha256sum`) and update the line above:
 

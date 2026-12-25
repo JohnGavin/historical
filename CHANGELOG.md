@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-25 (the Hyperliquid 5-minute Worker gets a fifth retry pass inside 260 s, Refs #1113)
+
+### Completed
+- `cloudflare/hl-ctx-collector/worker.js`: `RETRY_SCHEDULE_MS` is now `[15000, 40000, 75000, 70000]` (four retry passes, a fifth try for a request) and `DEADLINE_MS` is `260000`. The deadline is a rule about starting a pass, not a hard end. Reason: on 2026-12-21..24 the fourth pass recovered 54 of the 65 requests that reached it, and 9 of the 11 that failed all four passes were fine on the next slot's first pass, so a try between 150 s and 300 s is supported by the measurement. The subrequest budget is unchanged (the fifth pass shrinks to one request when 11 exchanges fail every pass: 49 in total).
+- Timing bound: the cron fires at second :30 and the deploy liveness check needs a key written after the deploy, so the first qualifying run can start 330 s after a deploy; its frame is written by about 575 s and never later than 330 + 260 = 590 s, inside the 600 s poll. A missed poll restores the old Worker automatically.
+- Tests (`tests/hl_ctx_collector/worker.test.mjs`): new tests run the shipped constants under mock timers (five requests for a failing exchange, frame before slot + 260 s; with a 200 s deadline, four) and a request that fails four times and succeeds on the fifth; the tests that encoded the old schedule and deadline were updated, none removed. README and `docs/DATA_SOURCES.md` updated; the README's `worker.js` hash recomputed.
+
+### Known Limitations
+- The issue's own PASS (every full day of 7 at 99% or more of 288 slots) needs 7 full days of the new Worker. If days still land at 285, the 99% bar is the question: per (exchange, slot) coverage on 2026-12-21..24 was 12,661 of 12,672. Decide with that data, not before.
+
 ## 2026-12-25 (the Guardian targets read the committed weekly file; a refused fetch aborts with its reason, Fixes #1242)
 
 ### Completed
