@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-24 (quality check Q9P: a pair is judged against the exchange's own newest bar, Fixes #1239)
+
+### Completed
+- The weekly fetch (`scripts/fetch_hyperliquid.R`) now keeps what the exchange itself answered for every listed market and interval (1d, 1h, 15m, 4h) in one small file, `exchange_last_bar.parquet`, beside the bar tables. It is replaced on every run, never downloaded back, and no other output of the fetch changes.
+- Quality check Q9P (is each pair's newest bar up to date; `scripts/hl_quality_gate.R report`) compares a pair's newest bar with the exchange's own. One or more bars behind the exchange is FAIL. Equal to the exchange but old is PASS, labelled "quiet since <date>" (a quiet pair, such as two stablecoin spot pairs, is no longer a failure). A pair the exchange could not be asked about is INDETERMINATE, never PASS. A delisted pair, or one no longer listed, is shown as retired; bars the exchange no longer serves are shown as lost (Q1 reports the hole).
+- Each Q9P row carries a machine word in the results file's existing `detail_class` column (`current`, `quiet`, `behind`, `retired`, `not_asked`, `undecided`, `lost`, `future`: our newest bar is dated after now); no schema change. A record row older than 24 hours, or with no time, cannot retire a pair on its own (the record as a whole is as old as its newest row): such a pair is INDETERMINATE. The 9-day limit now only decides when an up-to-date pair is labelled quiet.
+
+### Known Limitations
+- Not run on GitHub Actions yet: the record is first written by the weekly run, so the real counts per class, and that the two quiet pairs come out quiet, can be read only from the first run after the merge (published `hyperliquid/quality_results.parquet`, rows with `check_id == "Q9P"`).
+
 ## 2026-12-24 (row-order gate: the market reference table is exempt, Refs #1233, #870)
 
 ### Completed
