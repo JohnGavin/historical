@@ -61,7 +61,9 @@ MT_HL_CLASS_SOURCE_PREFIXES <- c(MT_HL_PAGE_PREFIX, MT_HL_MAPPING_PREFIX, MT_HL_
 #   asked       a reply was read, this run or an earlier one; the word may be NA (none)
 #   failed      a live market was asked, and no reply has ever been read
 #   not_asked   a delisted market never asked; no reply on record
-# NA (a row kept from an earlier table but gone from the API) reads as not_asked.
+# A market that leaves the API keeps its last published state (the upsert keeps old-only rows
+# unchanged). NA occurs only for a row of a table written before this column existed; it
+# reads as not_asked.
 MT_HL_STATE <- c(not_needed = "not_needed", asked = "asked", failed = "failed",
                  not_asked = "not_asked")
 MT_STATUS <- c("PASS", "FAIL", "INDETERMINATE")
@@ -585,11 +587,13 @@ mt_coverage <- function(master, vocab, source_state = "read") {
   }
   live <- master[master$listing_status == MT_LIVE, , drop = FALSE]
   if (nrow(live) == 0L) return(res("INDETERMINATE", "the table has no live market"))
-  unspec <- live$venue_market_id[live$asset_class == mt_word(vocab, "no_statement")]
-  nr <- live$venue_market_id[live$asset_class == mt_word(vocab, "not_read")]
-  n_sub <- sum(live$asset_subclass == mt_word(vocab, "no_statement"))
   um <- if ("unmapped" %in% names(live)) !is.na(live$unmapped) & live$unmapped else
     rep(FALSE, nrow(live))
+  # A market flagged unmapped is listed once, in `unmapped` with the value that had no row,
+  # and not again as unspecified or not_read.
+  unspec <- live$venue_market_id[!um & live$asset_class == mt_word(vocab, "no_statement")]
+  nr <- live$venue_market_id[!um & live$asset_class == mt_word(vocab, "not_read")]
+  n_sub <- sum(live$asset_subclass == mt_word(vocab, "no_statement"))
   unm <- sprintf("%s (%s)", live$venue_market_id[um],
                  if ("unmapped_value" %in% names(live)) live$unmapped_value[um] else character())
   if (length(unspec) > 0L || length(unm) > 0L) {

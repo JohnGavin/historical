@@ -466,6 +466,28 @@ test_that("a coverage result that is not PASS warns; PASS is silent; the value c
   expect_warning(mt_coverage_warn(um), "io:W \\(annotation_category: weather\\)")
 })
 
+test_that("an unmapped live market is listed once, beside a merely unspecified one; coverage FAILs", {
+  ok <- .apply_pub(.pub(c("BTC", "ETH"), asset_class = "crypto", class_source = "mapping: m"))
+  # io:W: a live market whose annotation word has no mapping row (marked unmapped, left with
+  # a no-answer class); ETH: live, merely unspecified (no unmapped flag)
+  um <- mt_apply(mt_source_hyperliquid(.pub("io:W", class_source = "annotation: weather"),
+                                       .vocab), .map, .vocab, on_unmapped = "mark")
+  ok$unmapped <- FALSE
+  ok$unmapped_value <- NA_character_
+  ok$asset_class[ok$venue_market_id == "ETH"] <- mt_word(.vocab, "no_statement")
+  both <- rbind(ok, um[names(ok)])
+  r <- mt_coverage(both, .vocab)
+  expect_equal(r$status, "FAIL")
+  expect_equal(r$unspecified_class, "ETH")
+  expect_equal(r$unmapped, "io:W (annotation_category: weather)")
+  expect_equal(r$not_read, character())
+  expect_match(r$reason, "1 live market\\(s\\) read but with no asset class")
+  expect_match(r$reason, "1 live market\\(s\\) with a source value no mapping row covers")
+  ids <- c(r$unspecified_class, r$not_read, r$unmapped)
+  expect_length(ids, 2L)
+  expect_equal(sum(grepl("io:W", ids, fixed = TRUE)), 1L)
+})
+
 # ── The plan ────────────────────────────────────────────────────────
 
 .cmd_symbols <- function(tg) unlist(lapply(tg$command$expr, all.names))

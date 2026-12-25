@@ -169,6 +169,21 @@ test_that("hl_upsert onto an old-shape file keeps every row and adds the two col
   expect_false(anyNA(got$annotation_state[got$coin != "xyz:ONLY_OLD"]))
 })
 
+test_that("a second upsert onto a new-shape file keeps a market gone from the API, state and word", {
+  d <- withr::local_tempdir()
+  p <- file.path(d, HL_MARKETS_FILE)
+  nw <- .new_shape()
+  gone <- nw$coin[1]
+  nw$annotation_state[1] <- MT_HL_STATE[["asked"]]
+  nw$annotation_category[1] <- "weather"
+  arrow::write_parquet(nw, p)
+  hl_upsert(nw[-1, ], p, HL_MARKETS_KEYS)
+  got <- as.data.frame(arrow::read_parquet(p))
+  expect_equal(nrow(got), nrow(nw))
+  expect_equal(got$annotation_state[got$coin == gone], MT_HL_STATE[["asked"]])
+  expect_equal(got$annotation_category[got$coin == gone], "weather")
+})
+
 test_that("the history guard and the stage step accept the new shape; the gate never reads it (U2)", {
   source(here::here("scripts", "hl_history_guard.R"))
   source(here::here("scripts", "hl_day_partitions.R"))

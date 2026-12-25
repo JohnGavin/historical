@@ -365,11 +365,12 @@ jobs:
 
       # The market reference step of the weekly job is continue-on-error (#870 slice 2), so the
       # weekly job stays green and this week's other tables publish when it fails. Here the run
-      # turns red: `failure` means perp_markets.parquet was not updated this week (last week's,
-      # or a table with the page columns carried forward, was published: see the weekly job).
+      # turns red: `failure` means the market reference step failed, so the published
+      # perp_markets.parquet is either last week's or refreshed with the page columns carried
+      # forward (a specification-page failure): see the weekly job's step log.
       # `success` and `skipped` (a backfill run) are green; any other value is "could not
       # decide", also red. Independent of the two steps above (always()).
-      - name: Fail if the market reference did not update
+      - name: Fail if the market reference step failed
         if: always()
         env:
           MARKET_REFERENCE: ${{ needs.weekly.outputs.market_reference }}
@@ -380,7 +381,7 @@ jobs:
               exit 0
               ;;
             failure)
-              echo "::error::the market reference table (perp_markets.parquet) did not update this week: see the weekly job's 'Market reference table' step. The other tables were published."
+              echo "::error::the market reference step failed, so the published perp_markets.parquet is either last week's or refreshed with the page columns carried forward: see the weekly job's 'Market reference table' step log. The other tables were published."
               exit 1
               ;;
           esac

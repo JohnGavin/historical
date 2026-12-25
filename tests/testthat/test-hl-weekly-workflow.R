@@ -312,7 +312,7 @@ test_that("bars-gate has a third always() step that turns the run red when the r
   job <- .wf()$jobs$`bars-gate`
   expect_length(job$steps, 3L)
   step <- job$steps[[3]]
-  expect_identical(step$name, "Fail if the market reference did not update")
+  expect_identical(step$name, "Fail if the market reference step failed")
   expect_identical(step$`if`, "always()")
   expect_identical(step$env$MARKET_REFERENCE, "${{ needs.weekly.outputs.market_reference }}")
   run <- function(v) {

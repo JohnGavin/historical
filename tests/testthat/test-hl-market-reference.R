@@ -400,6 +400,10 @@ test_that("a value no mapping row covers: run 0, market unclassified and named, 
   check <- c("--check-coverage", paste0("--out-dir=", out), paste0("--taxonomy-dir=", nostock))
   expect_message(expect_equal(.fetch_hl_market_reference_main(check), 1L),
                  "xyz:TSLA \\(page_category: stock\\)")
+  # the unmapped market is named ONCE in the message (not again as unspecified)
+  msgs0 <- testthat::capture_messages(.fetch_hl_market_reference_main(check))
+  fail_line <- grep("^FAIL", msgs0, value = TRUE)
+  expect_equal(lengths(regmatches(fail_line, gregexpr("xyz:TSLA", fail_line, fixed = TRUE))), 1L)
   # Green: the committed mapping classes it (the check stays 1 only for xyz:XYZ100, no word)
   msgs <- testthat::capture_messages(
     rc <- .fetch_hl_market_reference_main(c("--check-coverage", paste0("--out-dir=", out))))

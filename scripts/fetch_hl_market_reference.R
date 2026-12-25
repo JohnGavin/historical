@@ -47,8 +47,10 @@
 #                         classed the market), asked (a reply was read, this run or an
 #                         earlier one; the word may be NA), failed (a live market asked, no
 #                         reply ever read), not_asked (delisted, never asked). Derived each
-#                         run, never carried; a row kept from an earlier table but gone from
-#                         the API has NA (read as not_asked)
+#                         run for every market the API returns. A market that leaves the API
+#                         keeps its last published state and word (hl_upsert keeps old-only
+#                         rows unchanged); NA occurs only for a row of a table written
+#                         before this column existed (read as not_asked)
 #     definition          the page's full description text, HTML entities decoded
 #     source_url          the page the row came from (that page has no per-row
 #                         anchor)
