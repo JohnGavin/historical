@@ -67,15 +67,16 @@
     Code
       str(mt_coverage(planted, .vocab))
     Output
-      List of 6
+      List of 7
        $ status                : chr "FAIL"
        $ reason                : chr "1 live market(s) read but with no asset class"
        $ n_live                : int 2
        $ unspecified_class     : chr "xyz:TSLA"
        $ not_read              : chr(0) 
+       $ unmapped              : chr(0) 
        $ n_subclass_unspecified: int 1
 
-# today's class word: read right to left; a pair with no word aborts
+# the published class word: read right to left; a pair with no word aborts, or is unclassified
 
     Code
       mt_legacy_hl_class(data.frame(asset_class = "volatility", asset_subclass = "index"),

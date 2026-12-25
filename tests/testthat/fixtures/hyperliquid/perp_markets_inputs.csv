@@ -1,0 +1,588 @@
+"dex","coin","category","definition","source_url","long_name","is_delisted","class_source","asset_class","underlying"
+"","0G",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","0G"
+"","2Z",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","2Z"
+"","AAVE",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","AAVE"
+"","ACE",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ACE"
+"","ADA",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ADA"
+"","AERO",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","AERO"
+"","AI",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","AI"
+"","AI16Z",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","AI16Z"
+"","AIXBT",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","AIXBT"
+"","ALGO",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ALGO"
+"","ALT",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ALT"
+"","ANIME",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ANIME"
+"","APE",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","APE"
+"","APEX",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","APEX"
+"","APT",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","APT"
+"","AR",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","AR"
+"","ARB",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ARB"
+"","ARK",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ARK"
+"","ASTER",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ASTER"
+"","ATOM",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ATOM"
+"","AVAX",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","AVAX"
+"","AVNT",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","AVNT"
+"","AXS",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","AXS"
+"","AZTEC",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","AZTEC"
+"","BABY",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","BABY"
+"","BADGER",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","BADGER"
+"","BANANA",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","BANANA"
+"","BCH",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","BCH"
+"","BERA",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","BERA"
+"","BIGTIME",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","BIGTIME"
+"","BIO",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","BIO"
+"","BLAST",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","BLAST"
+"","BLUR",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","BLUR"
+"","BLZ",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","BLZ"
+"","BNB",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","BNB"
+"","BNT",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","BNT"
+"","BOME",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","BOME"
+"","BRETT",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","BRETT"
+"","BSV",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","BSV"
+"","BTC",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","BTC"
+"","CAKE",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","CAKE"
+"","CANTO",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","CANTO"
+"","CASHCAT",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","CASHCAT"
+"","CATI",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","CATI"
+"","CC",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","CC"
+"","CELO",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","CELO"
+"","CFX",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","CFX"
+"","CHILLGUY",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","CHILLGUY"
+"","CHIP",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","CHIP"
+"","COMP",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","COMP"
+"","CRV",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","CRV"
+"","CYBER",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","CYBER"
+"","DASH",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","DASH"
+"","DOGE",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","DOGE"
+"","DOOD",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","DOOD"
+"","DOT",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","DOT"
+"","DYDX",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","DYDX"
+"","DYM",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","DYM"
+"","EIGEN",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","EIGEN"
+"","ENA",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ENA"
+"","ENS",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ENS"
+"","ETC",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ETC"
+"","ETH",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ETH"
+"","ETHFI",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ETHFI"
+"","FARTCOIN",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","FARTCOIN"
+"","FET",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","FET"
+"","FIL",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","FIL"
+"","FOGO",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","FOGO"
+"","FRIEND",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","FRIEND"
+"","FTM",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","FTM"
+"","FTT",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","FTT"
+"","FXS",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","FXS"
+"","GALA",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","GALA"
+"","GAS",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","GAS"
+"","GMT",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","GMT"
+"","GMX",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","GMX"
+"","GOAT",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","GOAT"
+"","GRAM",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","GRAM"
+"","GRASS",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","GRASS"
+"","GRIFFAIN",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","GRIFFAIN"
+"","HBAR",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","HBAR"
+"","HEMI",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","HEMI"
+"","HMSTR",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","HMSTR"
+"","HPOS",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","HPOS"
+"","HYPE",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","HYPE"
+"","HYPER",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","HYPER"
+"","ICP",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ICP"
+"","ILV",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ILV"
+"","IMX",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","IMX"
+"","INIT",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","INIT"
+"","INJ",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","INJ"
+"","IO",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","IO"
+"","IOTA",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","IOTA"
+"","IP",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","IP"
+"","JELLY",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","JELLY"
+"","JTO",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","JTO"
+"","JUP",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","JUP"
+"","KAITO",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","KAITO"
+"","KAS",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","KAS"
+"","kBONK",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","kBONK"
+"","kDOGS",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","kDOGS"
+"","kFLOKI",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","kFLOKI"
+"","kLUNC",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","kLUNC"
+"","kNEIRO",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","kNEIRO"
+"","kPEPE",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","kPEPE"
+"","kSHIB",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","kSHIB"
+"","LAUNCHCOIN",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","LAUNCHCOIN"
+"","LAYER",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","LAYER"
+"","LDO",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","LDO"
+"","LINEA",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","LINEA"
+"","LINK",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","LINK"
+"","LISTA",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","LISTA"
+"","LIT",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","LIT"
+"","LOOM",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","LOOM"
+"","LTC",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","LTC"
+"","MANTA",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","MANTA"
+"","MATIC",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","MATIC"
+"","MAV",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","MAV"
+"","MAVIA",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","MAVIA"
+"","ME",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ME"
+"","MEGA",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","MEGA"
+"","MELANIA",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","MELANIA"
+"","MEME",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","MEME"
+"","MERL",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","MERL"
+"","MET",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","MET"
+"","MEW",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","MEW"
+"","MINA",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","MINA"
+"","MKR",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","MKR"
+"","MNT",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","MNT"
+"","MON",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","MON"
+"","MOODENG",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","MOODENG"
+"","MORPHO",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","MORPHO"
+"","MOVE",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","MOVE"
+"","MYRO",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","MYRO"
+"","NEAR",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","NEAR"
+"","NEIROETH",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","NEIROETH"
+"","NEO",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","NEO"
+"","NFTI",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","NFTI"
+"","NIL",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","NIL"
+"","NOT",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","NOT"
+"","NTRN",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","NTRN"
+"","NXPC",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","NXPC"
+"","OGN",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","OGN"
+"","OM",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","OM"
+"","OMNI",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","OMNI"
+"","ONDO",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ONDO"
+"","OP",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","OP"
+"","ORBS",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ORBS"
+"","ORDI",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ORDI"
+"","OX",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","OX"
+"","PANDORA",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","PANDORA"
+"","PAXG",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","PAXG"
+"","PENDLE",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","PENDLE"
+"","PENGU",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","PENGU"
+"","PEOPLE",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","PEOPLE"
+"","PIXEL",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","PIXEL"
+"","PNUT",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","PNUT"
+"","POL",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","POL"
+"","POLYX",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","POLYX"
+"","PONS",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","PONS"
+"","POPCAT",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","POPCAT"
+"","PROMPT",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","PROMPT"
+"","PROVE",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","PROVE"
+"","PUMP",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","PUMP"
+"","PURR",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","PURR"
+"","PYTH",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","PYTH"
+"","RDNT",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","RDNT"
+"","RENDER",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","RENDER"
+"","REQ",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","REQ"
+"","RESOLV",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","RESOLV"
+"","REZ",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","REZ"
+"","RLB",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","RLB"
+"","RNDR",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","RNDR"
+"","RSR",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","RSR"
+"","RUNE",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","RUNE"
+"","S",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","S"
+"","SAGA",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","SAGA"
+"","SAND",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","SAND"
+"","SCR",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","SCR"
+"","SEI",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","SEI"
+"","SHIA",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","SHIA"
+"","SKR",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","SKR"
+"","SKY",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","SKY"
+"","SNX",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","SNX"
+"","SOL",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","SOL"
+"","SOPH",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","SOPH"
+"","SPX",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","SPX"
+"","STABLE",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","STABLE"
+"","STBL",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","STBL"
+"","STG",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","STG"
+"","STRAX",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","STRAX"
+"","STRK",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","STRK"
+"","STX",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","STX"
+"","SUI",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","SUI"
+"","SUPER",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","SUPER"
+"","SUSHI",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","SUSHI"
+"","SYRUP",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","SYRUP"
+"","TAO",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","TAO"
+"","TIA",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","TIA"
+"","TNSR",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","TNSR"
+"","TON",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","TON"
+"","TRB",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","TRB"
+"","TRUMP",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","TRUMP"
+"","TRX",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","TRX"
+"","TST",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","TST"
+"","TURBO",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","TURBO"
+"","UMA",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","UMA"
+"","UNI",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","UNI"
+"","UNIBOT",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","UNIBOT"
+"","USELESS",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","USELESS"
+"","USTC",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","USTC"
+"","USUAL",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","USUAL"
+"","VINE",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","VINE"
+"","VIRTUAL",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","VIRTUAL"
+"","VVV",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","VVV"
+"","W",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","W"
+"","WCT",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","WCT"
+"","WIF",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","WIF"
+"","WLD",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","WLD"
+"","WLFI",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","WLFI"
+"","XAI",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","XAI"
+"","XLM",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","XLM"
+"","XMR",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","XMR"
+"","XPL",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","XPL"
+"","XRP",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","XRP"
+"","XTEN",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","XTEN"
+"","YGG",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","YGG"
+"","YZY",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","YZY"
+"","ZEC",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ZEC"
+"","ZEN",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ZEN"
+"","ZEREBRO",,,,,TRUE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ZEREBRO"
+"","ZETA",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ZETA"
+"","ZK",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ZK"
+"","ZORA",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ZORA"
+"","ZRO",,,,,FALSE,"mapping: MANUAL: no source (the core exchange lists crypto perpetuals only; no class field in allPerpMetas)","crypto","ZRO"
+"abcd","abcd:USA500",,,,,TRUE,,"unclassified",
+"cash","cash:AMZN",,,,,TRUE,,"unclassified",
+"cash","cash:BTC",,,,,TRUE,,"unclassified",
+"cash","cash:CAR",,,,,TRUE,,"unclassified",
+"cash","cash:ETH",,,,,TRUE,,"unclassified",
+"cash","cash:EWY",,,,,TRUE,,"unclassified",
+"cash","cash:GOLD",,,,,TRUE,,"unclassified",
+"cash","cash:GOOGL",,,,,TRUE,,"unclassified",
+"cash","cash:HOOD",,,,,TRUE,,"unclassified",
+"cash","cash:INTC",,,,,TRUE,,"unclassified",
+"cash","cash:KWEB",,,,,TRUE,,"unclassified",
+"cash","cash:META",,,,,TRUE,,"unclassified",
+"cash","cash:MSFT",,,,,TRUE,,"unclassified",
+"cash","cash:NVDA",,,,,TRUE,,"unclassified",
+"cash","cash:SILVER",,,,,TRUE,,"unclassified",
+"cash","cash:TSLA",,,,,TRUE,,"unclassified",
+"cash","cash:USA500",,,,,TRUE,,"unclassified",
+"cash","cash:WTI",,,,,TRUE,,"unclassified",
+"flx","flx:BTC",,,,,TRUE,,"unclassified",
+"flx","flx:COIN",,,,,TRUE,,"unclassified",
+"flx","flx:COPPER",,,,,TRUE,,"unclassified",
+"flx","flx:CRCL",,,,,TRUE,,"unclassified",
+"flx","flx:GAS",,,,,TRUE,,"unclassified",
+"flx","flx:GOLD",,,,,TRUE,,"unclassified",
+"flx","flx:NVDA",,,,,TRUE,,"unclassified",
+"flx","flx:OIL",,,,,TRUE,,"unclassified",
+"flx","flx:PALLADIUM",,,,,TRUE,,"unclassified",
+"flx","flx:PLATINUM",,,,,TRUE,,"unclassified",
+"flx","flx:SILVER",,,,,TRUE,,"unclassified",
+"flx","flx:TSLA",,,,,TRUE,,"unclassified",
+"flx","flx:USA100",,,,,TRUE,,"unclassified",
+"flx","flx:USA500",,,,,TRUE,,"unclassified",
+"flx","flx:USDE",,,,,TRUE,,"unclassified",
+"flx","flx:XMR",,,,,TRUE,,"unclassified",
+"hyna","hyna:1000PEPE",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","1000PEPE"
+"hyna","hyna:ADA",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","ADA"
+"hyna","hyna:BASED",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","BASED"
+"hyna","hyna:BCH",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","BCH"
+"hyna","hyna:BNB",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","BNB"
+"hyna","hyna:BTC",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","BTC"
+"hyna","hyna:DOGE",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","DOGE"
+"hyna","hyna:ENA",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","ENA"
+"hyna","hyna:ETH",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","ETH"
+"hyna","hyna:FARTCOIN",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","FARTCOIN"
+"hyna","hyna:GOLD",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","GOLD"
+"hyna","hyna:HYPE",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","HYPE"
+"hyna","hyna:IP",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","IP"
+"hyna","hyna:LIGHTER",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","LIGHTER"
+"hyna","hyna:LINK",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","LINK"
+"hyna","hyna:LIT",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","LIT"
+"hyna","hyna:LTC",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","LTC"
+"hyna","hyna:PUMP",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","PUMP"
+"hyna","hyna:SILVER",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","SILVER"
+"hyna","hyna:SOL",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","SOL"
+"hyna","hyna:SUI",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","SUI"
+"hyna","hyna:XMR",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","XMR"
+"hyna","hyna:XPL",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","XPL"
+"hyna","hyna:XRP",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","XRP"
+"hyna","hyna:ZEC",,,,,TRUE,"mapping: MANUAL: no source (HyENA lists crypto tickers such as ADA and BCH; no class field in allPerpMetas or perpDexs)","crypto","ZEC"
+"io","io:AAPL",,,,,FALSE,"annotation: stocks","equity",
+"io","io:AMD",,,,,FALSE,,"unclassified",
+"io","io:ANTH",,,,,FALSE,"annotation: stocks","equity",
+"io","io:CRCL",,,,,FALSE,"annotation: stocks","equity",
+"io","io:DRAM",,,,,FALSE,"annotation: stocks","equity",
+"io","io:EWY",,,,,FALSE,,"unclassified",
+"io","io:GOLD",,,,,TRUE,,"unclassified",
+"io","io:GOOGL",,,,,FALSE,"annotation: stocks","equity",
+"io","io:GPRO",,,,,FALSE,"annotation: stocks","equity",
+"io","io:H100",,,,,TRUE,,"unclassified",
+"io","io:INTC",,,,,FALSE,"annotation: stocks","equity",
+"io","io:IONQ",,,,,FALSE,"annotation: stocks","equity",
+"io","io:LMT",,,,,TRUE,,"unclassified",
+"io","io:META",,,,,FALSE,"annotation: stocks","equity",
+"io","io:MOONSHOT",,,,,TRUE,,"unclassified",
+"io","io:MSFT",,,,,FALSE,,"unclassified",
+"io","io:MU",,,,,FALSE,"annotation: stocks","equity",
+"io","io:NBIS",,,,,FALSE,"annotation: stocks","equity",
+"io","io:NVDA",,,,,FALSE,"annotation: stocks","equity",
+"io","io:NVDL",,,,,FALSE,"annotation: stocks","equity",
+"io","io:OAI",,,,,FALSE,"annotation: preipo","pre_ipo",
+"io","io:PRL",,,,,FALSE,"annotation: crypto","crypto","PRL"
+"io","io:RBLX",,,,,TRUE,,"unclassified",
+"io","io:SBE",,,,,TRUE,,"unclassified",
+"io","io:SKHX",,,,,FALSE,"annotation: stocks","equity",
+"io","io:SNDK",,,,,FALSE,"annotation: stocks","equity",
+"io","io:SOXL",,,,,FALSE,,"unclassified",
+"io","io:SOXS",,,,,FALSE,,"unclassified",
+"io","io:TCNT",,,,,FALSE,"annotation: stocks","equity",
+"io","io:TSLA",,,,,TRUE,,"unclassified",
+"io","io:U",,,,,FALSE,"annotation: stocks","equity",
+"io","io:XIAOMI",,,,,FALSE,"annotation: stocks","equity",
+"km","km:AAPL",,,,,TRUE,,"unclassified",
+"km","km:BABA",,,,,TRUE,,"unclassified",
+"km","km:BMNR",,,,,TRUE,,"unclassified",
+"km","km:EUR",,,,,TRUE,,"unclassified",
+"km","km:GLDMINE",,,,,TRUE,,"unclassified",
+"km","km:GOLD",,,,,TRUE,,"unclassified",
+"km","km:GOOGL",,,,,TRUE,,"unclassified",
+"km","km:JPN225",,,,,TRUE,,"unclassified",
+"km","km:MU",,,,,TRUE,,"unclassified",
+"km","km:NVDA",,,,,TRUE,,"unclassified",
+"km","km:PLTR",,,,,TRUE,,"unclassified",
+"km","km:RTX",,,,,TRUE,,"unclassified",
+"km","km:SEMI",,,,,TRUE,,"unclassified",
+"km","km:SILVER",,,,,TRUE,,"unclassified",
+"km","km:SMALL2000",,,,,TRUE,,"unclassified",
+"km","km:TENCENT",,,,,TRUE,,"unclassified",
+"km","km:TSLA",,,,,TRUE,,"unclassified",
+"km","km:US500",,,,,TRUE,,"unclassified",
+"km","km:USBOND",,,,,TRUE,,"unclassified",
+"km","km:USENERGY",,,,,TRUE,,"unclassified",
+"km","km:USOIL",,,,,TRUE,,"unclassified",
+"km","km:USTECH",,,,,TRUE,,"unclassified",
+"km","km:XIAOMI",,,,,TRUE,,"unclassified",
+"mkts","mkts:AAPL",,,,,TRUE,,"unclassified",
+"mkts","mkts:BABA",,,,,TRUE,,"unclassified",
+"mkts","mkts:BMNR",,,,,TRUE,,"unclassified",
+"mkts","mkts:BVIV",,,,,FALSE,,"unclassified",
+"mkts","mkts:EUR",,,,,TRUE,,"unclassified",
+"mkts","mkts:GLDMINE",,,,,TRUE,,"unclassified",
+"mkts","mkts:GOLD",,,,,TRUE,,"unclassified",
+"mkts","mkts:GOOGL",,,,,TRUE,,"unclassified",
+"mkts","mkts:JPN225",,,,,TRUE,,"unclassified",
+"mkts","mkts:MU",,,,,TRUE,,"unclassified",
+"mkts","mkts:NVDA",,,,,TRUE,,"unclassified",
+"mkts","mkts:PLTR",,,,,TRUE,,"unclassified",
+"mkts","mkts:RTX",,,,,TRUE,,"unclassified",
+"mkts","mkts:SEMI",,,,,TRUE,,"unclassified",
+"mkts","mkts:SILVER",,,,,TRUE,,"unclassified",
+"mkts","mkts:SMALL2000",,,,,TRUE,,"unclassified",
+"mkts","mkts:TENCENT",,,,,TRUE,,"unclassified",
+"mkts","mkts:TSLA",,,,,TRUE,,"unclassified",
+"mkts","mkts:US500",,,,,TRUE,,"unclassified",
+"mkts","mkts:USBOND",,,,,TRUE,,"unclassified",
+"mkts","mkts:USENERGY",,,,,TRUE,,"unclassified",
+"mkts","mkts:USOIL",,,,,TRUE,,"unclassified",
+"mkts","mkts:USTECH",,,,,TRUE,,"unclassified",
+"mkts","mkts:XIAOMI",,,,,TRUE,,"unclassified",
+"para","para:10Y",,,,,FALSE,"annotation: rates","rates",
+"para","para:2Y",,,,,FALSE,"annotation: rates","rates",
+"para","para:30Y",,,,,FALSE,"annotation: rates","rates",
+"para","para:AAOI",,,,,FALSE,"annotation: stock","equity",
+"para","para:ANSEM",,,,,TRUE,,"unclassified",
+"para","para:ANTH",,,,,FALSE,"annotation: stocks","equity",
+"para","para:AVGO",,,,,FALSE,"annotation: stocks","equity",
+"para","para:BTCD",,,,,FALSE,"annotation: crypto","crypto","BTCD"
+"para","para:CAMBRICON",,,,,TRUE,,"unclassified",
+"para","para:CIEN",,,,,FALSE,"annotation: stocks","equity",
+"para","para:CIFR",,,,,FALSE,"annotation: stocks","equity",
+"para","para:COHR",,,,,FALSE,"annotation: stocks","equity",
+"para","para:CRDO",,,,,FALSE,"annotation: stocks","equity",
+"para","para:CRWD",,,,,FALSE,"annotation: stocks","equity",
+"para","para:DRV",,,,,FALSE,"annotation: crypto","crypto","DRV"
+"para","para:GDX",,,,,FALSE,"annotation: stocks","equity",
+"para","para:GLW",,,,,FALSE,"annotation: stocks","equity",
+"para","para:H100",,,,,TRUE,,"unclassified",
+"para","para:HYPE2",,,,,FALSE,"annotation: crypto","crypto","HYPE2"
+"para","para:IGV",,,,,FALSE,"annotation: stocks","equity",
+"para","para:INNOLIGHT",,,,,TRUE,,"unclassified",
+"para","para:IREN",,,,,FALSE,"annotation: stocks","equity",
+"para","para:LRCX",,,,,FALSE,"annotation: stocks","equity",
+"para","para:MELI",,,,,FALSE,"annotation: stocks","equity",
+"para","para:NAVER",,,,,TRUE,,"unclassified",
+"para","para:NET",,,,,FALSE,"annotation: stocks","equity",
+"para","para:OTHERS",,,,,FALSE,"annotation: crypto","crypto","OTHERS"
+"para","para:PAPER",,,,,TRUE,,"unclassified",
+"para","para:RDDT",,,,,FALSE,"annotation: stocks","equity",
+"para","para:SMCI",,,,,FALSE,"annotation: stocks","equity",
+"para","para:SMH",,,,,FALSE,"annotation: stocks","equity",
+"para","para:SOFI",,,,,FALSE,"annotation: stocks","equity",
+"para","para:STX",,,,,FALSE,"annotation: stocks","equity",
+"para","para:TENCENT",,,,,TRUE,,"unclassified",
+"para","para:TER",,,,,FALSE,"annotation: stocks","equity",
+"para","para:TOTAL2",,,,,FALSE,"annotation: crypto","crypto","TOTAL2"
+"para","para:TREAD",,,,,FALSE,"annotation: crypto","crypto","TREAD"
+"para","para:TTWO",,,,,FALSE,"annotation: stocks","equity",
+"para","para:UNITREE",,,,,FALSE,"annotation: stocks","equity",
+"para","para:VAR",,,,,FALSE,"annotation: crypto","crypto","VAR"
+"para","para:VST",,,,,FALSE,"annotation: stocks","equity",
+"vntl","vntl:ANTHROPIC",,,,,TRUE,,"unclassified",
+"vntl","vntl:BIOTECH",,,,,TRUE,,"unclassified",
+"vntl","vntl:DEFENSE",,,,,TRUE,,"unclassified",
+"vntl","vntl:ENERGY",,,,,TRUE,,"unclassified",
+"vntl","vntl:GOLDJM",,,,,TRUE,,"unclassified",
+"vntl","vntl:INFOTECH",,,,,TRUE,,"unclassified",
+"vntl","vntl:MAG7",,,,,TRUE,,"unclassified",
+"vntl","vntl:NUCLEAR",,,,,TRUE,,"unclassified",
+"vntl","vntl:OPENAI",,,,,TRUE,,"unclassified",
+"vntl","vntl:ROBOT",,,,,TRUE,,"unclassified",
+"vntl","vntl:SEMIS",,,,,TRUE,,"unclassified",
+"vntl","vntl:SILVERJM",,,,,TRUE,,"unclassified",
+"vntl","vntl:SOY",,,,,TRUE,,"unclassified",
+"vntl","vntl:SPACEX",,,,,TRUE,,"unclassified",
+"vntl","vntl:WHEAT",,,,,TRUE,,"unclassified",
+"xyz","xyz:AAOI","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Applied Optoelectronics, Inc. common stock (Nasdaq: AAOI)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Applied Optoelectronics, Inc. common stock (Nasdaq: AAOI)"
+"xyz","xyz:AAPL","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Apple Inc. common stock (Nasdaq: AAPL)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Apple Inc. common stock (Nasdaq: AAPL)"
+"xyz","xyz:ACN",,,,,FALSE,,"unclassified",
+"xyz","xyz:ADVANTEST",,,,,TRUE,,"unclassified",
+"xyz","xyz:ALUMINIUM",,,,,TRUE,,"unclassified",
+"xyz","xyz:AMAT","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Applied Materials, Inc. common stock (Nasdaq: AMAT)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Applied Materials, Inc. common stock (Nasdaq: AMAT)"
+"xyz","xyz:AMD","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Advanced Micro Devices, Inc. common stock (Nasdaq: AMD)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Advanced Micro Devices, Inc. common stock (Nasdaq: AMD)"
+"xyz","xyz:AMEC",,,,,TRUE,,"unclassified",
+"xyz","xyz:AMZN","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Amazon.com, Inc. common stock (Nasdaq: AMZN)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Amazon.com, Inc. common stock (Nasdaq: AMZN)"
+"xyz","xyz:ANT","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Anthropic, PBC Class A common stock (Nasdaq: ANT)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Anthropic, PBC Class A common stock (Nasdaq: ANT)"
+"xyz","xyz:APP",,,,,FALSE,,"unclassified",
+"xyz","xyz:ARM","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Arm Holdings plc ADS (Nasdaq: ARM)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Arm Holdings plc ADS (Nasdaq: ARM)"
+"xyz","xyz:ASML","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","ASML Holding N.V. (Nasdaq: ASML)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","ASML Holding N.V. (Nasdaq: ASML)"
+"xyz","xyz:AVGO","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Broadcom Inc. common stock (Nasdaq: AVGO)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Broadcom Inc. common stock (Nasdaq: AVGO)"
+"xyz","xyz:BABA","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Alibaba Group Holding Limited ADS (NYSE: BABA)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Alibaba Group Holding Limited ADS (NYSE: BABA)"
+"xyz","xyz:BB","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","BlackBerry Limited common stock (NYSE: BB)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","BlackBerry Limited common stock (NYSE: BB)"
+"xyz","xyz:BE","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Bloom Energy Corporation Class A common stock (NYSE: BE)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Bloom Energy Corporation Class A common stock (NYSE: BE)"
+"xyz","xyz:BIRD","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Smartbird, Inc. Class A common stock (Nasdaq: BIRD)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Smartbird, Inc. Class A common stock (Nasdaq: BIRD)"
+"xyz","xyz:BMNR","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","BitMine Immersion Technologies, Inc. common stock (NYSE: BMNR)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","BitMine Immersion Technologies, Inc. common stock (NYSE: BMNR)"
+"xyz","xyz:BOT","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","RoboStrategy, Inc. common stock (Nasdaq: BOT)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","RoboStrategy, Inc. common stock (Nasdaq: BOT)"
+"xyz","xyz:BRENTOIL","commodity",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",,FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","commodity",
+"xyz","xyz:BX","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Blackstone Inc. common stock (NYSE: BX)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Blackstone Inc. common stock (NYSE: BX)"
+"xyz","xyz:CAMBRICON","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Cambricon Technologies Corporation Limited (SSE STAR: 688256)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Cambricon Technologies Corporation Limited (SSE STAR: 688256)"
+"xyz","xyz:CATL",,,,,TRUE,,"unclassified",
+"xyz","xyz:CBRS",,,,,FALSE,"annotation: stocks","equity",
+"xyz","xyz:CL","commodity",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",,FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","commodity",
+"xyz","xyz:COHR",,,,,FALSE,,"unclassified",
+"xyz","xyz:COIN","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Coinbase Global, Inc. Class A common stock (Nasdaq: COIN)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Coinbase Global, Inc. Class A common stock (Nasdaq: COIN)"
+"xyz","xyz:COPPER","commodity",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",,FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","commodity",
+"xyz","xyz:CORN",,,,,TRUE,,"unclassified",
+"xyz","xyz:COST","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Costco Wholesale Corporation common stock (Nasdaq: COST)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Costco Wholesale Corporation common stock (Nasdaq: COST)"
+"xyz","xyz:CRCL","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Circle Internet Group, Inc. Class A common stock (NYSE: CRCL)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Circle Internet Group, Inc. Class A common stock (NYSE: CRCL)"
+"xyz","xyz:CRWD","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","CrowdStrike Holdings, Inc. Class A common stock (Nasdaq: CRWD)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","CrowdStrike Holdings, Inc. Class A common stock (Nasdaq: CRWD)"
+"xyz","xyz:CRWV","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","CoreWeave, Inc. Class A common stock (Nasdaq: CRWV)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","CoreWeave, Inc. Class A common stock (Nasdaq: CRWV)"
+"xyz","xyz:CVX","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Chevron Corporation common stock (NYSE: CVX)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Chevron Corporation common stock (NYSE: CVX)"
+"xyz","xyz:CXMT",,,,,FALSE,"annotation: stocks","equity",
+"xyz","xyz:DEEPSEEK",,,,,TRUE,,"unclassified",
+"xyz","xyz:DELL","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Dell Technologies Inc. Class C common stock (NYSE: DELL)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Dell Technologies Inc. Class C common stock (NYSE: DELL)"
+"xyz","xyz:DKNG","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","DraftKings Inc. Class A common stock (Nasdaq: DKNG)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","DraftKings Inc. Class A common stock (Nasdaq: DKNG)"
+"xyz","xyz:DRAM","etf","DRAM references 1 share of the Roundhill Memory ETF (Cboe BZX: DRAM), quoted in USD. The actively managed fund invests in companies involved in semiconductor memory and storage.","https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Roundhill Memory ETF (Cboe BZX: DRAM)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","other","Roundhill Memory ETF (Cboe BZX: DRAM)"
+"xyz","xyz:DXY",,,,,TRUE,,"unclassified",
+"xyz","xyz:EBAY","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","eBay Inc. common stock (Nasdaq: EBAY)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","eBay Inc. common stock (Nasdaq: EBAY)"
+"xyz","xyz:EUR","fx",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",,FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","fx",
+"xyz","xyz:EWJ","etf","EWJ references 1 share of the iShares MSCI Japan ETF (NYSE Arca: EWJ), quoted in USD. The fund provides exposure to large- and mid-cap Japanese equities; local-currency exposure is embedded in the ETF.","https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","iShares MSCI Japan ETF (NYSE Arca: EWJ)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","other","iShares MSCI Japan ETF (NYSE Arca: EWJ)"
+"xyz","xyz:EWT","etf","EWT references 1 share of the iShares MSCI Taiwan ETF (NYSE Arca: EWT), quoted in USD. The fund provides exposure to large- and mid-cap Taiwanese equities; local-currency exposure is embedded in the ETF.","https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","iShares MSCI Taiwan ETF (NYSE Arca: EWT)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","other","iShares MSCI Taiwan ETF (NYSE Arca: EWT)"
+"xyz","xyz:EWY","etf","EWY references 1 share of the iShares MSCI South Korea ETF (NYSE Arca: EWY), quoted in USD. The fund provides exposure to large- and mid-cap South Korean equities; local-currency exposure is embedded in the ETF.","https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","iShares MSCI South Korea ETF (NYSE Arca: EWY)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","other","iShares MSCI South Korea ETF (NYSE Arca: EWY)"
+"xyz","xyz:EWZ","etf","EWZ references 1 share of the iShares MSCI Brazil ETF (NYSE Arca: EWZ), quoted in USD. The fund provides exposure to large- and mid-cap Brazilian equities; local-currency exposure is embedded in the ETF.","https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","iShares MSCI Brazil ETF (NYSE Arca: EWZ)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","other","iShares MSCI Brazil ETF (NYSE Arca: EWZ)"
+"xyz","xyz:GBP","fx",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",,FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","fx",
+"xyz","xyz:GEV","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","GE Vernova Inc. common stock (NYSE: GEV)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","GE Vernova Inc. common stock (NYSE: GEV)"
+"xyz","xyz:GIGADEV","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","GigaDevice Semiconductor Inc. A-share (SSE: 603986)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","GigaDevice Semiconductor Inc. A-share (SSE: 603986)"
+"xyz","xyz:GLW","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Corning Incorporated common stock (NYSE: GLW)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Corning Incorporated common stock (NYSE: GLW)"
+"xyz","xyz:GME","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","GameStop Corp. Class A common stock (NYSE: GME)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","GameStop Corp. Class A common stock (NYSE: GME)"
+"xyz","xyz:GOLD","commodity",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",,FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","commodity",
+"xyz","xyz:GOOGL","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Alphabet Inc. Class A common stock (Nasdaq: GOOGL)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Alphabet Inc. Class A common stock (Nasdaq: GOOGL)"
+"xyz","xyz:H100",,,,,TRUE,,"unclassified",
+"xyz","xyz:HIMS","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Hims & Hers Health, Inc. Class A common stock (NYSE: HIMS)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Hims & Hers Health, Inc. Class A common stock (NYSE: HIMS)"
+"xyz","xyz:HO","commodity",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",,FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","commodity",
+"xyz","xyz:HOOD","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Robinhood Markets, Inc. Class A common stock (Nasdaq: HOOD)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Robinhood Markets, Inc. Class A common stock (Nasdaq: HOOD)"
+"xyz","xyz:HYUNDAI","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Hyundai Motor Company common share (KRX: 005380)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Hyundai Motor Company common share (KRX: 005380)"
+"xyz","xyz:IBIDEN",,,,,TRUE,,"unclassified",
+"xyz","xyz:IBM","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","International Business Machines Corporation common stock (NYSE: IBM)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","International Business Machines Corporation common stock (NYSE: IBM)"
+"xyz","xyz:IBOV",,,,,TRUE,,"unclassified",
+"xyz","xyz:ICE","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Intercontinental Exchange, Inc. common stock (NYSE: ICE)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Intercontinental Exchange, Inc. common stock (NYSE: ICE)"
+"xyz","xyz:INNOLIGHT",,,,,TRUE,,"unclassified",
+"xyz","xyz:INTC","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Intel Corporation common stock (Nasdaq: INTC)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Intel Corporation common stock (Nasdaq: INTC)"
+"xyz","xyz:IREN","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","IREN Limited ordinary share (Nasdaq: IREN)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","IREN Limited ordinary share (Nasdaq: IREN)"
+"xyz","xyz:JIO",,,,,FALSE,"annotation: stocks","equity",
+"xyz","xyz:JP225","index",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",,FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","equity_index",
+"xyz","xyz:JPY","fx",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",,FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","fx",
+"xyz","xyz:KIOXIA","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Kioxia Holdings Corporation ordinary share (TSE: 285A)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Kioxia Holdings Corporation ordinary share (TSE: 285A)"
+"xyz","xyz:KORU","etf","KORU references 1 share of the Direxion Daily MSCI South Korea Bull 3X ETF (NYSE Arca: KORU), quoted in USD. The fund seeks daily investment results, before fees and expenses, of 300% of the performance of the MSCI Korea 25/50 Index; local-currency exposure is embedded in the ETF.","https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Direxion Daily MSCI South Korea Bull 3X ETF (NYSE Arca: KORU)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","leveraged_etf","Direxion Daily MSCI South Korea Bull 3X ETF (NYSE Arca: KORU)"
+"xyz","xyz:KR200","index",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",,FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","equity_index",
+"xyz","xyz:KRE",,,,,FALSE,,"unclassified",
+"xyz","xyz:KRW",,,,,TRUE,,"unclassified",
+"xyz","xyz:KSTR","etf","KSTR references 1 share of the KraneShares China Technology & Semiconductor STAR 50 Index ETF (NYSE Arca: KSTR), quoted in USD. The fund tracks the STAR 50 Index of the 50 largest companies listed on the Shanghai Stock Exchange STAR Market; local-currency exposure is embedded in the ETF.","https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","KraneShares China Technology & Semiconductor STAR 50 Index ETF (NYSE Arca: KSTR)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","other","KraneShares China Technology & Semiconductor STAR 50 Index ETF (NYSE Arca: KSTR)"
+"xyz","xyz:LITE","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Lumentum Holdings Inc. common stock (Nasdaq: LITE)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Lumentum Holdings Inc. common stock (Nasdaq: LITE)"
+"xyz","xyz:LLY","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Eli Lilly and Company common stock (NYSE: LLY)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Eli Lilly and Company common stock (NYSE: LLY)"
+"xyz","xyz:LRCX","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Lam Research Corporation common stock (Nasdaq: LRCX)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Lam Research Corporation common stock (Nasdaq: LRCX)"
+"xyz","xyz:LYTE","etf","LYTE references 1 share of the Roundhill Photonics & Optics ETF (Cboe BZX: LYTE), quoted in USD. The actively managed fund invests in companies involved in photonics and optics, including optical interconnects, lasers, and photonic chips.","https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Roundhill Photonics & Optics ETF (Cboe BZX: LYTE)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","other","Roundhill Photonics & Optics ETF (Cboe BZX: LYTE)"
+"xyz","xyz:MAGS","etf","MAGS references 1 share of the Roundhill Magnificent Seven ETF (Cboe BZX: MAGS), quoted in USD. The fund offers approximately equal-weight exposure to Alphabet, Amazon, Apple, Meta, Microsoft, NVIDIA, and Tesla.","https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Roundhill Magnificent Seven ETF (Cboe BZX: MAGS)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","other","Roundhill Magnificent Seven ETF (Cboe BZX: MAGS)"
+"xyz","xyz:MELI",,,,,TRUE,,"unclassified",
+"xyz","xyz:META","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Meta Platforms, Inc. Class A common stock (Nasdaq: META)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Meta Platforms, Inc. Class A common stock (Nasdaq: META)"
+"xyz","xyz:MINIMAX","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","MiniMax Group Inc. Class A ordinary share (HKEX: 0100)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","MiniMax Group Inc. Class A ordinary share (HKEX: 0100)"
+"xyz","xyz:MRNA","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Moderna, Inc. common stock (Nasdaq: MRNA)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Moderna, Inc. common stock (Nasdaq: MRNA)"
+"xyz","xyz:MRVL","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Marvell Technology, Inc. common stock (Nasdaq: MRVL)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Marvell Technology, Inc. common stock (Nasdaq: MRVL)"
+"xyz","xyz:MSFT","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Microsoft Corporation common stock (Nasdaq: MSFT)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Microsoft Corporation common stock (Nasdaq: MSFT)"
+"xyz","xyz:MSTR","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Strategy Inc Class A common stock (Nasdaq: MSTR)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Strategy Inc Class A common stock (Nasdaq: MSTR)"
+"xyz","xyz:MU","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Micron Technology, Inc. common stock (Nasdaq: MU)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Micron Technology, Inc. common stock (Nasdaq: MU)"
+"xyz","xyz:MUU","etf","MUU references 1 share of the Direxion Daily MU Bull 2X ETF (Nasdaq: MUU), quoted in USD. The fund seeks 200% of the daily performance of Micron Technology, Inc. common stock (Nasdaq: MU), before fees and expenses.","https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Direxion Daily MU Bull 2X ETF (Nasdaq: MUU)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","leveraged_etf","Direxion Daily MU Bull 2X ETF (Nasdaq: MUU)"
+"xyz","xyz:NATGAS","commodity",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",,FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","commodity",
+"xyz","xyz:NBIS","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Nebius Group N.V. Class A ordinary share (Nasdaq: NBIS)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Nebius Group N.V. Class A ordinary share (Nasdaq: NBIS)"
+"xyz","xyz:NCLD","etf","NCLD references 1 share of the Roundhill Neocloud ETF (Nasdaq: NCLD), quoted in USD. The actively managed fund invests in neocloud companies, including GPU-as-a-Service platforms and data centers built for AI and high-performance computing.","https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Roundhill Neocloud ETF (Nasdaq: NCLD)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","other","Roundhill Neocloud ETF (Nasdaq: NCLD)"
+"xyz","xyz:NET","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Cloudflare, Inc. Class A common stock (NYSE: NET)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Cloudflare, Inc. Class A common stock (NYSE: NET)"
+"xyz","xyz:NFLX","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Netflix, Inc. common stock (Nasdaq: NFLX)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Netflix, Inc. common stock (Nasdaq: NFLX)"
+"xyz","xyz:NIFTY","index",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",,FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","equity_index",
+"xyz","xyz:NOK","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Nokia Corporation ADS (NYSE: NOK)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Nokia Corporation ADS (NYSE: NOK)"
+"xyz","xyz:NOW","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","ServiceNow, Inc. common stock (NYSE: NOW)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","ServiceNow, Inc. common stock (NYSE: NOW)"
+"xyz","xyz:NU",,,,,TRUE,,"unclassified",
+"xyz","xyz:NVDA","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","NVIDIA Corporation common stock (Nasdaq: NVDA)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","NVIDIA Corporation common stock (Nasdaq: NVDA)"
+"xyz","xyz:OPENAI",,,,,TRUE,,"unclassified",
+"xyz","xyz:ORCL","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Oracle Corporation common stock (NYSE: ORCL)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Oracle Corporation common stock (NYSE: ORCL)"
+"xyz","xyz:OURA",,,,,TRUE,,"unclassified",
+"xyz","xyz:PALLADIUM","commodity",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",,FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","commodity",
+"xyz","xyz:PANW","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Palo Alto Networks, Inc. common stock (Nasdaq: PANW)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Palo Alto Networks, Inc. common stock (Nasdaq: PANW)"
+"xyz","xyz:PLATINUM","commodity",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",,FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","commodity",
+"xyz","xyz:PLTR","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Palantir Technologies Inc. Class A common stock (Nasdaq: PLTR)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Palantir Technologies Inc. Class A common stock (Nasdaq: PLTR)"
+"xyz","xyz:PURRDAT","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Hyperliquid Strategies Inc. common stock (Nasdaq: PURR)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Hyperliquid Strategies Inc. common stock (Nasdaq: PURR)"
+"xyz","xyz:QCOM","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","QUALCOMM Incorporated common stock (Nasdaq: QCOM)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","QUALCOMM Incorporated common stock (Nasdaq: QCOM)"
+"xyz","xyz:QNT","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Quantinuum Inc. Class A common stock (Nasdaq: QNT)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Quantinuum Inc. Class A common stock (Nasdaq: QNT)"
+"xyz","xyz:RBLX",,,,,FALSE,,"unclassified",
+"xyz","xyz:RDDT","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Reddit, Inc. Class A common stock (NYSE: RDDT)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Reddit, Inc. Class A common stock (NYSE: RDDT)"
+"xyz","xyz:RELIANCE","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Reliance Industries Limited (NSE: RELIANCE)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Reliance Industries Limited (NSE: RELIANCE)"
+"xyz","xyz:RIVN","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Rivian Automotive, Inc. Class A common stock (Nasdaq: RIVN)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Rivian Automotive, Inc. Class A common stock (Nasdaq: RIVN)"
+"xyz","xyz:RKLB","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Rocket Lab Corporation common stock (Nasdaq: RKLB)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Rocket Lab Corporation common stock (Nasdaq: RKLB)"
+"xyz","xyz:SHAZ","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","SharonAI Holdings Inc. Class A common stock (Nasdaq: SHAZ)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","SharonAI Holdings Inc. Class A common stock (Nasdaq: SHAZ)"
+"xyz","xyz:SHEIN",,,,,FALSE,"annotation: stocks","equity",
+"xyz","xyz:SILVER","commodity",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",,FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","commodity",
+"xyz","xyz:SKHX","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","SK hynix Inc. common share (KRX: 000660)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","SK hynix Inc. common share (KRX: 000660)"
+"xyz","xyz:SKHY",,,,,FALSE,"annotation: stocks","equity",
+"xyz","xyz:SMCI",,,,,FALSE,,"unclassified",
+"xyz","xyz:SMH","etf","SMH references 1 share of the VanEck Semiconductor ETF (Nasdaq: SMH), quoted in USD. The fund tracks U.S.-listed companies involved in semiconductor production and equipment.","https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","VanEck Semiconductor ETF (Nasdaq: SMH)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","other","VanEck Semiconductor ETF (Nasdaq: SMH)"
+"xyz","xyz:SMSN","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Samsung Electronics Co., Ltd. common share (KRX: 005930)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Samsung Electronics Co., Ltd. common share (KRX: 005930)"
+"xyz","xyz:SNAP",,,,,TRUE,,"unclassified",
+"xyz","xyz:SNDK","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Sandisk Corporation common stock (Nasdaq: SNDK)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Sandisk Corporation common stock (Nasdaq: SNDK)"
+"xyz","xyz:SNOW",,,,,FALSE,,"unclassified",
+"xyz","xyz:SNXX","etf","SNXX references 1 share of the Tradr 2X Long SNDK Daily ETF (Cboe BZX: SNXX), quoted in USD. The fund seeks daily investment results, before fees and expenses, of 200% of the daily performance of Sandisk Corporation common stock (Nasdaq: SNDK); it does not seek that objective over periods longer than one trading day.","https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Tradr 2X Long SNDK Daily ETF (Cboe BZX: SNXX)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","leveraged_etf","Tradr 2X Long SNDK Daily ETF (Cboe BZX: SNXX)"
+"xyz","xyz:SOFTBANK","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","SoftBank Group Corp. ordinary share (TSE: 9984)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","SoftBank Group Corp. ordinary share (TSE: 9984)"
+"xyz","xyz:SOXL","etf","SOXL references 1 share of the Direxion Daily Semiconductor Bull 3X Shares (NYSE Arca: SOXL), quoted in USD. The fund seeks daily investment results of 300% of the daily performance of the ICE Semiconductor Index, an index of the 30 largest U.S.-listed semiconductor companies; leverage resets daily.","https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Direxion Daily Semiconductor Bull 3X Shares (NYSE Arca: SOXL)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","leveraged_etf","Direxion Daily Semiconductor Bull 3X Shares (NYSE Arca: SOXL)"
+"xyz","xyz:SOXS","etf","SOXS references 1 share of the Direxion Daily Semiconductor Bear 3X ETF (NYSE Arca: SOXS), quoted in USD. The fund seeks daily investment results, before fees and expenses, of 300% of the inverse (or opposite) of the daily performance of the NYSE Semiconductor Index.","https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Direxion Daily Semiconductor Bear 3X ETF (NYSE Arca: SOXS)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","leveraged_etf","Direxion Daily Semiconductor Bear 3X ETF (NYSE Arca: SOXS)"
+"xyz","xyz:SP500","index",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",,FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","equity_index",
+"xyz","xyz:SPCX",,,,,FALSE,"annotation: stocks","equity",
+"xyz","xyz:STRC","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Strategy Inc's Variable Rate Series A Perpetual Stretch Preferred Stock (Nasdaq: STRC)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Strategy Inc's Variable Rate Series A Perpetual Stretch Preferred Stock (Nasdaq: STRC)"
+"xyz","xyz:STX",,,,,FALSE,,"unclassified",
+"xyz","xyz:TENCENT",,,,,TRUE,,"unclassified",
+"xyz","xyz:TLT","etf","TLT references 1 share of the iShares 20+ Year Treasury Bond ETF (Nasdaq: TLT), quoted in USD. The fund tracks the ICE U.S. Treasury 20+ Year Bond Index, an index of U.S. Treasury bonds with remaining maturities greater than 20 years.","https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","iShares 20+ Year Treasury Bond ETF (Nasdaq: TLT)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","other","iShares 20+ Year Treasury Bond ETF (Nasdaq: TLT)"
+"xyz","xyz:TQQQ","etf","TQQQ references 1 share of ProShares UltraPro QQQ (Nasdaq: TQQQ), quoted in USD. The fund seeks 3x the daily return of the Nasdaq-100 Index, before fees and expenses.","https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","ProShares UltraPro QQQ (Nasdaq: TQQQ)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","leveraged_etf","ProShares UltraPro QQQ (Nasdaq: TQQQ)"
+"xyz","xyz:TSLA","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Tesla, Inc. common stock (Nasdaq: TSLA)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Tesla, Inc. common stock (Nasdaq: TSLA)"
+"xyz","xyz:TSM","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Taiwan Semiconductor Manufacturing Company Limited ADS (NYSE: TSM)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Taiwan Semiconductor Manufacturing Company Limited ADS (NYSE: TSM)"
+"xyz","xyz:TTF",,,,,TRUE,,"unclassified",
+"xyz","xyz:TTWO","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Take-Two Interactive Software, Inc. common stock (Nasdaq: TTWO)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Take-Two Interactive Software, Inc. common stock (Nasdaq: TTWO)"
+"xyz","xyz:TWST","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Twist Bioscience Corporation common stock (Nasdaq: TWST)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Twist Bioscience Corporation common stock (Nasdaq: TWST)"
+"xyz","xyz:U",,,,,TRUE,,"unclassified",
+"xyz","xyz:UMC","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","ADS of United Microelectronics Corporation (NYSE: UMC)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","ADS of United Microelectronics Corporation (NYSE: UMC)"
+"xyz","xyz:UNITREE",,,,,FALSE,"annotation: stocks","equity",
+"xyz","xyz:URANIUM",,,,,TRUE,,"unclassified",
+"xyz","xyz:URNM","etf","URNM references 1 share of the Sprott Uranium Miners ETF (NYSE Arca: URNM), quoted in USD. The fund holds uranium-mining equities and physical uranium exposure.","https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Sprott Uranium Miners ETF (NYSE Arca: URNM)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","other","Sprott Uranium Miners ETF (NYSE Arca: URNM)"
+"xyz","xyz:USAR","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","USA Rare Earth, Inc. Class A common stock (Nasdaq: USAR)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","USA Rare Earth, Inc. Class A common stock (Nasdaq: USAR)"
+"xyz","xyz:VIX",,,,,TRUE,,"unclassified",
+"xyz","xyz:VOL",,,,,TRUE,,"unclassified",
+"xyz","xyz:WDC","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Western Digital Corporation common stock (Nasdaq: WDC)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Western Digital Corporation common stock (Nasdaq: WDC)"
+"xyz","xyz:WHEAT",,,,,TRUE,,"unclassified",
+"xyz","xyz:WULF","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","TeraWulf Inc. common stock (Nasdaq: WULF)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","TeraWulf Inc. common stock (Nasdaq: WULF)"
+"xyz","xyz:XBI","etf","XBI references 1 share of the State Street SPDR S&P Biotech ETF (NYSE Arca: XBI), quoted in USD. The fund tracks the S&P Biotechnology Select Industry Index, a modified equal-weighted index of U.S.-listed biotechnology companies.","https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","State Street SPDR S&P Biotech ETF (NYSE Arca: XBI)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","other","State Street SPDR S&P Biotech ETF (NYSE Arca: XBI)"
+"xyz","xyz:XLE","etf","XLE references 1 share of the State Street Energy Select Sector SPDR ETF (NYSE Arca: XLE), quoted in USD. The fund tracks large U.S. energy companies in the Energy Select Sector Index.","https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","State Street Energy Select Sector SPDR ETF (NYSE Arca: XLE)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","other","State Street Energy Select Sector SPDR ETF (NYSE Arca: XLE)"
+"xyz","xyz:XYZ100","index",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index",,FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","equity_index",
+"xyz","xyz:YMTC",,,,,TRUE,,"unclassified",
+"xyz","xyz:ZHIPU","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Knowledge Atlas Technology Joint Stock Company Limited (HKEX: 2513)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Knowledge Atlas Technology Joint Stock Company Limited (HKEX: 2513)"
+"xyz","xyz:ZM","stock",,"https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","Zoom Communications, Inc. Class A common stock (Nasdaq: ZM)",FALSE,"page: https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index","stock","Zoom Communications, Inc. Class A common stock (Nasdaq: ZM)"
