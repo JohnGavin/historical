@@ -153,3 +153,46 @@ test_that("the check script: 0 all PASS (a re-basing noted), 1 held, 3 missing o
   expect_identical(ccr_main(c(paste0("--report=", p$report), "--run-id=100"), out = out), 1L)
   expect_true(any(grepl("^::error::FAIL: 1 series held \\(GC=F\\)", lines)))
 })
+
+.ccr_report <- function(rows) {
+  d <- data.frame(run_started_at = "2026-12-24T00:00:00Z", run_id = "7", dataset = "commodities",
+                  rel_tolerance = "0.01", stringsAsFactors = FALSE)
+  d <- d[rep(1L, nrow(rows)), , drop = FALSE]
+  d <- cbind(d, rows)
+  for (nm in setdiff(FM_REPORT_COLS, names(d))) d[[nm]] <- NA_character_
+  path <- tempfile(fileext = ".csv")
+  utils::write.csv(d[FM_REPORT_COLS], path, row.names = FALSE, na = "")
+  path
+}
+
+test_that("the FAIL hint is per series: accept_revision only for a revised hold", {
+  p <- .ccr_report(data.frame(
+    series_id = c("REV", "COL", "BAD"), source = "yahoo",
+    rule = c("E", "B", "invalid"), verdict = "FAIL",
+    label = c("revised", "collapse", "invalid value"), accept = "FALSE",
+    stringsAsFactors = FALSE))
+  lines <- character()
+  out <- function(...) lines <<- c(lines, paste0(...))
+  expect_identical(ccr_main(paste0("--report=", p), out = out), 1L)
+  msg <- grep("^::error::FAIL", lines, value = TRUE)
+  expect_match(msg, "REV: held as revised.*accept_revision=<series id>")
+  expect_match(msg, "COL \\(collapse\\), BAD \\(invalid value\\): this hold cannot be accepted")
+  expect_false(grepl("COL[^.]*accept_revision", msg))
+  expect_equal(lengths(regmatches(msg, gregexpr("accept_revision", msg))), 1L)
+})
+
+test_that("the re-based notice states how many stored dates the reply lacked", {
+  for (n in c(0L, 3L)) {
+    p <- .ccr_report(data.frame(
+      series_id = "PDBC", source = "yahoo", rule = "D", verdict = "PASS", label = "re-based",
+      accept = "FALSE", ratio = "0.75", break_date = "2026-01-02",
+      rows_not_returned = as.character(n), stringsAsFactors = FALSE))
+    lines <- character()
+    out <- function(...) lines <<- c(lines, paste0(...))
+    expect_identical(ccr_main(paste0("--report=", p), out = out), 0L)
+    note <- grep("^::notice::", lines, value = TRUE)
+    expect_match(note, "replaced from the vendor's reply", fixed = FALSE)
+    expect_match(note, sprintf("%d stored date\\(s\\) the reply lacks were kept", n))
+    expect_false(grepl("replaced whole", note))
+  }
+})

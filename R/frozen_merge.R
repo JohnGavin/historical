@@ -356,7 +356,8 @@ fm_refresh_check <- function(report_path, rel_tol = NULL, run_id = NULL) {
          rebased = d$series_id[d$rule == "D" & d$verdict == "PASS"],
          failed = d$series_id[d$verdict == "FAIL"],
          series = d[c("series_id", "source", "rule", "verdict", "label", "accept",
-                      "first_revised_date", "last_revised_date", "ratio", "break_date")])
+                      "first_revised_date", "last_revised_date", "ratio", "break_date",
+                      "rows_not_returned")])
   }
   if (!file.exists(report_path)) {
     return(res("INDETERMINATE", sprintf("the refresh report %s does not exist", report_path)))

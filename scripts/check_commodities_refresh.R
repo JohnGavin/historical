@@ -37,6 +37,30 @@ source(file.path(.ccr_root(), "R", "frozen_merge.R"))
   "[--report=PATH] [--run-id=ID] [--tolerance=PATH]"
 )
 
+# What the operator can do about each held series, by the rule that held it. Only a
+# series held by rule E (label "revised") can be accepted; the merge refuses the accept
+# for a collapse or an invalid value, which clear when the vendor's reply is valid again.
+ccr_hold_hint <- function(series) {
+  held <- series[series$verdict == "FAIL", , drop = FALSE]
+  revised <- held$series_id[held$label == "revised"]
+  stuck <- held$series_id[held$label != "revised"]
+  parts <- character()
+  if (length(revised) > 0L) {
+    parts <- c(parts, sprintf(paste0(
+      "%s: held as revised, and stays held each week until its revision is accepted: dispatch ",
+      "this workflow with source=commodities and accept_revision=<series id>"),
+      paste(revised, collapse = ", ")))
+  }
+  if (length(stuck) > 0L) {
+    why <- paste0(stuck, " (", held$label[match(stuck, held$series_id)], ")")
+    parts <- c(parts, sprintf(paste0(
+      "%s: this hold cannot be accepted and clears only when the vendor's reply is valid again"),
+      paste(why, collapse = ", ")))
+  }
+  if (length(parts) == 0L) return("No series is held; the reason is above.")
+  paste0(paste(parts, collapse = ". "), ".")
+}
+
 ccr_main <- function(args = commandArgs(trailingOnly = TRUE), out = function(...) cat(..., "\n", sep = "")) {
   opts <- list(report = file.path(.ccr_root(), "data", "raw", "commodities_refresh.csv"),
                `run-id` = NULL, tolerance = NULL)
@@ -67,15 +91,15 @@ ccr_main <- function(args = commandArgs(trailingOnly = TRUE), out = function(...
   }
   for (id in chk$rebased) {
     i <- which(chk$series$series_id == id & chk$series$rule == "D")[1]
-    out(sprintf("::notice::%s was re-based by the vendor and replaced whole (ratio %s, break date %s)",
-                id, chk$series$ratio[i],
+    out(sprintf(paste0("::notice::%s was re-based by the vendor and replaced from the vendor's reply; ",
+                       "%s stored date(s) the reply lacks were kept (those before the break on the new basis) ",
+                       "(ratio %s, break date %s)"),
+                id, chk$series$rows_not_returned[i], chk$series$ratio[i],
                 if (is.na(chk$series$break_date[i])) "none: every shared date re-based"
                 else chk$series$break_date[i]))
   }
   if (chk$status == "FAIL") {
-    out("::error::FAIL: ", chk$reason,
-        ". A held series stays held each week until its revision is accepted: dispatch this ",
-        "workflow with source=commodities and accept_revision=<series id>.")
+    out("::error::FAIL: ", chk$reason, ". ", ccr_hold_hint(chk$series))
   } else if (chk$status == "INDETERMINATE") {
     out("::error::INDETERMINATE: ", chk$reason)
   } else {
