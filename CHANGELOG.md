@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-25 (a refused Guardian fetch aborts with its reason instead of being stored as an empty table, Fixes #1242)
+
+### Completed
+- `hd_guardian()` has three outcomes: rows; a real "no articles" answer (HTTP 200, status "ok", no results) as a zero-row tibble with the five typed columns; or an abort naming the reason, with the classes `hd_guardian_http_error` (status other than 200; 401/403 say the key was refused, 429 a rate limit), `hd_guardian_bad_response` (not JSON, no `response`, status not "ok") and `hd_guardian_transport_error` (request did not complete; parent class, host, page, keyword and the cause with the API key removed). A failure on any page aborts; no partial result is returned. The key never appears in a message. When the API reports more pages than `max_pages`, a `hd_guardian_truncated` warning names both numbers.
+- Cause of the fault: the rebuild of 2026-12-23/24 stored an empty table because the default key `test` got HTTP 401 and the old code warned and stopped. `packages/historicaldata` 0.5.1 to 0.5.2.
+- `R/plan_guardian.R`: with no `GUARDIAN_API_KEY` set, `plan_guardian()` defines no target and prints one line (`INDETERMINATE: no GUARDIAN_API_KEY, Guardian targets not defined`). With a key, `gdn_monthly_counts` aborts when all six keywords return zero rows; `gdn_summary`, `gdn_vs_spy` and `gdn_caption` abort on a missing or empty input instead of returning NULL; the SPY read in `gdn_vs_spy` no longer swallows its failure.
+- New tests: 10 mocked package tests (`test-guardian.R`, no network) and `tests/testthat/test-plan-guardian-1242.R`.
+
+### Known Limitations
+- No live Guardian call was made and no target was built. After merge, `scripts/build.sh` must run in the main checkout (a change under `packages/*/R/` is not tracked by targets).
+- With a key set and a refused fetch, expect four error rows (the fetch names the status; its three dependants say they could not load a dependency). If the key is then removed, those rows stay in the store and the build stays red until a working key is restored or the `gdn_*` records are deleted in the main checkout.
+- `hd_guardian_monthly()` reads at most `max_pages` x 200 articles, so busy keywords have truncated counts; this change only warns (follow-up issue).
+
 ## 2026-12-25 (the weekly commodity refresh no longer moves stored history, Refs #1246)
 
 ### Completed
