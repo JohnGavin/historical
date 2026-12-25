@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-25 (the weekly commodity refresh no longer moves stored history, Refs #1246)
+
+### Completed
+- `scripts/fetch_commodities.R` merges the live reply into `data/raw/commodities.parquet` one series at a time instead of overwriting it, by five rules in the new `R/frozen_merge.R` (a stored series with no reply is held as INDETERMINATE while the others merge; an invalid value (0, NaN, infinite), a collapse or a revision holds the series; values within the tolerance keep the stored value; a prefix re-basing replaces the series from the reply, keeping stored dates the reply no longer has on the reply's basis). The script exits 3, writing nothing, only on an error or when no series was fetched. It writes `data/raw/commodities_refresh.csv`, one row per series, beside the file; file and report are written to temporary files and renamed only when both were written.
+- The tolerance has one home, `data/data_tolerance.tsv`, read by the fetch and by the pipeline.
+- `.github/workflows/data-poll.yml`: a new job `commodities-refresh-verdict` (red when a series is held, `scripts/check_commodities_refresh.R`) and a dispatch input `accept_revision` that accepts a held revision.
+- `docs/_targets.R` (through `R/plan_commodities_momentum.R`): file targets `commodities_file` and `data_tolerance_file`, `commodities_raw` reads the file target, and a check target `qa_commodities_refresh` (warns, never aborts).
+- `scripts/replay_commodities_merge.R` and a test replay the merge over the 34 committed weekly versions read from git history: pairwise one collapse (`CC=F`), one re-basing (`PDBC`), one revision (`GC=F`), 1,218 series-weeks unchanged, as the plan reviewer measured.
+
+### Known Limitations
+- Not run on GitHub Actions and the live vendors were not called: the first real merge, report and verdict come from the first weekly run after the merge.
+- Cocoa futures `CC=F` hold 1 stored row (the 2026-12-19 collapse). A normal refresh restores its history when the vendor returns it again (rule C adds the missing dates); nothing is typed in by hand.
+- The European price target `eur_daily` is not covered yet (later pull request).
+
 ## 2026-12-25 (the weekly job takes its market classes from the mapping file, slice 2, Refs #870, #1111)
 
 ### Completed
