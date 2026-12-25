@@ -32,12 +32,38 @@ API rate-limits at 1 req/sec for the "test" key, so \code{max_pages = 50} takes
 approximately 50 seconds per call. Default is 10 (≈ 10 seconds).}
 }
 \value{
-Tibble with columns: date, headline, section, wordcount, url
+Tibble with columns: date, headline, section, wordcount, url.
+A real "no articles" answer from the API (HTTP 200, status "ok", no
+results) gives a zero-row tibble with those five typed columns.
 }
 \description{
 Queries the Guardian Content API for articles matching a keyword
 in the business/money sections.
 }
+\section{Errors}{
+
+A request that fails is never returned as an empty table. The function
+aborts, naming the reason, and no partial result is returned (a failure on
+any page aborts the whole call):
+\describe{
+\item{\code{hd_guardian_http_error}}{the API answered with a status other than
+200 (401 and 403 mean the key was refused, 429 a rate limit).}
+\item{\code{hd_guardian_bad_response}}{status 200 but the body is not JSON, has
+no \code{response}, or its \code{status} is not "ok".}
+\item{\code{hd_guardian_transport_error}}{the request did not complete (no
+network, timeout). The message carries the cause with the API key
+removed.}
+}
+The API key is never written into any message.
+}
+
+\section{Warnings}{
+
+When the API reports more pages than \code{max_pages}, a warning of class
+\code{hd_guardian_truncated} names both numbers: the result then holds only the
+first \code{max_pages} pages.
+}
+
 \examples{
 \dontshow{if (interactive()) withAutoprint(\{ # examplesIf}
 hd_guardian("recession", from = "2024-01-01")
