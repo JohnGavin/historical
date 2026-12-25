@@ -26,18 +26,29 @@
 #     category           stock | etf | fx | commodity | index, DERIVED from the
 #                         description wording by the rules in HL_SPEC_CATEGORY_RULES
 #                         (the page has no category column); NA when no rule fits
-#     asset_class         the ONE home of a market's class (#1111): one of HL_ASSET_CLASSES
-#                         (defined, with their meanings, below), or "unclassified" (no
-#                         source describes it; never guessed). From
-#                         scripts/hl_asset_class_map.csv (an exact row, a source per row) >
-#                         the page-derived `category` > that file's "*" row for the
-#                         exchange > the exchange's own annotation of the market (info
-#                         `perpAnnotation`, asked only for live markets still unclassified;
-#                         HL_ANNOTATION_TO_CLASS). No allPerpMetas / perpDexs field carries
-#                         a class.
-#     underlying          the mapping's value, else long_name, else the ticker (crypto)
-#     class_source        where asset_class came from ("page: <url>" / "mapping: <source>" /
-#                         "annotation: <category word>")
+#     asset_class         the published class word of the market (#1111). Its ONE home is
+#                         the mapping file data/market_taxonomy/map_hyperliquid.csv (#870,
+#                         slice 2), read through R/market_taxonomy.R: mt_apply() turns the
+#                         page category, the description wording, the exchange (segment) and
+#                         the exchange's own annotation of the market (info `perpAnnotation`,
+#                         asked only for live markets no mapping row classes) into our columns,
+#                         and mt_legacy_hl_class() reads them back as this word. A market no
+#                         source classes is "unclassified" (MT_LEGACY_UNCLASSIFIED), never
+#                         guessed. No allPerpMetas / perpDexs field carries a class.
+#     underlying          long_name, else the ticker (class HL_TICKER_UNDERLYING_CLASS)
+#     class_source        where asset_class came from, by the mapping row that set it:
+#                         "page: <url>" (page category or description wording) /
+#                         "mapping: <source_note>" (an exact market or the exchange's
+#                         default) / "annotation: <word>"; NA when no row set a class
+#     annotation_category the exchange's annotation word, exactly as read (NA when none was
+#                         read, or none was needed); a word the mapping lacks is published
+#                         here, the market is unclassified and the coverage check FAILs
+#     annotation_state    one of MT_HL_STATE (R/market_taxonomy.R): not_needed (a mapping row
+#                         classed the market), asked (a reply was read, this run or an
+#                         earlier one; the word may be NA), failed (a live market asked, no
+#                         reply ever read), not_asked (delisted, never asked). Derived each
+#                         run, never carried; a row kept from an earlier table but gone from
+#                         the API has NA (read as not_asked)
 #     definition          the page's full description text, HTML entities decoded
 #     source_url          the page the row came from (that page has no per-row
 #                         anchor)
@@ -54,23 +65,28 @@
 # the file's modification time).
 #
 # Usage: Rscript scripts/fetch_hl_market_reference.R [--out-dir=data/dist]
-#          [--raw-dir=data/raw/hyperliquid] [--spec-file=PATH] [--class-map=PATH]
+#          [--raw-dir=data/raw/hyperliquid] [--spec-file=PATH] [--taxonomy-dir=PATH]
 #        Rscript scripts/fetch_hl_market_reference.R --check-coverage [--out-dir=data/dist]
-#   --check-coverage reads <out-dir>/perp_markets.parquet and exits 0 PASS (every live
-#   market has a class) | 1 FAIL (lists the unclassified) | 3 INDETERMINATE (table
-#   unreadable, column missing, no live market). A normal run only WARNS about
-#   unclassified markets, so an unclassified market never blocks the weekly publish.
-#   A failed or malformed annotation reply does not fail the run either: that market
-#   keeps the annotation class of the previously published table, if it had one, else it
-#   is unclassified; the number of failed replies is reported. Every market whose class
-#   differs from the previously published table is printed.
+#          [--taxonomy-dir=PATH]
+#   --taxonomy-dir is the folder of vocab.csv, venues.csv and map_hyperliquid.csv (default
+#   data/market_taxonomy, found from this script's own location).
+#   --check-coverage reads <out-dir>/perp_markets.parquet, maps it (mt_apply, unmapped
+#   values marked) and reports mt_coverage(): exit 0 PASS (every live market has a class) |
+#   1 FAIL (a live market read with no class, or with a value no mapping row covers: listed)
+#   | 3 INDETERMINATE (table or taxonomy file missing or unreadable, column missing, no live
+#   market, or a live market not read). A normal run only WARNS about coverage, so an
+#   unclassified market never blocks the weekly publish. A failed or malformed annotation
+#   reply does not fail the run either: that market keeps the annotation word of the
+#   previously published table, if it had one, else it is unclassified; the number of failed
+#   replies is reported. Every market whose class differs from the previously published
+#   table is printed ("class changes against the previously published table: N").
 #
-# Exit status: 0 ok | 2 usage | 3 INDETERMINATE (the API reply failed, or the page
-#   could not be fetched or is malformed). On a page failure the API columns
-#   (is_delisted, max_leverage) are still written and the source columns carried
-#   forward; the exit status is still 3, never 0. A market on the API but not on
-#   the page is NOT an error (NA, counted); a page row that is not on the API is
-#   reported.
+# Exit status: 0 ok | 2 usage | 3 INDETERMINATE: a taxonomy file is missing or malformed,
+#   or the API reply failed (in both cases NOTHING is written), or the page could not be
+#   fetched or is malformed. On a page failure the API columns (is_delisted, max_leverage)
+#   are still written and the source columns carried forward; the exit status is still 3,
+#   never 0. A market on the API but not on the page is NOT an error (NA, counted); a page
+#   row that is not on the API is reported.
 
 suppressPackageStartupMessages({
   library(dplyr)
@@ -100,6 +116,27 @@ suppressPackageStartupMessages({
 }
 source(.ref_find_fetcher())
 
+# A path relative to the repository root (a file or a folder), found the same way: from this
+# script's own location, then the working directory, then here::here(). Aborts (class
+# hl_taxonomy_missing) when none exists.
+.ref_find_repo_path <- function(rel) {
+  from_file <- grep("^--file=", commandArgs(FALSE), value = TRUE)
+  cands <- character()
+  if (length(from_file) > 0L) {
+    root <- dirname(dirname(normalizePath(sub("^--file=", "", from_file[1]), mustWork = FALSE)))
+    cands <- c(cands, file.path(root, rel))
+  }
+  cands <- c(cands, rel)
+  if (requireNamespace("here", quietly = TRUE)) cands <- c(cands, here::here(rel))
+  hit <- cands[file.exists(cands)]
+  if (length(hit) == 0L) {
+    cli::cli_abort(c("x" = "Cannot locate {.file {rel}}", "i" = "tried: {.file {cands}}"),
+                   class = "hl_taxonomy_missing")
+  }
+  hit[1]
+}
+source(.ref_find_repo_path(file.path("R", "market_taxonomy.R")))
+
 HL_SPEC_DEX <- "xyz"
 HL_SPEC_PAGE_URL <- "https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index"
 HL_SPEC_MD_URL <- paste0(HL_SPEC_PAGE_URL, ".md")
@@ -122,28 +159,19 @@ HL_SPEC_CATEGORY_RULES <- c(
   index     = "\\b[Ii]ndex\\b"
 )
 
-# Asset classes (#1111): the one home of the class list. "unclassified" is not a
-# class a source can give; it marks a market no source describes (counted by the
-# coverage check, never guessed).
-# Two need a definition:
-#   equity  the deployer's equities bucket (annotation "stocks" / "stock"); single stocks,
-#           funds and leveraged funds are NOT separated. Never read it as `stock`.
-#   crypto  a crypto perpetual; from an annotation it includes crypto indices (para:BTCD).
-HL_ASSET_CLASSES <- c("crypto", "equity_index", "stock", "equity", "commodity", "fx", "rates",
-                      "leveraged_etf", "pre_ipo", "other")
-HL_CLASS_UNCLASSIFIED <- "unclassified"
-HL_CLASS_MAP_FILE <- "hl_asset_class_map.csv"
-HL_CLASS_MAP_COLS <- c("dex", "coin", "asset_class", "underlying", "source", "source_date")
-# Page category (HL_SPEC_CATEGORY_RULES) -> asset_class. An ETF is a leveraged_etf
-# only when its description says so (HL_LEVERAGED_ETF_RE), else "other".
-HL_CATEGORY_TO_CLASS <- c(stock = "stock", index = "equity_index", fx = "fx",
-                          commodity = "commodity", etf = "other")
-HL_LEVERAGED_ETF_RE <- "\\b[1-9][xX]\\b|\\b(Bull|Bear|Leveraged|Ultra)\\b"
-# Annotation `category` (info `perpAnnotation`, written by the market's deployer) ->
-# asset_class. ONE home. A word that is not here leaves the market unclassified.
-HL_ANNOTATION_TO_CLASS <- c(stocks = "equity", stock = "equity", crypto = "crypto",
-                            preipo = "pre_ipo", rates = "rates")
-HL_ANNOTATION_PREFIX <- "annotation: "
+# Asset class (#1111, #870 slice 2): the class of every market comes from the mapping file
+# data/market_taxonomy/map_hyperliquid.csv, read through R/market_taxonomy.R (the one home of
+# the class rules, the class words and the annotation states). This script holds none.
+HL_TAXONOMY_DIR <- file.path("data", "market_taxonomy")
+HL_TAXONOMY_FILES <- c(vocab = "vocab.csv", venues = "venues.csv", map = "map_hyperliquid.csv")
+# The class whose markets' underlying is their ticker when the page gives no long name
+# (checked against the vocabulary by hl_read_taxonomy).
+HL_TICKER_UNDERLYING_CLASS <- "crypto"
+# The published columns, in order.
+HL_MARKETS_COLS <- c("dex", "coin", "long_name", "category", "asset_class", "underlying",
+                     "class_source", "annotation_category", "annotation_state", "definition",
+                     "source_url", "source_fetched_at", "is_delisted", "max_leverage")
+HL_COVERAGE_EXIT <- c(PASS = 0L, FAIL = 1L, INDETERMINATE = 3L)
 
 hl_spec_malformed <- function(why) {
   cli::cli_abort(c("x" = "The specification page is not in the expected form",
@@ -348,142 +376,118 @@ hl_carry_forward_source <- function(new, old) {
   new
 }
 
-# ── Asset class (#1111) ─────────────────────────────────────────────
+# ── Asset class (#1111): from the mapping file (#870, slice 2) ──────
 
-hl_class_map_malformed <- function(why) {
-  cli::cli_abort(c("x" = "The asset-class mapping file is not valid", "i" = why),
-                 class = "hl_class_map_malformed")
+hl_taxonomy_missing <- function(why) {
+  cli::cli_abort(c("x" = "The market taxonomy files cannot be used", "i" = "{why}"),
+                 class = "hl_taxonomy_missing")
 }
 
-# Committed mapping CSV -> data.frame(dex, coin, asset_class, underlying, source,
-# source_date). Aborts (class hl_class_map_malformed) on a wrong column set, an
-# unknown class, an empty source, or a (dex, coin) listed twice.
-hl_read_class_map <- function(path = .ref_find_fetcher(HL_CLASS_MAP_FILE)) {
-  if (!file.exists(path)) {
-    cli::cli_abort(c("x" = "Asset-class mapping file not found", "i" = "{.file {path}}"),
-                   class = "hl_bad_arg")
+# data/market_taxonomy/ -> list(vocab, map, dir): the vocabulary and the Hyperliquid mapping,
+# read and validated by R/market_taxonomy.R. A missing folder aborts (class
+# hl_taxonomy_missing); a missing file aborts (class mt_file_missing); a malformed one aborts
+# with the reader's class (mt_vocab_malformed, mt_map_malformed). The job reads them before
+# anything else, so on any of these it writes nothing.
+hl_read_taxonomy <- function(dir = .ref_find_repo_path(HL_TAXONOMY_DIR)) {
+  if (!is.character(dir) || length(dir) != 1L || is.na(dir) || !dir.exists(dir)) {
+    hl_taxonomy_missing(sprintf("no taxonomy folder at %s", paste(dir, collapse = " ")))
   }
-  m <- utils::read.csv(path, comment.char = "#", colClasses = "character",
-                       na.strings = character(), stringsAsFactors = FALSE)
-  if (!identical(names(m), HL_CLASS_MAP_COLS)) {
-    hl_class_map_malformed(sprintf("columns must be %s", paste(HL_CLASS_MAP_COLS, collapse = ", ")))
+  vocab <- mt_read_vocab(file.path(dir, HL_TAXONOMY_FILES[["vocab"]]),
+                         file.path(dir, HL_TAXONOMY_FILES[["venues"]]))
+  map <- mt_read_map(file.path(dir, HL_TAXONOMY_FILES[["map"]]), vocab)
+  if (!HL_TICKER_UNDERLYING_CLASS %in% mt_allowed(vocab, "asset_class")) {
+    hl_taxonomy_missing(sprintf("the vocabulary has no asset class %s (HL_TICKER_UNDERLYING_CLASS)",
+                                HL_TICKER_UNDERLYING_CLASS))
   }
-  bad <- setdiff(m$asset_class, HL_ASSET_CLASSES)
-  if (length(bad) > 0L) {
-    hl_class_map_malformed(sprintf("unknown asset_class: %s", paste(bad, collapse = ", ")))
-  }
-  if (any(!nzchar(trimws(m$source))) || any(!nzchar(m$coin))) {
-    hl_class_map_malformed("every row needs a coin (or *) and a source")
-  }
-  if (anyDuplicated(m[c("dex", "coin")]) > 0L) {
-    hl_class_map_malformed("a (dex, coin) is listed twice")
-  }
-  m
+  list(vocab = vocab, map = map, dir = dir)
 }
 
-# Page category (+ description) -> asset_class; NA when there is no category.
-hl_category_to_class <- function(category, definition) {
-  out <- unname(HL_CATEGORY_TO_CLASS[category])
-  lev <- !is.na(category) & category == "etf" & !is.na(definition) &
-    grepl(HL_LEVERAGED_ETF_RE, definition, perl = TRUE)
-  out[lev] <- "leveraged_etf"
-  out
+# One pass of the mapping over the market table; words / states NULL = none yet (pass 1).
+# Never aborts for one market: an unmapped value is marked (mt_apply on_unmapped = "mark").
+hl_map_markets <- function(tbl, taxonomy, words = NULL, states = NULL) {
+  mt_apply(mt_source_hyperliquid_job(tbl, words, states, taxonomy$vocab), taxonomy$map,
+           taxonomy$vocab, on_unmapped = "mark")
 }
 
-# Adds asset_class, underlying, class_source to the market table. ONE home for the
-# class of a market. Order: an exact (dex, coin) row of the mapping, else the class
-# derived from the exchange's own page (category), else the mapping's "*" row for
-# the exchange, else "unclassified". underlying: the mapping's value, else the page's
-# long_name, else (crypto only) the ticker after the "dex:" prefix, else NA.
-hl_classify_markets <- function(tbl, map) {
+# The previously published annotation record of each market of `tbl`: list(word, asked).
+# `old` NULL = none. A table published before slice 2 has no annotation columns: its
+# "annotation: <word>" class_source is read instead, per row (mt_hl_annotation_record).
+hl_previous_annotation <- function(tbl, old) {
   n <- nrow(tbl)
-  cls <- rep(NA_character_, n)
-  und <- rep(NA_character_, n)
-  src <- rep(NA_character_, n)
-  exact <- match(paste(tbl$dex, tbl$coin, sep = "\r"), paste(map$dex, map$coin, sep = "\r"))
-  star_rows <- which(map$coin == "*")
-  star_row <- star_rows[match(tbl$dex, map$dex[star_rows])]
-  page <- hl_category_to_class(tbl$category, tbl$definition)
-  use_map <- function(i, k) {
-    r <- map[k, ]
-    cls[i] <<- r$asset_class
-    src[i] <<- paste0("mapping: ", r$source)
-    if (nzchar(r$underlying)) und[i] <<- r$underlying
+  if (is.null(old) || nrow(old) == 0L) {
+    return(list(word = rep(NA_character_, n), asked = rep(FALSE, n)))
   }
-  for (i in seq_len(n)) {
-    if (!is.na(exact[i])) {
-      use_map(i, exact[i])
-    } else if (!is.na(page[i])) {
-      cls[i] <- page[i]
-      src[i] <- paste0("page: ", tbl$source_url[i])
-    } else if (!is.na(star_row[i])) {
-      use_map(i, star_row[i])
-    }
-  }
-  und <- ifelse(is.na(und), tbl$long_name, und)
-  und <- ifelse(is.na(und) & !is.na(cls) & cls == "crypto", sub("^[^:]*:", "", tbl$coin), und)
-  tbl$asset_class <- ifelse(is.na(cls), HL_CLASS_UNCLASSIFIED, cls)
-  tbl$underlying <- und
-  tbl$class_source <- src
-  tbl[c("dex", "coin", "long_name", "category", "asset_class", "underlying", "class_source",
-        "definition", "source_url", "source_fetched_at", "is_delisted", "max_leverage")]
+  key <- function(d) paste(d$dex, d$coin, sep = "\r")
+  rec <- mt_hl_annotation_record(old)
+  j <- match(key(tbl), key(old))
+  st <- rec$state[j]
+  list(word = rec$word[j], asked = !is.na(st) & st == MT_HL_STATE[["asked"]])
 }
 
-# Fills live markets that are still "unclassified" from the exchange's annotation, one
-# `perpAnnotation` request each through `post_fn` (so pacing and raw saving apply). A
-# market that already has a class is never asked about and never changed. `old` = the
-# previously published table or NULL; its annotation class is kept for a market whose
-# reply failed or was malformed, and for a delisted market (not asked about).
-# Returns list(table, n_queried, failed, unknown): `failed` = coins whose reply failed,
-# `unknown` = named vector coin -> category word that HL_ANNOTATION_TO_CLASS lacks.
-hl_annotate_classes <- function(tbl, post_fn, old = NULL) {
-  key <- function(d) paste(d$dex, d$coin, sep = "\r")
-  j <- if (is.null(old)) rep(NA_integer_, nrow(tbl)) else match(key(tbl), key(old))
-  old_col <- function(name) {
-    if (is.null(old[[name]])) rep(NA_character_, nrow(tbl)) else as.character(old[[name]])[j]
-  }
-  prev_cls <- old_col("asset_class")
-  prev_src <- old_col("class_source")
-  prev_und <- old_col("underlying")
-  had <- !is.na(prev_cls) & !is.na(prev_src) & startsWith(prev_src, HL_ANNOTATION_PREFIX)
-  n_queried <- 0L
+# Adds asset_class, underlying, class_source, annotation_category and annotation_state to the
+# market table. The class comes from data/market_taxonomy/map_hyperliquid.csv ONLY:
+#   pass 1  the mapping without annotations; a market a row classes is `not_needed`.
+#   asking  every LIVE market no row classed is asked about (info `perpAnnotation`, one
+#           request each through `post_fn`, so pacing and raw saving apply).
+#   state   per market, first match: a row classed it (not_needed); a reply was read this
+#           run (asked, with its word, which may be NA); the previous table says asked
+#           (asked, with the previous word: a failed reply or a delisted market keeps it);
+#           live (failed); else not_asked.
+#   pass 2  the mapping with those words; a market whose word, page category or market class
+#           has no row is marked and gets no class.
+# asset_class is the published word, mt_legacy_hl_class(on_missing = "unclassified"):
+# MT_LEGACY_UNCLASSIFIED for a market with no class. class_source by the row that set the
+# class (mt_hl_class_source). underlying: the page's long name, else the ticker of a market of
+# class HL_TICKER_UNDERLYING_CLASS, else NA.
+# Returns list(table, master (the mapped table), n_queried, failed (coins whose reply failed),
+# unmapped (named: coin -> what had no mapping row)).
+hl_classify_markets <- function(tbl, taxonomy, post_fn, old = NULL) {
+  n <- nrow(tbl)
+  pass1 <- hl_map_markets(tbl, taxonomy)
+  decided <- !is.na(pass1$mapped_by)
+  prev <- hl_previous_annotation(tbl, old)
+  words <- rep(NA_character_, n)
+  read_now <- rep(FALSE, n)
   failed <- character()
-  unknown <- character()
-  keep_previous <- function(i) {
-    if (!had[i]) return(invisible())
-    tbl$asset_class[i] <<- prev_cls[i]
-    tbl$class_source[i] <<- prev_src[i]
-    if (is.na(tbl$underlying[i])) tbl$underlying[i] <<- prev_und[i]
-  }
-  for (i in which(tbl$asset_class == HL_CLASS_UNCLASSIFIED)) {
-    if (tbl$is_delisted[i]) {
-      keep_previous(i)
-      next
-    }
+  ask <- which(!decided & !tbl$is_delisted)
+  for (i in ask) {
     coin <- tbl$coin[i]
-    n_queried <- n_queried + 1L
     word <- tryCatch(
       hl_parse_perp_annotation(post_fn(list(type = "perpAnnotation", coin = coin))),
       error = function(e) e)
     if (inherits(word, "error")) {
       message("annotation reply failed for ", coin, ": ", conditionMessage(word))
       failed <- c(failed, coin)
-      keep_previous(i)
       next
     }
-    if (is.na(word)) next
-    cls <- unname(HL_ANNOTATION_TO_CLASS[word])
-    if (is.na(cls)) {
-      message("unknown annotation category ", encodeString(word, quote = "\""), " for ", coin,
-              ": left unclassified")
-      unknown[[coin]] <- word
-      next
-    }
-    tbl$asset_class[i] <- cls
-    tbl$class_source[i] <- paste0(HL_ANNOTATION_PREFIX, word)
-    if (cls == "crypto" && is.na(tbl$underlying[i])) tbl$underlying[i] <- sub("^[^:]*:", "", coin)
+    words[i] <- word
+    read_now[i] <- TRUE
   }
-  list(table = tbl, n_queried = n_queried, failed = failed, unknown = unknown)
+  states <- rep(NA_character_, n)
+  states[decided] <- MT_HL_STATE[["not_needed"]]
+  states[!decided & read_now] <- MT_HL_STATE[["asked"]]
+  carried <- !decided & !read_now & prev$asked
+  states[carried] <- MT_HL_STATE[["asked"]]
+  words[carried] <- prev$word[carried]
+  rest <- is.na(states)
+  states[rest & !tbl$is_delisted] <- MT_HL_STATE[["failed"]]
+  states[rest & tbl$is_delisted] <- MT_HL_STATE[["not_asked"]]
+  master <- hl_map_markets(tbl, taxonomy, words, states)
+  unmapped <- stats::setNames(master$unmapped_value[master$unmapped], tbl$coin[master$unmapped])
+  for (k in seq_along(unmapped)) {
+    message("no mapping row for ", names(unmapped)[k], " (", unmapped[[k]], "): left ",
+            MT_LEGACY_UNCLASSIFIED)
+  }
+  und <- tbl$long_name
+  tick <- is.na(und) & master$asset_class == HL_TICKER_UNDERLYING_CLASS
+  und[tick] <- sub("^[^:]*:", "", tbl$coin[tick])
+  tbl$asset_class <- mt_legacy_hl_class(master, taxonomy$vocab, on_missing = "unclassified")
+  tbl$underlying <- und
+  tbl$class_source <- mt_hl_class_source(master, tbl$source_url)
+  tbl$annotation_category <- words
+  tbl$annotation_state <- states
+  list(table = tbl[intersect(HL_MARKETS_COLS, names(tbl))], master = master,
+       n_queried = length(ask), failed = failed, unmapped = unmapped)
 }
 
 # Prints every market whose class differs from the previously published table and
@@ -502,43 +506,35 @@ hl_report_class_changes <- function(tbl, old) {
   lines
 }
 
-# Coverage check: PASS (0) when every live (not delisted) market has a class other
-# than "unclassified"; FAIL (1) listing the unclassified ones; INDETERMINATE (3) when
-# the table is empty or unreadable, lacks a needed column, or has no live market (a
-# check that passes on nothing is not a check). Returns list(status, reason,
-# n_live, unclassified).
-hl_asset_class_coverage <- function(tbl) {
-  ind <- function(why) list(status = 3L, reason = why, n_live = NA_integer_,
-                            unclassified = character())
-  if (!is.data.frame(tbl) || nrow(tbl) == 0L) return(ind("the market table is empty or unreadable"))
-  need <- c("dex", "coin", "asset_class", "is_delisted")
-  if (!all(need %in% names(tbl))) {
-    return(ind(sprintf("the market table lacks column(s): %s",
-                       paste(setdiff(need, names(tbl)), collapse = ", "))))
-  }
-  if (anyNA(tbl$is_delisted)) return(ind("is_delisted has NA, so live markets cannot be told apart"))
-  live <- tbl[!tbl$is_delisted, , drop = FALSE]
-  if (nrow(live) == 0L) return(ind("the table has no live market"))
-  bad <- is.na(live$asset_class) | live$asset_class == HL_CLASS_UNCLASSIFIED
-  list(status = if (any(bad)) 1L else 0L, reason = "", n_live = nrow(live),
-       unclassified = live$coin[bad])
-}
-
-# Reads <out_dir>/perp_markets.parquet and checks it. Prints the verdict; returns
-# the exit status 0 / 1 / 3.
-hl_asset_class_check_main <- function(out_dir = "data/dist") {
+# Coverage check of <out_dir>/perp_markets.parquet: mt_coverage() of the table mapped with
+# on_unmapped = "mark". Prints the verdict; returns the exit status 0 PASS (every live market
+# has a class) | 1 FAIL (a live market was read with no class, or has a value no mapping row
+# covers: listed) | 3 INDETERMINATE (the table or a taxonomy file is missing or unreadable, a
+# column is missing, there is no live market, or a live market was not read). Every error
+# inside is 3, never R's own exit 1.
+hl_coverage_check_main <- function(out_dir = "data/dist", taxonomy_dir = NULL) {
   path <- file.path(out_dir, HL_MARKETS_FILE)
-  tbl <- tryCatch(arrow::read_parquet(path), error = function(e) NULL)
-  r <- hl_asset_class_coverage(tbl)
-  if (r$status == 3L) {
-    message("INDETERMINATE: ", r$reason, " (", path, ")")
-  } else if (r$status == 1L) {
-    message(sprintf("FAIL: %d of %d live markets have no asset class: %s", length(r$unclassified),
-                    r$n_live, paste(r$unclassified, collapse = " ")))
-  } else {
+  r <- tryCatch({
+    tax <- if (is.null(taxonomy_dir)) hl_read_taxonomy() else hl_read_taxonomy(taxonomy_dir)
+    if (!file.exists(path)) {
+      list(status = "INDETERMINATE", reason = "the market table is missing")
+    } else {
+      tbl <- as.data.frame(arrow::read_parquet(path))
+      m <- mt_apply(mt_source_hyperliquid(tbl, tax$vocab), tax$map, tax$vocab,
+                    on_unmapped = "mark")
+      mt_coverage(m, tax$vocab)
+    }
+  }, error = function(e) list(status = "INDETERMINATE", reason = conditionMessage(e)))
+  if (identical(r$status, "PASS")) {
     message(sprintf("PASS: all %d live markets have an asset class", r$n_live))
+  } else if (identical(r$status, "FAIL")) {
+    message(sprintf("FAIL: %s: %s", r$reason,
+                    paste(c(r$unspecified_class, r$unmapped), collapse = " ")))
+  } else {
+    message("INDETERMINATE: ", r$reason, " (", path, ")")
+    if (length(r$not_read) > 0L) message("  not read: ", paste(r$not_read, collapse = " "))
   }
-  r$status
+  HL_COVERAGE_EXIT[[if (r$status %in% names(HL_COVERAGE_EXIT)) r$status else "INDETERMINATE"]]
 }
 
 # ── Network ─────────────────────────────────────────────────────────
@@ -581,10 +577,13 @@ hl_read_spec_file <- function(path) {
 }
 
 # ── Orchestration ───────────────────────────────────────────────────
-# `post_fn(body)` and `spec_fn()` are injectable. Returns list(status, reason,
-# n_markets, by_dex, n_named, n_described, spec_not_on_api).
+# `post_fn(body)` and `spec_fn()` are injectable; `taxonomy` is hl_read_taxonomy()'s list,
+# read FIRST, so a missing or malformed taxonomy file writes nothing. Returns list(status,
+# reason, n_markets, by_dex, n_unclassified, n_named, n_described, spec_not_on_api,
+# annotation_failed, annotation_unmapped, class_changes, coverage).
 hl_market_reference_run <- function(post_fn, spec_fn, out_dir = "data/dist",
-                                    class_map = hl_read_class_map()) {
+                                    taxonomy = hl_read_taxonomy()) {
+  force(taxonomy)
   indeterminate <- function(why, ...) {
     cli::cli_alert_danger("INDETERMINATE: {why}")
     list(status = 3L, reason = why, ...)
@@ -602,39 +601,39 @@ hl_market_reference_run <- function(post_fn, spec_fn, out_dir = "data/dist",
   joined <- hl_join_market_reference(api, if (spec_ok) spec$rows else NULL,
                                      if (spec_ok) spec$fetched_at else NA)
   path <- file.path(out_dir, HL_MARKETS_FILE)
-  old <- if (file.exists(path)) arrow::read_parquet(path) else NULL
-  ann <- hl_annotate_classes(hl_classify_markets(hl_carry_forward_source(joined$table, old),
-                                                 class_map),
-                             post_fn, old)
-  tbl <- ann$table
+  old <- if (file.exists(path)) as.data.frame(arrow::read_parquet(path)) else NULL
+  cls <- hl_classify_markets(hl_carry_forward_source(joined$table, old), taxonomy, post_fn, old)
+  tbl <- cls$table
   changes <- hl_report_class_changes(tbl, old)
-  if (length(ann$failed) > 0L) {
-    cli::cli_alert_warning("{length(ann$failed)} of {ann$n_queried} annotation repl{?y/ies} failed (not an error here)")
+  if (length(cls$failed) > 0L) {
+    cli::cli_alert_warning("{length(cls$failed)} of {cls$n_queried} annotation repl{?y/ies} failed (not an error here)")
   }
   hl_upsert(tbl, path, HL_MARKETS_KEYS)
-  cover <- hl_asset_class_coverage(tbl)
-  if (cover$status == 1L) {
-    cli::cli_alert_warning("{length(cover$unclassified)} of {cover$n_live} live market{?s} unclassified (not an error here; the coverage check reports it): {.val {cover$unclassified}}")
+  cover <- mt_coverage(cls$master, taxonomy$vocab)
+  if (!identical(cover$status, "PASS")) {
+    ids <- c(cover$unspecified_class, cover$not_read, cover$unmapped)
+    cli::cli_alert_warning("market coverage is {cover$status} (not an error here; the coverage check reports it): {cover$reason}: {.val {ids}}")
   }
 
+  live_unclassified <- tbl$asset_class == MT_LEGACY_UNCLASSIFIED & !tbl$is_delisted
   by_dex <- tbl |>
     group_by(dex) |>
     summarise(n_markets = dplyr::n(), n_described = sum(!is.na(definition)),
               n_long_name = sum(!is.na(long_name)),
               n_delisted = sum(is_delisted),
-              n_unclassified = sum(asset_class == HL_CLASS_UNCLASSIFIED & !is_delisted),
+              n_unclassified = sum(asset_class == MT_LEGACY_UNCLASSIFIED & !is_delisted),
               .groups = "drop") |>
     as.data.frame()
   if (length(joined$spec_not_on_api) > 0L) {
     cli::cli_alert_warning("{length(joined$spec_not_on_api)} page market{?s} not on the API: {.val {joined$spec_not_on_api}}")
   }
   res <- list(status = 0L, reason = "", n_markets = nrow(tbl), by_dex = by_dex,
-              n_unclassified = length(cover$unclassified),
+              n_unclassified = sum(live_unclassified),
               n_named = sum(!is.na(tbl$long_name)),
               n_described = sum(!is.na(tbl$definition)),
               spec_not_on_api = joined$spec_not_on_api,
-              annotation_failed = ann$failed, annotation_unknown = ann$unknown,
-              class_changes = changes)
+              annotation_failed = cls$failed, annotation_unmapped = cls$unmapped,
+              class_changes = changes, coverage = cover$status)
   if (!spec_ok) {
     return(c(indeterminate(paste("specification page:", conditionMessage(spec))),
              res[setdiff(names(res), c("status", "reason"))]))
@@ -645,12 +644,13 @@ hl_market_reference_run <- function(post_fn, spec_fn, out_dir = "data/dist",
 
 .fetch_hl_market_reference_main <- function(args = commandArgs(trailingOnly = TRUE),
                                             post_fn = NULL, spec_fn = NULL) {
-  known <- c("out-dir", "raw-dir", "spec-file", "class-map")
+  known <- c("out-dir", "raw-dir", "spec-file", "taxonomy-dir")
   bad <- args[!grepl(paste0("^--(", paste(known, collapse = "|"), ")=.+$"), args) &
                 args != "--check-coverage"]
   if (length(bad) > 0L) {
     message("usage: fetch_hl_market_reference.R [--out-dir=D] [--raw-dir=D] [--spec-file=PATH]",
-            " [--class-map=PATH]\n       fetch_hl_market_reference.R --check-coverage [--out-dir=D]\n",
+            " [--taxonomy-dir=D]\n",
+            "       fetch_hl_market_reference.R --check-coverage [--out-dir=D] [--taxonomy-dir=D]\n",
             "unknown or malformed argument(s): ", paste(bad, collapse = " "))
     return(2L)
   }
@@ -658,8 +658,10 @@ hl_market_reference_run <- function(post_fn, spec_fn, out_dir = "data/dist",
     hit <- grep(paste0("^--", name, "="), args, value = TRUE)
     if (length(hit) == 0L) default else sub(paste0("^--", name, "="), "", hit[1])
   }
+  tax_dir <- opt("taxonomy-dir", NA_character_)
   if ("--check-coverage" %in% args) {
-    return(hl_asset_class_check_main(opt("out-dir", "data/dist")))
+    return(hl_coverage_check_main(opt("out-dir", "data/dist"),
+                                  if (is.na(tax_dir)) NULL else tax_dir))
   }
   raw_dir <- opt("raw-dir", "data/raw/hyperliquid")
   if (is.null(post_fn)) post_fn <- hl_make_post(raw_dir)
@@ -670,8 +672,8 @@ hl_market_reference_run <- function(post_fn, spec_fn, out_dir = "data/dist",
   }
   res <- tryCatch(
     hl_market_reference_run(post_fn, spec_fn, out_dir = opt("out-dir", "data/dist"),
-                            class_map = if (is.na(opt("class-map", NA_character_))) hl_read_class_map()
-                            else hl_read_class_map(opt("class-map", NA_character_))),
+                            taxonomy = if (is.na(tax_dir)) hl_read_taxonomy()
+                            else hl_read_taxonomy(tax_dir)),
     error = function(e) {
       message("INDETERMINATE: ", conditionMessage(e))
       list(status = 3L)
