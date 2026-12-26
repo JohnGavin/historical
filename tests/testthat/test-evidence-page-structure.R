@@ -77,3 +77,31 @@ testthat::test_that("the portal card and the dashboard table describe the page a
   row <- regmatches(dash, regexpr("\\| `evidence\\.qmd`[^\n]*", dash))
   testthat::expect_false(grepl("crisis timeline|crisis-frequency|Negative Results", row))
 })
+
+testthat::test_that("the page makes no claim about what happened after 1922 (the data shows a larger 1923 return and +4% in 1924)", {
+  src <- paste(.src(), collapse = "\n")
+  testthat::expect_false(grepl("fell back", src, fixed = TRUE))
+})
+
+testthat::test_that("year_list() has one home (R/plan_jst.R) and failing_names is gone", {
+  src <- paste(.src(), collapse = "\n")
+  testthat::expect_false(grepl("year_list <- function", src, fixed = TRUE))
+  testthat::expect_true(grepl("jst_year_list(", src, fixed = TRUE))
+  testthat::expect_false(grepl("failing_names", src, fixed = TRUE))
+})
+
+testthat::test_that("the Notes link to plan_jst.R is derived from the file, not a typed line number", {
+  src <- paste(.src(), collapse = "\n")
+  testthat::expect_true(grepl("R/plan_jst.R#L`r plan_jst_line`", src, fixed = TRUE))
+  testthat::expect_false(grepl("plan_jst.R#L[0-9]", src))
+  lines <- readLines(here::here("R", "plan_jst.R"), warn = FALSE)
+  testthat::expect_length(grep("^plan_jst <- function", lines), 1L)
+})
+
+testthat::test_that("vignette-shared.js waits for a toggle that Quarto adds after DOMContentLoaded", {
+  js <- paste(readLines(here::here("docs", "vignette-shared.js"), warn = FALSE), collapse = "\n")
+  testthat::expect_true(grepl("MutationObserver", js, fixed = TRUE))
+  # the observer is bounded
+  testthat::expect_true(grepl("obs.disconnect()", js, fixed = TRUE))
+  testthat::expect_true(grepl("setTimeout", js, fixed = TRUE))
+})

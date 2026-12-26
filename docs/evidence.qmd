@@ -26,6 +26,11 @@ format:
           /* Quarto's own dark/light toggle is placed 22px from the top of the page,
              under the sticky 43px site menu; move it below the menu */
           .quarto-color-scheme-toggle.top-right { top: 52px; }
+          /* the A-/A+ buttons are added right after the toggle (vignette-shared.js);
+             on this page the toggle is out of the page flow, so they sit beside it */
+          .quarto-color-scheme-toggle.top-right + .hd-font-controls {
+            position: absolute; top: 52px; right: 36px; margin: 0; z-index: 1000;
+          }
           /* cells and headers wrap instead of running on (vignette-shared.css
              sets nowrap), so the table fits its box at the body text size and
              every listed year stays visible */
@@ -55,6 +60,12 @@ tar_config_set(store = store_path)
 utils_path <- if (file.exists("vignette_utils.R")) "vignette_utils.R" else
   file.path(here::here(), "docs/vignette_utils.R")
 source(utils_path)
+# jst_year_list() (one copy, shared with the targets) and the line where
+# plan_jst() starts, for the source link in the Notes
+jst_source    <- file.path(here::here(), "R/plan_jst.R")
+source(jst_source)
+plan_jst_line <- grep("^plan_jst <- function", readLines(jst_source, warn = FALSE))[1]
+stopifnot(!is.na(plan_jst_line))
 
 jst_equity_premium         <- safe_tar_read("jst_equity_premium")
 jst_country_table          <- safe_tar_read("jst_country_table")
@@ -76,7 +87,6 @@ n_tested <- jst_summary$pervasive_total
 nm       <- jst_summary$country_names           # code -> name, from the data
 failing  <- jst_summary$failing
 untested <- jst_summary$untested
-failing_names  <- unname(nm[failing])
 untested_names <- unname(nm[untested])
 yr_from  <- jst_summary$year_range[1]
 yr_to    <- jst_summary$year_range[2]
@@ -91,16 +101,12 @@ other_failing <- unname(nm[setdiff(failing, "DEU")])
 # tested because the database has no bill rate for them (jst_summary).
 hyper_in  <- jst_summary$hyperinflation_in_sample
 hyper_off <- jst_summary$hyperinflation_no_bill_rate
-year_list <- function(y) {
-  y <- as.character(sort(y)); n <- length(y)
-  if (n <= 1L) y else paste0(paste(y[-n], collapse = ", "), " and ", y[n])
-}
 count_word <- function(n) {
   words <- c("one", "two", "three", "four", "five")
   if (n >= 1L && n <= length(words)) words[n] else as.character(n)
 }
-hyper_in_txt  <- year_list(hyper_in)
-hyper_off_txt <- year_list(hyper_off)
+hyper_in_txt  <- jst_year_list(hyper_in)
+hyper_off_txt <- jst_year_list(hyper_off)
 deu_ret <- jst_summary$hyperinflation_return
 deu_ret_txt <- paste0("+", formatC(deu_ret, format = "f", digits = 0, big.mark = ","), "% in ", names(deu_ret))
 deu_removed_txt <- paste0(count_word(length(hyper_in)), if (length(hyper_in) == 1L) " year" else " years")
@@ -143,7 +149,7 @@ n_empty <- sum(is.na(heat$mean_premium))
 - the *t-statistic* is above 2 (it measures how many standard errors the average sits above zero; above 2 is conventionally read as unlikely to be luck);
 - more than half of the years have a positive premium.
 
-`r if (deu_flips) paste0("**Germany** fails with all years (t-statistic ", t2(deu_all$t_stat), ") but passes once ", hyper_in_txt, " is removed (t-statistic ", t2(deu_ex$t_stat), "), so its failure comes from ", deu_removed_txt, " out of ", deu_all$n_years, ". ", hyper_in_txt, " was a year of hyperinflation, a period when prices rose so fast that money lost its value: German shares returned ", paste(deu_ret_txt, collapse = " and "), " in paper money, then fell back.", if (length(hyper_off) > 0) paste0(" ", hyper_off_txt, ", the other hyperinflation year, cannot be tested: the database records no bill rate for it, so it was never in the calculation.") else "") else if ("DEU" %in% failing) "**Germany** fails the test; the table below shows it with and without its hyperinflation year." else ""` `r if (length(other_failing) > 0) paste0("Also failing: ", paste(other_failing, collapse = ", "), ". This page does not test whether a few particular years explain that.") else ""` `r if (length(untested) > 0) paste0("The database also covers ", paste(untested_names, collapse = " and "), ", but neither has a year with both an equity return and a bill rate, so ", if (length(untested) == 1L) "it is" else "they are", " left out of the test.") else ""`
+`r if (deu_flips) paste0("**Germany** fails with all years (t-statistic ", t2(deu_all$t_stat), ") but passes once ", hyper_in_txt, " is removed (t-statistic ", t2(deu_ex$t_stat), "), so its failure comes from ", deu_removed_txt, " out of ", deu_all$n_years, ". ", hyper_in_txt, " was a year of hyperinflation, a period when prices rose so fast that money lost its value: German shares returned ", paste(deu_ret_txt, collapse = " and "), " in paper money.", if (length(hyper_off) > 0) paste0(" ", hyper_off_txt, ", the other hyperinflation year, cannot be tested: the database records no bill rate for it, so it was never in the calculation.") else "") else if ("DEU" %in% failing) "**Germany** fails the test; the table below shows it with and without its hyperinflation year." else ""` `r if (length(other_failing) > 0) paste0("Also failing: ", paste(other_failing, collapse = ", "), ". This page does not test whether a few particular years explain that.") else ""` `r if (length(untested) > 0) paste0("The database also covers ", paste(untested_names, collapse = " and "), ", but neither has a year with both an equity return and a bill rate, so ", if (length(untested) == 1L) "it is" else "they are", " left out of the test.") else ""`
 
 ```{r jst-country-table}
 #| label: jst-country-table
@@ -255,7 +261,7 @@ ggplot(heat, aes(x = decade, y = country, fill = mean_premium)) +
 - **Data period:** `r yr_from` to `r yr_to` (`r format(jst_summary$n_obs, big.mark = ",")` country-year observations).
 - **Source:** Òscar Jordà, Moritz Schularick, and Alan M. Taylor (2017). "Macrofinancial History and the New Business Cycle Facts." In *NBER Macroeconomics Annual 2016*, volume 31, edited by Martin Eichenbaum and Jonathan A. Parker. Chicago: University of Chicago Press. [DOI: 10.1086/690241](https://doi.org/10.1086/690241){target="_blank" rel="noopener noreferrer"}
 
-All target computations are defined in [`R/plan_jst.R`](https://github.com/JohnGavin/historical/blob/main/R/plan_jst.R#L57){target="_blank" rel="noopener noreferrer"}.
+All target computations are defined in [`R/plan_jst.R`](https://github.com/JohnGavin/historical/blob/main/R/plan_jst.R#L`r plan_jst_line`){target="_blank" rel="noopener noreferrer"}.
 
 :::
 

@@ -143,9 +143,9 @@ plan_jst <- function() {
     }),
 
     # ── Germany with and without the hyperinflation year in the sample ─────
-    # The only country that fails the test, and it fails for one reason: the
-    # 1922 hyperinflation. 1923 has no bill rate, so it was never in the
-    # calculation. Both rows are computed with the same function; with no
+    # Germany is the failing country whose result flips without the 1922
+    # hyperinflation year (other countries fail too; this target does not test
+    # them). 1923 has no bill rate, so it was never in the calculation. Both rows are computed with the same function; with no
     # hyperinflation year in the sample there is one row.
     targets::tar_target(jst_germany_hyperinflation, {
       deu <- jst_premium_years(jst_raw) |>
