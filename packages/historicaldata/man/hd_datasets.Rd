@@ -33,6 +33,39 @@ to \code{adjusted_close} so callers see a consistent schema without re-fetching.
 See \code{inst/COLUMN_NAMING.md} for the full canonical-column table and all
 source-system synonyms (GitHub issue \href{https://github.com/JohnGavin/historical/issues/316}{#316}).
 }
+
+\subsection{Update cadence (#863)}{
+
+Each entry also carries \code{expected_update_days} and \code{date_column}. They are
+separate from \code{frequency}, which describes the observation spacing of the
+series, not how often the source is refreshed.
+\itemize{
+\item \code{expected_update_days}: an integer (days between refreshes, taken from
+the dataset's documented schedule), the string \code{"archived"} (no refresh
+by decision, see \code{docs/DATA_SOURCING_LESSONS.md}; not judged for age),
+or \code{NA_integer_} (no schedule is documented, so none is claimed).
+\item \code{date_column}: the column holding the observation date, or
+\code{NA_character_} where the dataset has no observation-date column:
+\code{metadata} and \code{metadata_amendments} (per-ticker and change-log rows),
+\code{jst_macrohistory} (an integer \code{year}), \code{fundamentals} (filing and
+period dates, not observation dates) and \code{kraken_ohlcvt} (a bar \code{time}).
+}
+
+\code{crypto_daily} is 1 because \code{.github/workflows/crypto-daily.yml} refreshes
+it once a day. The 14 \verb{hl_*} Hyperliquid tables are 7 because
+\code{.github/workflows/hl-weekly.yml} runs weekly. No other dataset has a
+documented refresh schedule today.
+}
+
+\subsection{Hyperliquid tables (#870)}{
+
+The 14 single-file tables of \code{HL_HIST_TABLES} (\code{scripts/hl_history_guard.R})
+are registered as \verb{hl_<table>}, for example \code{hl_perp_funding}. Hyperliquid
+perpetuals are synthetic exposure with a funding rate, not ownership of the
+underlying asset. The day-partitioned folders (\code{perp_ctx_5m},
+\code{perp_l2_book}, \code{perp_l2_book_runs}, \code{spot_trades}, \code{spot_trades_runs},
+\code{perp_1m}, \code{perp_5m}, \code{raw}, \code{books_raw}) are not registered.
+}
 }
 \seealso{
 Other discovery: 

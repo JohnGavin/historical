@@ -148,16 +148,22 @@ test_that("registry schema matches actual parquet columns for all datasets (live
   skip_if_no_remote_data()
 
   ds_list <- hd_datasets()
+  unreadable <- character(0)
   for (nm in names(ds_list)) {
     ds <- ds_list[[nm]]
-    # Read one row to get column names without downloading full parquet
+    # An entry with no address, or one that is not an hf:// parquet file
+    # (alphavantage_daily, jst_macrohistory), is passed over by name.
+    if (is.na(ds$url) || !startsWith(ds$url, "hf://")) next
+    # Read one row to get column names without downloading full parquet.
+    # An unreadable file is collected, not skipped on the spot: a skip inside
+    # the loop would stop the check of every entry after it (the hl_* tables).
     actual_cols <- tryCatch(
       duckplyr::read_parquet_duckdb(ds$url) |>
         utils::head(1) |>
         dplyr::collect() |>
         names(),
       error = function(e) {
-        testthat::skip(paste("Cannot reach", nm, "parquet:", conditionMessage(e)))
+        unreadable <<- c(unreadable, paste0(nm, " (", conditionMessage(e), ")"))
         character(0)
       }
     )
@@ -181,5 +187,12 @@ test_that("registry schema matches actual parquet columns for all datasets (live
       setequal(actual_cols, ds$schema),
       label = msg
     )
+    if (startsWith(nm, "hl_")) {
+      message(sprintf("%-24s columns match: %s", nm,
+                      if (setequal(actual_cols, ds$schema)) "yes" else "NO"))
+    }
+  }
+  if (length(unreadable)) {
+    testthat::skip(paste("Cannot reach parquet for:", paste(unreadable, collapse = "; ")))
   }
 })
