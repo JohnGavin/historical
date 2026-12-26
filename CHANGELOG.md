@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-26 (the Solana volumes dataset is in the dataset registry, Refs #871)
+
+### Completed
+- `packages/historicaldata/R/registry.R`: `hd_datasets()` lists `crypto_volume_daily` (columns date, ticker, volume_usd, volume_type, source, updated_at; `expected_update_days` 1 because `crypto-volume-daily.yml` runs daily at 06:41 UTC; `date_column` `date`). The description and the roxygen say the volume is global (summed over every exchange and chain CoinGecko tracks), not Solana-only, and that the keyless history starts 365 days back (2025-12-26). `man/hd_datasets.Rd`, `docs/api-historicaldata.md` and both snapshots regenerated; `test-registry.R` lists the new name and checks its entry. `packages/historicaldata` 0.6.0 -> 0.7.0 (a new registry entry is a feature). No sample fixture: like the `hl_*` tables, the entry is not in the `hd_sample_path()` map.
+- `docs/DATA_SOURCES.md`: the "to be confirmed by the first run" bullet now records the seed run ([run 51931334237](https://github.com/JohnGavin/historical/actions/runs/51931334237)): all 16 tokens fetched keyless on GitHub's shared runners, 5840 rows. It also records what the log cannot show: the fetch step took 395 s, 150 s of which is the configured 10 s spacing, so a 60 s rate-limit wait could have happened, and the script logs no retry that later succeeds.
+
+### Known Limitations
+- One successful run does not prove every later run is keyless-safe. Not yet in the last-checked freshness table.
+
 ## 2026-12-26 (daily traded volume of 16 Solana ecosystem tokens, a new scheduled job, Refs #871)
 
 ### Completed

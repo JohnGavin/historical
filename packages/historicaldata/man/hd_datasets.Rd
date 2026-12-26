@@ -52,9 +52,23 @@ period dates, not observation dates) and \code{kraken_ohlcvt} (a bar \code{time}
 }
 
 \code{crypto_daily} is 1 because \code{.github/workflows/crypto-daily.yml} refreshes
-it once a day. The 14 \verb{hl_*} Hyperliquid tables are 7 because
+it once a day. \code{crypto_volume_daily} is 1 because
+\code{.github/workflows/crypto-volume-daily.yml} refreshes it once a day
+(06:41 UTC). The 14 \verb{hl_*} Hyperliquid tables are 7 because
 \code{.github/workflows/hl-weekly.yml} runs weekly. No other dataset has a
 documented refresh schedule today.
+}
+
+\subsection{Solana volumes (#871)}{
+
+\code{crypto_volume_daily} holds the daily traded volume in US dollars of 16
+Solana ecosystem tokens, one row per \verb{(ticker, date)}, from the keyless
+CoinGecko endpoint, which serves at most 365 days of history (so the first
+run starts 365 days back, 2025-12-26). The volume is global: CoinGecko sums
+every exchange and chain it tracks (\code{volume_type = "aggregated"}), so for
+USDC, USDT, SOL, RENDER and similar tokens it is not Solana-only activity,
+and it is not interchangeable with Yahoo volume. It carries no price column;
+prices are in \code{crypto_daily}.
 }
 
 \subsection{Hyperliquid tables (#870)}{
