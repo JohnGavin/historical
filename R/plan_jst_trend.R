@@ -1,20 +1,26 @@
-# Plan: 200-Year Trend-Following Backtest with JST Data (#431)
+# Plan: Long-Run Trend-Following Backtest with JST Data (#431, #1268)
 #
 # Replicates Alpha Architect's "World's Longest Trend-Following Backtest"
 # using the Jordà-Schularick-Taylor (JST) macrohistory dataset.
-# 17 advanced economies, 1870-2020, annual data.
+# Advanced economies, annual data, 1870-2020; the countries and years actually
+# tested are computed in the caption (the database has gaps).
+#
+# Units: JST returns and rates are FRACTIONS (0.06 = 6%). Nothing here divides
+# them by 100; jst_check_units() stops the build if they look like percent.
 #
 # Strategy (12-year moving-average cross, annual frequency):
 #   Signal at year-end t: if eq_idx_t > MA(12) → long equity in year t+1
 #                         if eq_idx_t < MA(12) → long short-term bills in t+1
 #   At annual granularity, 12 years mirrors the canonical Faber (2007) GTAA
 #   12-month MA convention. Signal is lagged 1 year (no look-ahead).
+#   A gap of missing years starts a new run: the index, the average and the
+#   lag are computed inside a run, so no signal is carried across a gap.
 #
 # Three outputs: per-country metrics, pooled equal-weight, MA-sweep sensitivity.
 #
 # Applicable rules:
 #   underperformance-prior           — 150-year history reveals max-drawdown norms
-#   cross-geography-pervasiveness    — 17 economies, strongest possible test
+#   cross-geography-pervasiveness    — every economy with enough data
 #   backtest-robustness              — MA window is the main sensitivity lever
 #   resulting-prohibition            — underperformance != evidence against strategy
 #
@@ -23,6 +29,43 @@
 #
 # Naming: jt_* (avoids collision with existing jst_* in plan_jst.R)
 # Total targets: 7
+
+# Index, moving average and lagged trend signal for every country-year with
+# both an equity return and a bill rate. Years that are not consecutive start a
+# new run, so nothing is computed across a gap. Rows are returned unfiltered
+# (the first `lookback` years of each run have no signal) and grouped by
+# country: each target applies its own minimum number of years per COUNTRY.
+jst_trend_years <- function(jst_raw, lookback) {
+  jst_check_units(jst_raw)
+  jst_raw |>
+    dplyr::filter(!is.na(.data$eq_tr), !is.na(.data$bill_rate)) |>
+    dplyr::arrange(.data$iso, .data$year) |>
+    dplyr::group_by(.data$iso) |>
+    dplyr::mutate(run = cumsum(c(TRUE, diff(.data$year) != 1L))) |>
+    dplyr::group_by(.data$iso, .data$run) |>
+    dplyr::mutate(
+      # Cumulative equity total-return index (rebased at the run's first year)
+      eq_idx = cumprod(1 + .data$eq_tr),
+      eq_ma  = RcppRoll::roll_mean(
+        .data$eq_idx, n = lookback, fill = NA, align = "right"
+      ),
+      # 1 = above the average (long equity), 0 = below (long bills), lagged one
+      # year so the signal at the end of year t is used in year t + 1.
+      trend_sig = dplyr::lag(as.integer(.data$eq_idx > .data$eq_ma), n = 1L),
+      tf_ret = dplyr::if_else(
+        !is.na(.data$trend_sig) & .data$trend_sig == 1L,
+        .data$eq_tr,
+        .data$bill_rate
+      )
+    ) |>
+    dplyr::group_by(.data$iso)
+}
+
+# Period label of the pooled rows computed without Germany's hyperinflation
+# year(s), e.g. "Full, without Germany 1922". Its own value, never "Full".
+jt_period_without_germany <- function(years) {
+  paste0("Full, without Germany ", jst_year_list(years))
+}
 
 plan_jst_trend <- function() {
   list(
@@ -51,41 +94,16 @@ plan_jst_trend <- function() {
 
 
     # -- Clean data: one row per (iso, year) ------------------------------------
-    # Computes equity total-return index, 12-year trailing MA, and trend signal.
+    # Computes equity total-return index, trailing moving average, and trend signal
+    # through jst_trend_years() (no signal is carried across a gap of years).
     # trend_sig is lagged 1 year so execution is at t+1 (no look-ahead).
+    # The minimum number of years applies per country, not per run of years.
     targets::tar_target(jt_data, {
       library(dplyr)
 
-      ma_lb  <- jt_params$ma_years
       min_yr <- jt_params$min_years
 
-      jst_raw |>
-        dplyr::filter(!is.na(.data$eq_tr), !is.na(.data$bill_rate)) |>
-        dplyr::arrange(.data$iso, .data$year) |>
-        dplyr::group_by(.data$iso) |>
-        dplyr::mutate(
-          # Cumulative equity total-return index (rebased at first obs = 1.0)
-          eq_idx = cumprod(1 + .data$eq_tr / 100),
-
-          # 12-year trailing moving average of the equity index (RcppRoll)
-          eq_ma  = RcppRoll::roll_mean(
-            .data$eq_idx, n = ma_lb, fill = NA, align = "right"
-          ),
-
-          # Trend signal: 1 = above MA (long equity), 0 = below (long bills).
-          # Lag 1 year: signal at year t applies from year t+1 onward.
-          trend_sig = dplyr::lag(
-            as.integer(.data$eq_idx > .data$eq_ma),
-            n = 1L
-          ),
-
-          # Trend-following return: equity if signal=1, bill_rate if signal=0
-          tf_ret = dplyr::if_else(
-            !is.na(.data$trend_sig) & .data$trend_sig == 1L,
-            .data$eq_tr / 100,
-            .data$bill_rate / 100
-          )
-        ) |>
+      jst_trend_years(jst_raw, jt_params$ma_years) |>
         dplyr::filter(!is.na(.data$trend_sig)) |>
         dplyr::filter(dplyr::n() >= min_yr) |>
         dplyr::ungroup() |>
@@ -139,22 +157,22 @@ plan_jst_trend <- function() {
         dplyr::bind_rows(
           dplyr::bind_cols(
             tibble::tibble(iso = cc, strategy = "Buy-and-Hold"),
-            calc_perf(df$eq_tr     / 100, df$bill_rate     / 100, "Full",     bh_lab)),
+            calc_perf(df$eq_tr,      df$bill_rate,      "Full",     bh_lab)),
           dplyr::bind_cols(
             tibble::tibble(iso = cc, strategy = "Buy-and-Hold"),
-            calc_perf(is_df$eq_tr  / 100, is_df$bill_rate  / 100, "Training", bh_lab)),
+            calc_perf(is_df$eq_tr,   is_df$bill_rate,   "Training", bh_lab)),
           dplyr::bind_cols(
             tibble::tibble(iso = cc, strategy = "Buy-and-Hold"),
-            calc_perf(oos_df$eq_tr / 100, oos_df$bill_rate / 100, "OOS",      bh_lab)),
+            calc_perf(oos_df$eq_tr,  oos_df$bill_rate,  "OOS",      bh_lab)),
           dplyr::bind_cols(
             tibble::tibble(iso = cc, strategy = "Trend (MA-12y)"),
-            calc_perf(df$tf_ret,     df$bill_rate     / 100, "Full",     tf_lab)),
+            calc_perf(df$tf_ret,     df$bill_rate,     "Full",     tf_lab)),
           dplyr::bind_cols(
             tibble::tibble(iso = cc, strategy = "Trend (MA-12y)"),
-            calc_perf(is_df$tf_ret,  is_df$bill_rate  / 100, "Training", tf_lab)),
+            calc_perf(is_df$tf_ret,  is_df$bill_rate,  "Training", tf_lab)),
           dplyr::bind_cols(
             tibble::tibble(iso = cc, strategy = "Trend (MA-12y)"),
-            calc_perf(oos_df$tf_ret, oos_df$bill_rate / 100, "OOS",      tf_lab))
+            calc_perf(oos_df$tf_ret, oos_df$bill_rate, "OOS",      tf_lab))
         )
       }))
     }),
@@ -167,19 +185,22 @@ plan_jst_trend <- function() {
 
       oos <- jt_params$oos_start
 
-      pooled <- jt_data |>
-        dplyr::group_by(.data$year) |>
-        dplyr::summarise(
-          n_countries = sum(!is.na(.data$eq_tr)),
-          bh_ret      = mean(.data$eq_tr / 100, na.rm = TRUE),
-          tf_ret      = mean(.data$tf_ret,      na.rm = TRUE),
-          # #937: the pooled series is the cross-country mean of TOTAL
-          # returns, so the matching rf is the cross-country mean bill rate
-          # (mean of excess returns == mean return - mean rf).
-          rf_ret      = mean(.data$bill_rate / 100, na.rm = TRUE),
-          .groups = "drop"
-        ) |>
-        dplyr::filter(.data$n_countries >= 5L)
+      pool_years <- function(d) {
+        d |>
+          dplyr::group_by(.data$year) |>
+          dplyr::summarise(
+            n_countries = sum(!is.na(.data$eq_tr)),
+            bh_ret      = mean(.data$eq_tr,       na.rm = TRUE),
+            tf_ret      = mean(.data$tf_ret,      na.rm = TRUE),
+            # #937: the pooled series is the cross-country mean of TOTAL
+            # returns, so the matching rf is the cross-country mean bill rate
+            # (mean of excess returns == mean return - mean rf).
+            rf_ret      = mean(.data$bill_rate,   na.rm = TRUE),
+            .groups = "drop"
+          ) |>
+          dplyr::filter(.data$n_countries >= 5L)
+      }
+      pooled <- pool_years(jt_data)
 
       # Sharpe on the EXCESS basis through the return-basis registry (both
       # pooled series are TOTAL returns; see jt_country_metrics).
@@ -209,7 +230,7 @@ plan_jst_trend <- function() {
       bh_lab <- "Research: JST equity total return"
       tf_lab <- "Research: JST equity/bills trend"
 
-      dplyr::bind_rows(
+      main_rows <- dplyr::bind_rows(
         dplyr::bind_cols(
           tibble::tibble(strategy = "Pooled Buy-and-Hold"),
           calc_perf(pooled$bh_ret,   pooled$rf_ret,   "Full",     bh_lab)),
@@ -229,6 +250,32 @@ plan_jst_trend <- function() {
           tibble::tibble(strategy = "Pooled Trend (MA-12y)"),
           calc_perf(oos_pool$tf_ret, oos_pool$rf_ret, "OOS",      tf_lab))
       )
+
+      # Germany's hyperinflation year (1922) is one extreme return. The same
+      # full-period comparison without it, as its own labelled rows (own
+      # `period` value, never "Full"). Present only when such a year is in the
+      # data.
+      removed <- sort(intersect(
+        JST_HYPERINFLATION_YEARS, jt_data$year[jt_data$iso == "DEU"]
+      ))
+      if (length(removed) == 0L) {
+        main_rows
+      } else {
+        no_deu <- dplyr::filter(
+          jt_data, !(.data$iso == "DEU" & .data$year %in% removed)
+        )
+        pooled_ex <- pool_years(no_deu)
+        ex_lab    <- jt_period_without_germany(removed)
+        dplyr::bind_rows(
+          main_rows,
+          dplyr::bind_cols(
+            tibble::tibble(strategy = "Pooled Buy-and-Hold"),
+            calc_perf(pooled_ex$bh_ret, pooled_ex$rf_ret, ex_lab, bh_lab)),
+          dplyr::bind_cols(
+            tibble::tibble(strategy = "Pooled Trend (MA-12y)"),
+            calc_perf(pooled_ex$tf_ret, pooled_ex$rf_ret, ex_lab, tf_lab))
+        )
+      }
     }),
 
 
@@ -241,31 +288,22 @@ plan_jst_trend <- function() {
       ma_windows <- jt_params$ma_sweep
 
       dplyr::bind_rows(lapply(ma_windows, function(lb) {
-        per_country <- jst_raw |>
-          dplyr::filter(!is.na(.data$eq_tr), !is.na(.data$bill_rate)) |>
-          dplyr::arrange(.data$iso, .data$year) |>
-          dplyr::group_by(.data$iso) |>
-          dplyr::mutate(
-            eq_idx    = cumprod(1 + .data$eq_tr / 100),
-            eq_ma     = RcppRoll::roll_mean(.data$eq_idx, n = lb, fill = NA, align = "right"),
-            sig       = dplyr::lag(as.integer(.data$eq_idx > .data$eq_ma), 1L),
-            tf_ret_lb = dplyr::if_else(
-              !is.na(.data$sig) & .data$sig == 1L,
-              .data$eq_tr / 100, .data$bill_rate / 100
-            )
-          ) |>
-          dplyr::filter(!is.na(.data$sig), dplyr::n() >= 30L) |>
+        # Same index, average, lag and gap rule as jt_data (jst_trend_years).
+        # The 30-year minimum applies per COUNTRY (the rows kept by the
+        # signal filter in one pass with the count, as before), not per run.
+        per_country <- jst_trend_years(jst_raw, lb) |>
+          dplyr::filter(!is.na(.data$trend_sig), dplyr::n() >= 30L) |>
           dplyr::ungroup()
 
         pooled <- per_country |>
           dplyr::group_by(.data$year) |>
           dplyr::summarise(
             n_c    = dplyr::n_distinct(.data$iso),
-            tf_ret = mean(.data$tf_ret_lb, na.rm = TRUE),
-            bh_ret = mean(.data$eq_tr / 100, na.rm = TRUE),
+            tf_ret = mean(.data$tf_ret, na.rm = TRUE),
+            bh_ret = mean(.data$eq_tr, na.rm = TRUE),
             # #937: cross-country mean bill rate = the rf matching the pooled
             # (mean of TOTAL returns) series.
-            rf_ret = mean(.data$bill_rate / 100, na.rm = TRUE),
+            rf_ret = mean(.data$bill_rate, na.rm = TRUE),
             .groups = "drop"
           ) |>
           dplyr::filter(.data$n_c >= 5L)
@@ -298,7 +336,7 @@ plan_jst_trend <- function() {
 
     # -- Pervasiveness: fraction of countries where trend beats buy-and-hold ----
     # Per cross-geography-pervasiveness rule: document evidence across independent
-    # geographies. 17 economies is the strongest possible test.
+    # geographies: every economy with enough years of data is tested.
     targets::tar_target(jt_pervasiveness, {
       library(dplyr)
 
@@ -331,6 +369,9 @@ plan_jst_trend <- function() {
 
 
     # -- Dynamic caption --------------------------------------------------------
+    # States results only: counts, pooled Sharpe ratios and which one is higher.
+    # No pass or fail word and no typed threshold (#1268). Pooled rows are
+    # picked by exact strategy and period, never by pattern.
     targets::tar_target(jt_caption, {
       library(dplyr)
 
@@ -341,32 +382,64 @@ plan_jst_trend <- function() {
       oos   <- jt_params$oos_start
       ma    <- jt_params$ma_years
 
-      pool_full <- jt_pooled |>
-        dplyr::filter(grepl("Trend", .data$strategy), .data$period == "Full")
-      pool_oos  <- jt_pooled |>
-        dplyr::filter(grepl("Trend", .data$strategy), .data$period == "OOS")
-      bh_full   <- jt_pooled |>
-        dplyr::filter(grepl("Buy-and-Hold", .data$strategy), .data$period == "Full")
+      pick <- function(strategy, period) {
+        r <- jt_pooled[jt_pooled$strategy == strategy & jt_pooled$period == period, ]
+        if (nrow(r) > 0L) r[1L, ] else NULL
+      }
+      val <- function(r, col) if (is.null(r)) NA else r[[col]]
 
-      tf_cagr   <- if (nrow(pool_full) > 0) pool_full$cagr[1]   else NA
-      tf_sharpe <- if (nrow(pool_full) > 0) pool_full$sharpe[1] else NA
-      bh_cagr   <- if (nrow(bh_full)  > 0) bh_full$cagr[1]     else NA
-      tf_oos_sh <- if (nrow(pool_oos)  > 0) pool_oos$sharpe[1]  else NA
-      yr_range  <- paste0(min(jt_data$year), "-", max(jt_data$year))
+      tf_full <- pick("Pooled Trend (MA-12y)",  "Full")
+      bh_full <- pick("Pooled Buy-and-Hold",    "Full")
+      tf_oos  <- pick("Pooled Trend (MA-12y)",  "OOS")
+      bh_oos  <- pick("Pooled Buy-and-Hold",    "OOS")
+
+      compare <- function(tf, bh) {
+        if (is.na(tf) || is.na(bh)) {
+          "trend and buy and hold cannot be compared (no pooled result)"
+        } else if (tf < bh) {
+          "trend is below buy and hold"
+        } else if (tf > bh) {
+          "trend is above buy and hold"
+        } else {
+          "trend is level with buy and hold"
+        }
+      }
+
+      # Rows computed without Germany's hyperinflation year carry their own
+      # period value; take that value from the table and match it exactly.
+      ex_period <- setdiff(unique(jt_pooled$period), c("Full", "Training", "OOS"))
+      ex_text <- ""
+      if (length(ex_period) == 1L) {
+        tf_ex <- pick("Pooled Trend (MA-12y)", ex_period)
+        bh_ex <- pick("Pooled Buy-and-Hold",   ex_period)
+        ex_text <- paste0(
+          " Same comparison (", ex_period, "): trend Sharpe ", val(tf_ex, "sharpe"),
+          " vs buy-and-hold ", val(bh_ex, "sharpe"), "; ",
+          compare(val(tf_ex, "sharpe"), val(bh_ex, "sharpe")), "."
+        )
+      }
+
+      yr_range <- paste0(min(jt_data$year), "-", max(jt_data$year))
 
       paste0(
-        "200-Year Trend-Following Backtest with JST Data (#431). ",
+        "Long-run trend-following backtest with JST data (#431). ",
         "MA-cross trend strategy (", ma, "-year lookback) applied annually ",
-        "to equity total returns across ", n_c, " advanced economies (JST dataset, ",
+        "to equity total returns in ", n_c, " advanced economies (JST dataset, ",
         yr_range, "). Signal: long equity when price > MA(", ma, "y), else ",
-        "short-term bills; 1-year signal lag (no look-ahead). Cost = 0 (annual rebalance). ",
-        "Pooled equal-weight: trend CAGR ", tf_cagr, "% vs buy-and-hold ", bh_cagr, "%, ",
-        "Sharpe ", tf_sharpe, ". OOS (", oos, "+) Sharpe: ", tf_oos_sh, ". ",
-        "Cross-geography pervasiveness: trend beats buy-and-hold in ", n_w, "/", n_c,
-        " countries (", pct_w, "%), avg Sharpe lift = ", lift,
-        " - cross-geography-pervasiveness rule: passed. ",
+        "short-term bills; 1-year signal lag (no look-ahead); no signal is ",
+        "carried across a gap of missing years. Cost = 0 (annual rebalance), ",
+        "which favours trend. ",
+        "Pooled equal-weight, full period: trend CAGR ", val(tf_full, "cagr"),
+        "% vs buy-and-hold ", val(bh_full, "cagr"), "%; Sharpe ",
+        val(tf_full, "sharpe"), " vs ", val(bh_full, "sharpe"), ", so ",
+        compare(val(tf_full, "sharpe"), val(bh_full, "sharpe")), ". ",
+        "OOS (", oos, "+) Sharpe: trend ", val(tf_oos, "sharpe"),
+        " vs buy-and-hold ", val(bh_oos, "sharpe"), ". ",
+        "Trend beats buy-and-hold in ", n_w, "/", n_c,
+        " countries (", pct_w, "%), avg Sharpe lift = ", lift, ".",
+        ex_text, " ",
         "Sensitivity: MA lookback swept at 6/12/24 years (jt_sensitivity target). ",
-        "Rules applied: underperformance-prior (150yr history documents drawdown norms), ",
+        "Rules applied: underperformance-prior (long history documents drawdown norms), ",
         "cross-geography-pervasiveness (", n_c, " economies), ",
         "backtest-robustness (MA window is the main lever), ",
         "resulting-prohibition (underperformance within historical range != evidence against)."

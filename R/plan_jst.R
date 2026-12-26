@@ -57,8 +57,39 @@ jst_add_country <- function(x, jst_raw) {
   dplyr::relocate(x, country, .after = iso)
 }
 
+# Stops when the equity return or the bill rate looks like a percentage instead
+# of a fraction (JST stores 0.06 for 6%). On the real data the median absolute
+# values are about 0.12 and 0.04; in percent they would be about 12 and 4.
+jst_check_units <- function(jst_raw) {
+  med <- vapply(
+    c("eq_tr", "bill_rate"),
+    function(col) {
+      v <- jst_raw[[col]]
+      if (is.null(v) || all(is.na(v))) return(NA_real_)
+      stats::median(abs(v), na.rm = TRUE)
+    },
+    numeric(1)
+  )
+  empty <- names(med)[is.na(med)]
+  if (length(empty) > 0L) {
+    cli::cli_abort(c(
+      "x" = "JST data: cannot check units: no values in {.field {empty}}.",
+      "i" = "JST returns and rates are fractions (0.06 = 6%); the check needs at least one value."
+    ))
+  }
+  big <- names(med)[med > 1]
+  if (length(big) > 0L) {
+    cli::cli_abort(c(
+      "x" = "{.field {big}} look like percentages: median absolute value {.val {signif(med[big], 3)}}.",
+      "i" = "JST returns and rates must be fractions (0.06 = 6%); do not divide or multiply them."
+    ))
+  }
+  invisible(jst_raw)
+}
+
 # Equity premium in percent for every country-year with both inputs present.
 jst_premium_years <- function(jst_raw) {
+  jst_check_units(jst_raw)
   jst_raw |>
     dplyr::filter(!is.na(eq_tr), !is.na(bill_rate)) |>
     dplyr::mutate(equity_premium = 100 * (eq_tr - bill_rate))

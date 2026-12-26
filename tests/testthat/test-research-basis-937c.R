@@ -24,6 +24,7 @@ source(here::here("R/utils_metrics.R"))
 source(here::here("R/plan_rafi.R"))
 source(here::here("R/plan_european_overlay.R"))
 source(here::here("R/plan_vix_macro_overlay.R"))
+source(here::here("R/plan_jst.R"))
 source(here::here("R/plan_jst_trend.R"))
 
 .target_command <- function(target_list, name) {
@@ -232,8 +233,8 @@ test_that("vmo_results Sharpe is on the excess basis; overlay cash leg earns 0, 
     n <- length(years)
     tibble::tibble(
       iso = paste0("C", i), year = years,
-      eq_tr = stats::runif(n, 2, 12),        # percent, always positive => trend always long
-      bond_tr = 3, bill_rate = stats::runif(n, 1, 6)
+      eq_tr = stats::runif(n, 0.02, 0.12),   # fraction, always positive => trend always long
+      bond_tr = 3, bill_rate = stats::runif(n, 0.01, 0.06)
     )
   }))
 }
@@ -246,33 +247,33 @@ test_that("jt_country_metrics Sharpe is on the excess basis (bill rate deducted)
   raw <- .jt_toy()
   jt_data <- raw |>
     dplyr::group_by(iso) |>
-    dplyr::mutate(eq_idx = cumprod(1 + eq_tr / 100), eq_ma = NA_real_,
-                  trend_sig = 1L, tf_ret = eq_tr / 100) |>
+    dplyr::mutate(eq_idx = cumprod(1 + eq_tr), eq_ma = NA_real_,
+                  trend_sig = 1L, tf_ret = eq_tr) |>
     dplyr::ungroup()
   out <- .run(.target_command(plan_jst_trend(), "jt_country_metrics"),
               jt_params = list(oos_start = 1950L), jt_data = jt_data)
   c1 <- jt_data[jt_data$iso == "C1", ]
   bh <- out[out$iso == "C1" & out$strategy == "Buy-and-Hold" & out$period == "Full", ]
-  expect_equal(bh$sharpe, round(.annual_excess_sharpe(c1$eq_tr / 100, c1$bill_rate / 100), 3))
-  expect_gt(abs(bh$sharpe - round(.annual_excess_sharpe(c1$eq_tr / 100, 0), 3)), 0.05)
+  expect_equal(bh$sharpe, round(.annual_excess_sharpe(c1$eq_tr, c1$bill_rate), 3))
+  expect_gt(abs(bh$sharpe - round(.annual_excess_sharpe(c1$eq_tr, 0), 3)), 0.05)
   # OOS slice uses the OOS slice's own bill rates
   o <- c1[c1$year >= 1950, ]
   bh_oos <- out[out$iso == "C1" & out$strategy == "Buy-and-Hold" & out$period == "OOS", ]
-  expect_equal(bh_oos$sharpe, round(.annual_excess_sharpe(o$eq_tr / 100, o$bill_rate / 100), 3))
+  expect_equal(bh_oos$sharpe, round(.annual_excess_sharpe(o$eq_tr, o$bill_rate), 3))
 })
 
 test_that("jt_pooled Sharpe is on the excess basis (pooled bill rate deducted)", {
   raw <- .jt_toy()
   jt_data <- raw |>
     dplyr::group_by(iso) |>
-    dplyr::mutate(eq_idx = cumprod(1 + eq_tr / 100), eq_ma = NA_real_,
-                  trend_sig = 1L, tf_ret = eq_tr / 100) |>
+    dplyr::mutate(eq_idx = cumprod(1 + eq_tr), eq_ma = NA_real_,
+                  trend_sig = 1L, tf_ret = eq_tr) |>
     dplyr::ungroup()
   out <- .run(.target_command(plan_jst_trend(), "jt_pooled"),
               jt_params = list(oos_start = 1950L), jt_data = jt_data)
   by_year <- jt_data |>
     dplyr::group_by(year) |>
-    dplyr::summarise(bh = mean(eq_tr / 100), rf = mean(bill_rate / 100), .groups = "drop")
+    dplyr::summarise(bh = mean(eq_tr), rf = mean(bill_rate), .groups = "drop")
   row <- out[out$strategy == "Pooled Buy-and-Hold" & out$period == "Full", ]
   expect_equal(row$sharpe, round(.annual_excess_sharpe(by_year$bh, by_year$rf), 3))
   expect_gt(abs(row$sharpe - round(.annual_excess_sharpe(by_year$bh, 0), 3)), 0.05)
@@ -295,7 +296,7 @@ test_that("jt_sensitivity tf/bh Sharpe are on the excess basis", {
     dplyr::ungroup()
   by_year <- kept |>
     dplyr::group_by(year) |>
-    dplyr::summarise(r = mean(eq_tr / 100), rf = mean(bill_rate / 100), .groups = "drop")
+    dplyr::summarise(r = mean(eq_tr), rf = mean(bill_rate), .groups = "drop")
   expect_equal(out$bh_sharpe, round(.annual_excess_sharpe(by_year$r, by_year$rf), 3))
   expect_equal(out$tf_sharpe, out$bh_sharpe)
   expect_gt(abs(out$bh_sharpe - round(.annual_excess_sharpe(by_year$r, 0), 3)), 0.05)
