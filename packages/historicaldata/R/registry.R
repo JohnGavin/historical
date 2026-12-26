@@ -50,12 +50,14 @@
 #'
 #' `crypto_volume_daily` holds the daily traded volume in US dollars of 16
 #' Solana ecosystem tokens, one row per `(ticker, date)`, from the keyless
-#' CoinGecko endpoint, which serves at most 365 days of history (so the first
-#' run starts 365 days back, 2025-12-26). The volume is global: CoinGecko sums
-#' every exchange and chain it tracks (`volume_type = "aggregated"`), so for
-#' USDC, USDT, SOL, RENDER and similar tokens it is not Solana-only activity,
-#' and it is not interchangeable with Yahoo volume. It carries no price column;
-#' prices are in `crypto_daily`.
+#' CoinGecko endpoint. History starts 2025-12-26 (the first run was limited to
+#' 365 days, the keyless cap) and accumulates from there. The volume is global:
+#' CoinGecko sums every exchange and chain it tracks
+#' (`volume_type = "aggregated"`), so for USDC, USDT, SOL, RENDER and similar
+#' tokens it is not Solana-only activity, and it is not interchangeable with
+#' Yahoo volume. It carries no price column. `crypto_daily` has prices for only
+#' 7 of the 16 tokens (BONK, HNT, PYTH, RAY, SOL, USDC, USDT); the other 9 have
+#' none there. The token list is in `docs/DATA_SOURCES.md`.
 #'
 #' ## Hyperliquid tables (#870)
 #'
@@ -117,8 +119,9 @@ hd_core_datasets <- function() {
         "keyless). One row per (ticker, date). GLOBAL volume summed over every ",
         "exchange and chain CoinGecko tracks (volume_type = 'aggregated'), NOT ",
         "Solana-only activity, and not interchangeable with Yahoo volume. ",
-        "History starts 365 days back (keyless cap), 2025-12-26. No price ",
-        "column: see crypto_daily. See GitHub issue #871."
+        "History starts 2025-12-26 (the first run was limited to 365 days) ",
+        "and accumulates from there. No price column; crypto_daily has prices ",
+        "for only 7 of the 16 tokens. See GitHub issue #871."
       )
     ),
     macro_daily = list(

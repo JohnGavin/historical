@@ -63,12 +63,14 @@ documented refresh schedule today.
 
 \code{crypto_volume_daily} holds the daily traded volume in US dollars of 16
 Solana ecosystem tokens, one row per \verb{(ticker, date)}, from the keyless
-CoinGecko endpoint, which serves at most 365 days of history (so the first
-run starts 365 days back, 2025-12-26). The volume is global: CoinGecko sums
-every exchange and chain it tracks (\code{volume_type = "aggregated"}), so for
-USDC, USDT, SOL, RENDER and similar tokens it is not Solana-only activity,
-and it is not interchangeable with Yahoo volume. It carries no price column;
-prices are in \code{crypto_daily}.
+CoinGecko endpoint. History starts 2025-12-26 (the first run was limited to
+365 days, the keyless cap) and accumulates from there. The volume is global:
+CoinGecko sums every exchange and chain it tracks
+(\code{volume_type = "aggregated"}), so for USDC, USDT, SOL, RENDER and similar
+tokens it is not Solana-only activity, and it is not interchangeable with
+Yahoo volume. It carries no price column. \code{crypto_daily} has prices for only
+7 of the 16 tokens (BONK, HNT, PYTH, RAY, SOL, USDC, USDT); the other 9 have
+none there. The token list is in \code{docs/DATA_SOURCES.md}.
 }
 
 \subsection{Hyperliquid tables (#870)}{
