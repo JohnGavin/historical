@@ -180,6 +180,121 @@ evidence. **Detection** says whether the sample is long enough to tell the strat
 Sharpe ratio from zero. **DSR p** is the deflated Sharpe ratio p-value, which corrects
 for the number of strategies tried.
 
+#### Retired experiments
+
+```{r}
+#| label: retired-eur-setup
+#| include: false
+eur_p    <- safe_tar_read("eur_params")
+eur_sens <- safe_tar_read("eur_ciss_sensitivity")
+eur_res  <- safe_tar_read("eur_results")
+eur_ok   <- !is.null(eur_p) && !is.null(eur_sens) && !is.null(eur_res) && nrow(eur_sens) > 0
+
+if (eur_ok) {
+  main_delay <- eur_p$signal_delay_days
+  delays     <- sort(unique(eur_sens$delay_days))
+  n_funds    <- length(unique(eur_sens$ticker))
+  n_combos   <- nrow(eur_sens)
+  n_below    <- sum(eur_sens$below_buyhold)
+  at_main    <- eur_sens[eur_sens$delay_days == main_delay, ]
+  n_below_main <- sum(at_main$below_buyhold)
+  vix_oos <- eur_res[eur_res$period == "OOS", ]
+  vix_bh  <- vix_oos[vix_oos$strategy == "Buy & Hold", c("ticker", "hac_sharpe")]
+  vix_ov  <- vix_oos[vix_oos$strategy == "RSC Overlay", c("ticker", "hac_sharpe")]
+  vix_cmp <- merge(vix_bh, vix_ov, by = "ticker", suffixes = c("_bh", "_ov"))
+  n_vix_below <- sum(vix_cmp$hac_sharpe_ov < vix_cmp$hac_sharpe_bh)
+  pct <- function(x) sprintf("%s%%", format(round(x * 100, 2), drop0trailing = TRUE))
+  expo <- c(eur_p$exposure_benign, eur_p$exposure_cautious, eur_p$exposure_hostile)
+  window_txt <- paste(format(min(eur_sens$window_start), "%d %B %Y"), "to",
+                      format(max(eur_sens$window_end), "%d %B %Y"))
+}
+```
+
+```{r}
+#| label: retired-eur-text
+#| results: asis
+if (!eur_ok) {
+  cat("*`eur_params`, `eur_ciss_sensitivity` or `eur_results` not available. Run `tar_make()`.*\n")
+} else {
+  cat(
+    "**European Overlay (retired).** This page tested whether a market-stress signal could time ",
+    "five European equity funds (ETFs, exchange-traded funds). The overlay held ",
+    paste(pct(expo), collapse = ", "), " of the fund in shares, the rest in cash, when stress was ",
+    "low, middling or high. One version used the ECB's ",
+    "<a href='https://www.ecb.europa.eu/pub/pdf/scpwps/ecbwp1426.pdf' target='_blank' rel='noopener noreferrer'>CISS</a> ",
+    "(Composite Indicator of Systemic Stress, a daily index of stress in financial markets; this page ",
+    "uses its equity part). The other used the US VIX (an index of the stock-market swings that US ",
+    "options prices imply). It was never a registered strategy, so it has no verdict row above. ",
+    "It is kept here so that its old result is not mistaken for evidence. ",
+    "The old address (european-overlay.html) redirects to this page.\n\n", sep = "")
+  cat(
+    "**Why it was retired.** The published result was wrong in two ways. It traded on each day's ",
+    "CISS reading although the ECB publishes the index with a delay (see below), and it took its cut-offs for ",
+    "low, middling and high stress from the whole sample, including the test years. ",
+    "Neither was possible in practice. Corrected for both, and charged the US overlay's ",
+    "switching cost (", pct(eur_p$switch_cost), " of the position traded, on both legs), the CISS overlay's ",
+    "Sharpe ratio (return per unit of risk, after the risk-free rate) is below buy and hold on ",
+    n_below_main, " of ", n_funds, " funds at the assumed ", main_delay, "-trading-day delay, over ",
+    window_txt, ".\n\n", sep = "")
+}
+```
+
+```{r}
+#| label: retired-eur-table
+if (eur_ok) {
+  wide <- tidyr::pivot_wider(
+    eur_sens[, c("asset", "delay_days", "sharpe_overlay")],
+    names_from = delay_days, values_from = sharpe_overlay,
+    names_glue = "{delay_days}-day delay"
+  )
+  bh <- unique(eur_sens[, c("asset", "sharpe_buyhold")])
+  tbl <- merge(bh, wide, by = "asset", sort = FALSE)
+  names(tbl)[names(tbl) == "asset"] <- "Fund"
+  names(tbl)[names(tbl) == "sharpe_buyhold"] <- "Buy and hold"
+  main_col <- paste0(main_delay, "-day delay")
+  names(tbl)[names(tbl) == main_col] <- paste0(main_col, " (assumed)")
+
+  DT::datatable(
+    tbl, rownames = FALSE, filter = "none", options = list(dom = "t"),
+    caption = hd_caption(
+      paste0("Sharpe ratio of buy and hold and of the corrected CISS overlay, ", window_txt,
+             ", by publication delay in trading days. The overlay is below buy and hold in ",
+             n_below, " of ", n_combos, " fund-and-delay cases."),
+      short = "Sharpe ratio of buy and hold and of the corrected CISS overlay, by publication delay.",
+      style_extra = " font-weight: normal;"
+    )
+  ) |> DT::formatRound(setdiff(names(tbl), "Fund"), 3)
+}
+```
+
+```{r}
+#| label: retired-eur-caveats
+#| results: asis
+if (eur_ok) {
+  cat(
+    "\n**The publication delay.** ", htmltools::htmlEscape(eur_p$signal_delay_note), " ",
+    "So the table shows the result at every delay tried (",
+    paste(delays, collapse = ", "), " trading days). ",
+    if (n_below == n_combos) {
+      paste0("The CISS overlay is below buy and hold at all ", length(delays), " delays on all ",
+             n_funds, " funds, so the verdict does not depend on the delay chosen. ")
+    } else {
+      paste0("The CISS overlay is below buy and hold in ", n_below, " of ", n_combos,
+             " cases, so the verdict does depend on the delay chosen. ")
+    },
+    "\n\n**The VIX version** (the US stress signal applied to the same funds, same switching cost) is ",
+    "below buy and hold on ", n_vix_below, " of ", nrow(vix_cmp), " funds over the same window. ",
+    "One timing question is open: for the German-listed fund (EXSA.DE) the previous US day's VIX ",
+    "close may arrive after that day's position would be set, so its VIX result may use ",
+    "information it could not have had. The effect was not measured.\n\n",
+    "**Sources.** CISS method: ",
+    "<a href='https://www.ecb.europa.eu/pub/pdf/scpwps/ecbwp1426.pdf' target='_blank' rel='noopener noreferrer'>Holl&oacute;, Kremer and Lo Duca (2012), ECB Working Paper 1426</a>; ",
+    "data: <a href='https://data.ecb.europa.eu/data/datasets/CISS' target='_blank' rel='noopener noreferrer'>ECB CISS data portal</a>. ",
+    "Code: <code>R/plan_european_overlay.R</code>, targets <code>eur_ciss_sensitivity</code>, ",
+    "<code>eur_ciss_results</code> and <code>eur_results</code>.\n", sep = "")
+}
+```
+
 #### Related Vignettes
 
 - **[Strategy Leaderboard](leaderboard.html)** — the full ranking, with each strategy's Keep / Watch / Failed verdict

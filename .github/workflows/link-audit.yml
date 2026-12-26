@@ -107,7 +107,7 @@ jobs:
             'https://johngavin.github.io/historical/macro-defense-rotation.html' \
             'https://johngavin.github.io/historical/evidence.html' \
             'https://johngavin.github.io/historical/quiz.html' \
-            'https://johngavin.github.io/historical/european-overlay.html'
+            'https://johngavin.github.io/historical/failures.html'
 
       - name: Upload lychee report
         if: always()
