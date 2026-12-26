@@ -29,7 +29,7 @@ format:
           /* the A-/A+ buttons are added right after the toggle (vignette-shared.js);
              on this page the toggle is out of the page flow, so they sit beside it */
           .quarto-color-scheme-toggle.top-right + .hd-font-controls {
-            position: absolute; top: 52px; right: 36px; margin: 0; z-index: 1000;
+            position: absolute; top: 52px; right: 44px; margin: 0; z-index: 1000;
           }
           /* cells and headers wrap instead of running on (vignette-shared.css
              sets nowrap), so the table fits its box at the body text size and
