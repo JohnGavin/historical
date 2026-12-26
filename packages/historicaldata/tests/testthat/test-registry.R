@@ -2,7 +2,12 @@ test_that("hd_datasets returns expected structure", {
   ds <- hd_datasets()
   expect_type(ds, "list")
   expect_true(length(ds) >= 2)
-  expect_named(ds, c("equity_daily", "crypto_daily", "macro_daily", "factors", "macro_vintages", "metadata", "metadata_amendments", "fundamentals", "jst_macrohistory", "alphavantage_daily", "kraken_ohlcvt"), ignore.order = TRUE)
+  expect_named(ds, c("equity_daily", "crypto_daily", "macro_daily", "factors", "macro_vintages", "metadata", "metadata_amendments", "fundamentals", "jst_macrohistory", "alphavantage_daily", "kraken_ohlcvt",
+                    paste0("hl_", c("perp_daily", "perp_hourly", "perp_15m", "spot_daily",
+                                    "spot_hourly", "spot_15m", "perp_4h", "spot_4h",
+                                    "perp_funding", "perp_funding_daily", "perp_oi_snapshot",
+                                    "perp_dexs", "perp_markets", "perp_dex_params"))),
+               ignore.order = TRUE)
 
   # Each dataset has required fields
   for (nm in names(ds)) {

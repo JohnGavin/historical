@@ -40,12 +40,30 @@
 #'   period dates, not observation dates) and `kraken_ohlcvt` (a bar `time`).
 #'
 #' `crypto_daily` is 1 because `.github/workflows/crypto-daily.yml` refreshes
-#' it once a day. No other dataset has a documented refresh schedule today.
+#' it once a day. The 14 `hl_*` Hyperliquid tables are 7 because
+#' `.github/workflows/hl-weekly.yml` runs weekly. No other dataset has a
+#' documented refresh schedule today.
+#'
+#' ## Hyperliquid tables (#870)
+#'
+#' The 14 single-file tables of `HL_HIST_TABLES` (`scripts/hl_history_guard.R`)
+#' are registered as `hl_<table>`, for example `hl_perp_funding`. Hyperliquid
+#' perpetuals are synthetic exposure with a funding rate, not ownership of the
+#' underlying asset. The day-partitioned folders (`perp_ctx_5m`,
+#' `perp_l2_book`, `perp_l2_book_runs`, `spot_trades`, `spot_trades_runs`,
+#' `perp_1m`, `perp_5m`, `raw`, `books_raw`) are not registered.
 #'
 #' @return Named list of dataset metadata
 #' @family discovery
 #' @export
 hd_datasets <- function() {
+  c(hd_core_datasets(), hd_hl_datasets())
+}
+
+#' The registry entries that are written out one by one
+#' @return Named list of dataset metadata
+#' @noRd
+hd_core_datasets <- function() {
   list(
     equity_daily = list(
       url = hd_base_url("equity_daily.parquet"),
@@ -205,6 +223,112 @@ hd_datasets <- function() {
       )
     )
   )
+}
+
+#' The Hyperliquid single-file tables, registered as `hl_<table>` (#863, #870)
+#'
+#' One row of `spec` per table of `HL_HIST_TABLES` (`scripts/hl_history_guard.R`,
+#' the one home of that list), so there is one small helper instead of fourteen
+#' hand-copied blocks. Each `schema` was read from the columns of the published
+#' file on 2026-12-26, never guessed; the live schema test in
+#' `test-remote-live.R` re-checks them. `expected_update_days` is 7 because
+#' `.github/workflows/hl-weekly.yml` runs weekly (cron `23 3 * * 0`).
+#'
+#' `date_column` is the `when` column of `HL_HIST_TABLES` with two exceptions:
+#' `hl_perp_funding` uses `time` (a timestamp) instead of `time_ms` (epoch
+#' milliseconds), and `hl_perp_dexs` uses `fetched_at`, which every run
+#' rewrites (`when` is NA there only because its minimum may move).
+#' `hl_perp_markets` has only `source_fetched_at`, which is carried forward,
+#' so its `date_column` stays `NA`.
+#'
+#' Day-partitioned Hyperliquid folders (`perp_ctx_5m`, `perp_l2_book`,
+#' `perp_l2_book_runs`, `spot_trades`, `spot_trades_runs`, `perp_1m`,
+#' `perp_5m`, `raw`, `books_raw`) are not registered: the registry's readers
+#' take one file per dataset.
+#'
+#' @return Named list of dataset metadata
+#' @noRd
+hd_hl_datasets <- function() {
+  candle_cols <- c("dex", "coin", "symbol", "instrument_type", "source", "open",
+                   "high", "low", "close", "volume_base", "n_trades", "traded",
+                   "close_time", "market_class", "is_delisted", "pair_name",
+                   "base_token", "quote_token")
+  daily_cols <- c("date", candle_cols)
+  timed_cols <- c("time", candle_cols)
+  perp_note <- paste(
+    "Hyperliquid perpetuals are synthetic exposure with a funding rate,",
+    "not ownership of the underlying asset."
+  )
+  spec <- list(
+    perp_daily = list(
+      schema = daily_cols, frequency = "daily", date_column = "date",
+      description = "Hyperliquid perpetual daily OHLCV bars."),
+    perp_hourly = list(
+      schema = timed_cols, frequency = "hourly", date_column = "time",
+      description = "Hyperliquid perpetual hourly OHLCV bars."),
+    perp_15m = list(
+      schema = timed_cols, frequency = "15min", date_column = "time",
+      description = "Hyperliquid perpetual 15-minute OHLCV bars."),
+    spot_daily = list(
+      schema = daily_cols, frequency = "daily", date_column = "date",
+      description = "Hyperliquid spot-market daily OHLCV bars."),
+    spot_hourly = list(
+      schema = timed_cols, frequency = "hourly", date_column = "time",
+      description = "Hyperliquid spot-market hourly OHLCV bars."),
+    spot_15m = list(
+      schema = timed_cols, frequency = "15min", date_column = "time",
+      description = "Hyperliquid spot-market 15-minute OHLCV bars."),
+    perp_4h = list(
+      schema = timed_cols, frequency = "4h", date_column = "time",
+      description = "Hyperliquid perpetual 4-hour OHLCV bars."),
+    spot_4h = list(
+      schema = timed_cols, frequency = "4h", date_column = "time",
+      description = "Hyperliquid spot-market 4-hour OHLCV bars."),
+    perp_funding = list(
+      schema = c("dex", "coin", "time_ms", "time", "funding_rate", "premium",
+                 "interval_hours", "rate_per_hour", "offset_min", "offset_outlier"),
+      frequency = "hourly", date_column = "time",
+      description = paste("Hyperliquid perpetual funding-rate history, one row per",
+                          "funding event. `time` is the timestamp; `time_ms` is the",
+                          "same instant in epoch milliseconds (the upsert key).")),
+    perp_funding_daily = list(
+      schema = c("date", "dex", "coin", "funding_sum", "n_hours"),
+      frequency = "daily", date_column = "date",
+      description = "Hyperliquid perpetual funding summed per day."),
+    perp_oi_snapshot = list(
+      schema = c("fetched_at", "dex", "coin", "open_interest_base", "mark_px",
+                 "symbol", "instrument_type", "source"),
+      frequency = "snapshot", date_column = "fetched_at",
+      description = "Hyperliquid perpetual open interest and mark price, one snapshot per weekly run."),
+    perp_dexs = list(
+      schema = c("dex", "full_name", "fetched_at"),
+      frequency = "snapshot", date_column = "fetched_at",
+      description = "Hyperliquid perpetual venues (dexs); `fetched_at` is rewritten on every run."),
+    perp_markets = list(
+      schema = c("dex", "coin", "long_name", "category", "asset_class",
+                 "underlying", "class_source", "definition", "source_url",
+                 "source_fetched_at", "is_delisted", "max_leverage"),
+      frequency = "static", date_column = NA_character_,
+      description = paste("Hyperliquid perpetual market reference: names, classes,",
+                          "underlying and leverage. `source_fetched_at` is carried",
+                          "forward, so no observation-date column is declared.")),
+    perp_dex_params = list(
+      schema = c("dex", "coin", "field", "value", "fetched_at"),
+      frequency = "snapshot", date_column = "fetched_at",
+      description = "Hyperliquid perpetual market parameters, a full set of rows added every weekly run.")
+  )
+  out <- lapply(names(spec), function(tb) {
+    s <- spec[[tb]]
+    list(
+      url = hd_base_url(sprintf("hyperliquid/%s.parquet", tb)),
+      schema = s$schema,
+      frequency = s$frequency,
+      expected_update_days = 7L,
+      date_column = s$date_column,
+      description = if (startsWith(tb, "perp_")) paste(s$description, perp_note) else s$description
+    )
+  })
+  stats::setNames(out, paste0("hl_", names(spec)))
 }
 
 #' List available tickers in a dataset

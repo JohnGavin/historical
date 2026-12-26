@@ -52,7 +52,19 @@ period dates, not observation dates) and \code{kraken_ohlcvt} (a bar \code{time}
 }
 
 \code{crypto_daily} is 1 because \code{.github/workflows/crypto-daily.yml} refreshes
-it once a day. No other dataset has a documented refresh schedule today.
+it once a day. The 14 \verb{hl_*} Hyperliquid tables are 7 because
+\code{.github/workflows/hl-weekly.yml} runs weekly. No other dataset has a
+documented refresh schedule today.
+}
+
+\subsection{Hyperliquid tables (#870)}{
+
+The 14 single-file tables of \code{HL_HIST_TABLES} (\code{scripts/hl_history_guard.R})
+are registered as \verb{hl_<table>}, for example \code{hl_perp_funding}. Hyperliquid
+perpetuals are synthetic exposure with a funding rate, not ownership of the
+underlying asset. The day-partitioned folders (\code{perp_ctx_5m},
+\code{perp_l2_book}, \code{perp_l2_book_runs}, \code{spot_trades}, \code{spot_trades_runs},
+\code{perp_1m}, \code{perp_5m}, \code{raw}, \code{books_raw}) are not registered.
 }
 }
 \seealso{
