@@ -7,9 +7,9 @@
 - `scripts/check_dataset_cadence.R`: a newest value that is not a Date, a timestamp or an ISO date string (a bare number such as epoch milliseconds is not converted), or that is later than today in UTC, is COULD-NOT-DECIDE naming the dataset, never WITHIN-CADENCE. Default `--today` is the UTC date. Name column widened to 22.
 - Tests: `tests/testthat/test-hl-registry.R` (names and date columns derived from `HL_HIST_TABLES`, two stated exceptions), new cases in `test-check-dataset-cadence.R`, `test-registry.R` and both snapshots updated. The live schema test (`test-remote-live.R`) no longer stops at the first unreadable file: it passes over non-`hf://` entries by name, collects unreadable `hf://` files, checks every readable one, skips once at the end naming them, and prints one line per `hl_*` table.
 - `docs/DATA_SOURCES.md`: the hand-typed table list is replaced by a pointer to `HL_HIST_TABLES`.
+- `scripts/check_dataset_cadence.R`: `cdc_newest_from_path()` no longer trusts `max()` on a text column (DuckDB 1.5.1 answers from truncated Parquet statistics, so `hl_perp_oi_snapshot`'s 23-character `fetched_at` came back as `"2026-12-"` and the table read COULD-NOT-DECIDE); it takes the maximum of the distinct values in R, while Date and timestamp columns keep the fast path. Tests write a local Parquet file.
 
 ### Known Limitations
-- `hl_perp_oi_snapshot`: the cadence check reads its `fetched_at` (a text column) as `"2026-12-"` through duckplyr `max()`, so it reports COULD-NOT-DECIDE although the file's newest value is `2026-12-20 11:47:07 UTC` (read directly with DuckDB). Not fixed here.
 - `hd_download()` (`cache.R`) cannot fetch any `hf://` address, so downloading the `hl_*` tables to the cache does nothing; it needs its own issue.
 - The live schema test also skips on `fundamentals` (HTTP 404 on the published file today), unrelated to this change.
 

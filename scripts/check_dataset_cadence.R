@@ -126,10 +126,29 @@ cdc_read_newest_pkg <- function(dataset, date_column) {
   if (length(path) != 1L || is.na(path)) {
     stop("no file source (API-only dataset)", call. = FALSE)
   }
-  out <- duckplyr::read_parquet_duckdb(path) |>
-    dplyr::summarise(newest = max(!!rlang::sym(date_column), na.rm = TRUE)) |>
-    dplyr::collect()
-  out$newest[[1]]
+  cdc_newest_from_path(path, date_column)
+}
+
+# Newest value of one column of a Parquet file or URL. Separate from the
+# registry lookup so a test can point it at a local file.
+cdc_newest_from_path <- function(path, date_column) {
+  col <- rlang::sym(date_column)
+  src <- duckplyr::read_parquet_duckdb(path)
+  newest <- (src |>
+    dplyr::summarise(newest = max(!!col, na.rm = TRUE)) |>
+    dplyr::collect())$newest[[1]]
+  if (is.character(newest)) {
+    # DuckDB 1.5.1 answers max() of a text column from truncated Parquet
+    # statistics (23-character values come back as 8). Do not trust it: take
+    # the maximum of the distinct values in R. Date and timestamp columns keep
+    # the fast path (perp_funding has millions of rows).
+    vals <- (src |>
+      dplyr::distinct(value = !!col) |>
+      dplyr::collect())$value
+    vals <- vals[!is.na(vals)]
+    newest <- if (length(vals)) sort(vals, method = "radix", decreasing = TRUE)[[1]] else NA_character_
+  }
+  newest
 }
 
 cdc_run <- function(registry, read_newest, today, datasets = names(registry)) {

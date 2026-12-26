@@ -117,6 +117,44 @@ test_that("the dataset-name column fits the longest hl_ name", {
   expect_match(out[2], "^x {21} WITHIN-CADENCE")
 })
 
+# The reader on a local Parquet file (#1169). A text column of 23-character
+# values ("2026-12-20 11:47:07 UTC", as in hl_perp_oi_snapshot) must come back
+# whole: DuckDB 1.5.1 answers max() of a text column from truncated statistics.
+.write_parquet <- function(df) {
+  path <- withr::local_tempfile(fileext = ".parquet", .local_envir = parent.frame())
+  duckplyr::compute_parquet(duckplyr::as_duckdb_tibble(df), path)
+  path
+}
+
+test_that("a text timestamp column is read whole and is WITHIN-CADENCE", {
+  stamps <- sprintf("2026-12-%02d %02d:47:07 UTC", rep(1:20, each = 50L), rep(0:49 %% 24L, 20L))
+  path <- .write_parquet(data.frame(fetched_at = stamps, x = seq_along(stamps)))
+  newest <- cdc_newest_from_path(path, "fetched_at")
+  expect_identical(newest, max(stamps))
+  expect_identical(nchar(newest), 23L)
+  r <- cdc_judge("a", .entry(7L, "fetched_at"), function(d, c) cdc_newest_from_path(path, c),
+                 as.Date("2026-12-26"))
+  expect_equal(r$verdict, "WITHIN-CADENCE")
+  expect_equal(r$newest, as.Date("2026-12-20"))
+})
+
+test_that("a text column with NAs ignores them; an all-NA one gives NA", {
+  path <- .write_parquet(data.frame(t = c("2026-12-01 00:00:00 UTC", NA, "2026-12-02 00:00:00 UTC")))
+  expect_identical(cdc_newest_from_path(path, "t"), "2026-12-02 00:00:00 UTC")
+  path_na <- .write_parquet(data.frame(t = c(NA_character_, NA_character_)))
+  expect_true(is.na(cdc_newest_from_path(path_na, "t")))
+})
+
+test_that("a timestamp column still works on the fast path", {
+  ts <- as.POSIXct("2026-12-08 10:00:00", tz = "UTC") + 3600 * (0:30)
+  path <- .write_parquet(data.frame(ts = ts))
+  newest <- cdc_newest_from_path(path, "ts")
+  expect_s3_class(newest, "POSIXt")
+  expect_equal(cdc_as_date(newest), as.Date("2026-12-09"))
+  d <- .write_parquet(data.frame(d = as.Date("2026-12-01") + 0:5))
+  expect_equal(cdc_newest_from_path(d, "d"), as.Date("2026-12-06"))
+})
+
 # End to end through the package's own read path, on the bundled fixtures.
 .run_script <- function(args) {
   out <- suppressWarnings(system2(
