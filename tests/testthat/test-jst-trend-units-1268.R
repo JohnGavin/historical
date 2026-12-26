@@ -110,6 +110,39 @@ test_that("the minimum years rule is per country, not per run", {
   expect_equal(nrow(out2), 0L)
 })
 
+test_that("a run of years shorter than the look-back gives no signal and no rows", {
+  long1 <- 1900:1939
+  long2 <- 1950:1989
+  short <- c(1942L, 1945:1946)   # a run of 1 year, then a run of 2 (< look-back 3)
+  mk <- function(yrs) {
+    tibble::tibble(
+      iso = "SHO", year = yrs, eq_tr = 0.05 + 0.1 * sin(yrs),
+      bond_tr = 0.03, bill_rate = 0.01
+    )
+  }
+  with_short <- mk(c(long1, short, long2))
+  without    <- mk(c(long1, long2))
+  prm <- list(ma_years = 3L, min_years = 5L)
+
+  full <- as.data.frame(jst_trend_years(with_short, 3L))
+  s <- full[full$year %in% short, ]
+  expect_equal(nrow(s), length(short))
+  expect_true(all(is.na(s$eq_ma)))
+  expect_true(all(is.na(s$trend_sig)))
+
+  out  <- .run1268(.cmd("jt_data"), jst_raw = with_short, jt_params = prm)
+  base <- .run1268(.cmd("jt_data"), jst_raw = without, jt_params = prm)
+  expect_false(any(out$year %in% short))
+  # The long runs are untouched by the short run's presence.
+  expect_gt(nrow(base), 0L)
+  expect_equal(as.data.frame(out), as.data.frame(base))
+  cols <- c("year", "eq_ma", "trend_sig", "tf_ret")
+  keep <- full$year %in% c(long1, long2)
+  got <- full[keep, cols]
+  rownames(got) <- NULL
+  expect_equal(got, as.data.frame(jst_trend_years(without, 3L))[, cols])
+})
+
 # ── Caption ─────────────────────────────────────────────────────────────────
 .pool_rows <- function(bh_sh, tf_sh, extra = NULL) {
   r <- tibble::tibble(
