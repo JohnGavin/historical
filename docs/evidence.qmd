@@ -62,7 +62,8 @@ utils_path <- if (file.exists("vignette_utils.R")) "vignette_utils.R" else
 source(utils_path)
 # jst_year_list() (one copy, shared with the targets) and the line where
 # plan_jst() starts, for the source link in the Notes
-jst_source    <- file.path(here::here(), "R/plan_jst.R")
+jst_source    <- if (file.exists("../R/plan_jst.R")) "../R/plan_jst.R" else
+  file.path(here::here(), "R/plan_jst.R")
 source(jst_source)
 plan_jst_line <- grep("^plan_jst <- function", readLines(jst_source, warn = FALSE))[1]
 stopifnot(!is.na(plan_jst_line))
