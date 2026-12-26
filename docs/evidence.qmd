@@ -26,7 +26,9 @@ format:
           /* smaller type so the country table, with its crisis columns, fits */
           table.dataTable { font-size: 0.78em; }
           table.dataTable td { padding: 4px 8px; }
-          table.dataTable td:last-child { white-space: normal; min-width: 18em; text-align: left; }
+          table.dataTable td:last-child { white-space: normal; min-width: 10em; width: 26%; text-align: left; }
+          table.dataTable { width: 100% !important; }
+          div.dataTables_wrapper { overflow-x: auto; }
           </style>
 execute:
   echo: false
