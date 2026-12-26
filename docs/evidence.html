@@ -57,52 +57,13 @@ body { line-height: 1.6; }
 figure { margin: 2em 0; }
 figcaption { margin-top: 0.5em; }
 table { margin: 1.5em auto; }
-.negative-card {
-  background: #1a1a2e; border: 1px solid #d73027; border-radius: 8px;
-  padding: 16px; margin: 16px 0;
-}
-.negative-card h3 { color: #d73027; margin-top: 0; }
-.lesson { background: #111; border-left: 4px solid #e6a817; padding: 12px 16px; margin: 12px 0; }
-#ui-controls {
-  position: fixed; top: 10px; right: 10px; z-index: 9999;
-  display: flex; gap: 5px; background: var(--bs-body-bg);
-  padding: 5px; border-radius: 4px; border: 1px solid var(--bs-border-color);
-}
-#ui-controls button {
-  padding: 5px 10px; border: 1px solid var(--bs-border-color);
-  background: var(--bs-body-bg); color: var(--bs-body-color);
-  cursor: pointer; border-radius: 3px;
-}
-#ui-controls button:hover { opacity: 0.8; }
+/* smaller type so the country table, with its crisis columns, fits */
+table.dataTable { font-size: 0.78em; }
+table.dataTable td { padding: 4px 8px; }
+table.dataTable td:last-child { white-space: normal; min-width: 10em; width: 26%; text-align: left; }
+table.dataTable { width: 100% !important; }
+div.dataTables_wrapper { overflow-x: auto; }
 </style>
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-  var toolbar = document.createElement('div');
-  toolbar.id = 'ui-controls';
-  toolbar.innerHTML = '<button id="font-down" title="Decrease font">A-</button>' +
-    '<button id="font-up" title="Increase font">A+</button>' +
-    '<button id="theme-toggle" title="Toggle dark/light">◐</button>';
-  document.body.appendChild(toolbar);
-  var baseSize = parseFloat(localStorage.getItem('font-size-px') || '20.8');
-  document.documentElement.style.fontSize = baseSize + 'px';
-  document.getElementById('font-up').addEventListener('click', function() {
-    baseSize = Math.min(baseSize + 1, 28);
-    document.documentElement.style.fontSize = baseSize + 'px';
-    localStorage.setItem('font-size-px', baseSize);
-  });
-  document.getElementById('font-down').addEventListener('click', function() {
-    baseSize = Math.max(baseSize - 1, 12);
-    document.documentElement.style.fontSize = baseSize + 'px';
-    localStorage.setItem('font-size-px', baseSize);
-  });
-  document.getElementById('theme-toggle').addEventListener('click', function() {
-    var current = document.documentElement.getAttribute('data-bs-theme');
-    var next = current === 'dark' ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-bs-theme', next);
-    localStorage.setItem('quarto-color-scheme', next);
-  });
-});
-</script>
 
 
 </head>
@@ -277,7 +238,7 @@ document.addEventListener('DOMContentLoaded', function() {
 <header id="title-block-header" class="quarto-title-block default">
 <div class="quarto-title">
 <h1 class="title">Evidence &amp; Context</h1>
-<p class="subtitle lead">Strategy Verdicts and Long-Run Historical Evidence</p>
+<p class="subtitle lead">Does the equity premium hold up across countries and across 150 years?</p>
 </div>
 
 
@@ -295,101 +256,94 @@ document.addEventListener('DOMContentLoaded', function() {
 
 
 <div class="tabset-margin-container"></div><div class="panel-tabset">
-<ul class="nav nav-tabs" role="tablist"><li class="nav-item" role="presentation"><a class="nav-link active" id="tabset-3-1-tab" data-bs-toggle="tab" data-bs-target="#tabset-3-1" role="tab" aria-controls="tabset-3-1" aria-selected="true" href="">Negative Results</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-3-2-tab" data-bs-toggle="tab" data-bs-target="#tabset-3-2" role="tab" aria-controls="tabset-3-2" aria-selected="false" href="">Historical Evidence</a></li></ul>
-<div class="tab-content">
-<div id="tabset-3-1" class="tab-pane active" role="tabpanel" aria-labelledby="tabset-3-1-tab">
-<p>Negative results now live in one place: the <strong><a href="failures.html">Failed and Watch Strategies</a></strong> page. It lists every strategy whose computed verdict is not Keep, with the failing test, the key metrics, the written reason, the date and the issue link. The verdict is derived from the leaderboard and falsification numbers, so it cannot drift from them the way the hand-written cards that used to sit here did.</p>
-<ul>
-<li>Why each strategy is ranked where it is: <a href="leaderboard.html">Strategy Leaderboard</a></li>
-<li>The alpha test behind the “no alpha” verdicts: <a href="falsification.html">Strategy Falsification</a></li>
-<li>Avoid Worst Days analysis: <a href="avoid-worst-days.html">avoid-worst-days.html</a></li>
-</ul>
-<p>The long-run historical evidence on the equity premium stays on the next tab.</p>
-</div>
-<div id="tabset-3-2" class="tab-pane" role="tabpanel" aria-labelledby="tabset-3-2-tab">
-<div class="tabset-margin-container"></div><div class="panel-tabset">
-<ul class="nav nav-tabs" role="tablist"><li class="nav-item" role="presentation"><a class="nav-link active" id="tabset-2-1-tab" data-bs-toggle="tab" data-bs-target="#tabset-2-1" role="tab" aria-controls="tabset-2-1" aria-selected="true" href="">Overview</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-2-2-tab" data-bs-toggle="tab" data-bs-target="#tabset-2-2" role="tab" aria-controls="tabset-2-2" aria-selected="false" href="">Cross-Geography Pervasiveness</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-2-3-tab" data-bs-toggle="tab" data-bs-target="#tabset-2-3" role="tab" aria-controls="tabset-2-3" aria-selected="false" href="">Visualisations</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-2-4-tab" data-bs-toggle="tab" data-bs-target="#tabset-2-4" role="tab" aria-controls="tabset-2-4" aria-selected="false" href="">Crisis Frequency Table</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-2-5-tab" data-bs-toggle="tab" data-bs-target="#tabset-2-5" role="tab" aria-controls="tabset-2-5" aria-selected="false" href="">Data Notes</a></li></ul>
-<div class="tab-content">
-<div id="tabset-2-1" class="tab-pane active" role="tabpanel" aria-labelledby="tabset-2-1-tab">
-<p>The <a href="https://www.macrohistory.net/database/" target="_blank" rel="noopener noreferrer">Jordà-Schularick-Taylor Macrohistory Database</a> provides 150+ years of macroeconomic and financial data across 18 advanced economies, spanning 1870 to 2020. This tab analyzes the equity premium (equity total return minus short-term government bill rate) to test the cross-geography pervasiveness criterion from the Swedroe evidence-based investing framework.</p>
-<p><strong>Key findings:</strong></p>
-<ul>
-<li>Equity premium is positive in 14 of 16 countries over the full sample (mean &gt; 0, t-stat &gt; 2, majority of years positive)</li>
-<li>Financial crises occurred in 18 countries, with total crisis-years ranging from 1 to 9 per country</li>
-</ul>
-<p><strong>Source:</strong> Òscar Jordà, Moritz Schularick, and Alan M. Taylor (2017). “Macrofinancial History and the New Business Cycle Facts.” In <em>NBER Macroeconomics Annual 2016</em>, volume 31, edited by Martin Eichenbaum and Jonathan A. Parker. Chicago: University of Chicago Press. <a href="https://doi.org/10.1086/690241" target="_blank" rel="noopener noreferrer">DOI: 10.1086/690241</a></p>
-</div>
-<div id="tabset-2-2" class="tab-pane" role="tabpanel" aria-labelledby="tabset-2-2-tab">
-<p>The table below shows full-sample equity premium statistics by country, sorted by mean premium. A factor is considered <em>pervasive</em> if it has a positive mean premium, t-statistic &gt; 2, and is positive in more than 50% of years.</p>
-<div class="cell" data-tbl-cap="Equity premium pervasiveness test: full-sample statistics by country. Countries are sorted by mean premium. The 'Pervasive' column indicates whether the premium meets all three criteria: positive mean, t-stat > 2, and positive in >50% of years. Data source: <a href=&quot;https://www.macrohistory.net/database/&quot; target=&quot;_blank&quot; rel=&quot;noopener noreferrer&quot;>JST Macrohistory Database</a>.">
-<div class="cell-output-display">
-<div class="datatables html-widget html-fill-item" id="htmlwidget-ec3dc0cd2936d616dde9" style="width:100%;height:auto;"></div>
-<script type="application/json" data-for="htmlwidget-ec3dc0cd2936d616dde9">{"x":{"filter":"none","vertical":false,"data":[["DEU","FIN","JPN","ITA","NLD","SWE","AUS","BEL","CHE","ESP","GBR","USA","DNK","FRA","NOR","PRT"],[1870,1896,1886,1870,1900,1871,1870,1870,1900,1900,1871,1872,1875,1870,1881,1880],[2020,2020,2020,2020,2020,2020,2020,2020,2020,2020,2020,2020,2020,2020,2020,2020],[145,125,133,131,121,150,148,147,121,117,150,149,146,144,140,141],[0.22,0.1,0.09,0.07000000000000001,0.07000000000000001,0.07000000000000001,0.06,0.06,0.06,0.06,0.06,0.06,0.05,0.05,0.05,0.04],[1.73,0.3,0.26,0.31,0.23,0.2,0.16,0.23,0.19,0.21,0.19,0.18,0.18,0.22,0.2,0.27],[1.57,3.84,4.08,2.63,3.27,4.14,4.97,3.02,3.51,3.3,3.81,4.33,3.48,2.51,3.06,1.77],[66.90000000000001,59.2,65.40000000000001,55.7,63.6,62,73.59999999999999,53.1,66.90000000000001,62.4,64.7,66.40000000000001,61,57.6,60,58.9],[false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false]],"container":"<table class=\"display\">\n  <thead>\n    <tr>\n      <th>Country<\/th>\n      <th>Period<\/th>\n      <th>To Year<\/th>\n      <th>N Years<\/th>\n      <th>Mean (%)<\/th>\n      <th>SD (%)<\/th>\n      <th>t-stat<\/th>\n      <th>% Positive<\/th>\n      <th>Pervasive<\/th>\n    <\/tr>\n  <\/thead>\n<\/table>","options":{"pageLength":20,"dom":"t","columnDefs":[{"className":"dt-center","targets":[1,2,3,4,5,6,7,8]},{"name":"Country","targets":0},{"name":"Period","targets":1},{"name":"To Year","targets":2},{"name":"N Years","targets":3},{"name":"Mean (%)","targets":4},{"name":"SD (%)","targets":5},{"name":"t-stat","targets":6},{"name":"% Positive","targets":7},{"name":"Pervasive","targets":8}],"order":[],"autoWidth":false,"orderClasses":false,"lengthMenu":[10,20,25,50,100],"rowCallback":"function(row, data, displayNum, displayIndex, dataIndex) {\nvar value=data[4]; $(this.api().cell(row, 4).node()).css({'background':isNaN(parseFloat(value)) || value <= 0.040000 ? '' : 'linear-gradient(90.000000deg, transparent ' + Math.max(0.220000 - value, 0)/0.180000 * 100 + '%, #69d4a0 ' + Math.max(0.220000 - value, 0)/0.180000 * 100 + '%)','background-size':'100% 90%','background-repeat':'no-repeat','background-position':'center'});\nvar value=data[8]; $(this.api().cell(row, 8).node()).css({'background-color':value == true ? \"#69d4a0\" : value == false ? \"#555555\" : null});\n}"}},"evals":["options.rowCallback"],"jsHooks":[]}</script>
-</div>
-</div>
-</div>
-<div id="tabset-2-3" class="tab-pane" role="tabpanel" aria-labelledby="tabset-2-3-tab">
-<p>The two static figures below (heatmap, crisis timeline) are grouped into tabs to shorten this section further. Earlier revisions of this page kept the JST data tables outside any tab, citing a known defect class where a <code>DT::datatable()</code> table can measure zero height if its tab starts inactive. That risk has since been checked directly against this page’s rendered HTML: the JST pervasiveness and crisis-frequency tables both carry their full row counts while sitting in an inactive tab, so the tables in this section are now nested in tabs like everything else.</p>
-<div class="tabset-margin-container"></div><div class="panel-tabset">
-<ul class="nav nav-tabs" role="tablist"><li class="nav-item" role="presentation"><a class="nav-link active" id="tabset-1-1-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-1" role="tab" aria-controls="tabset-1-1" aria-selected="true" href="">Equity Premium Heatmap</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-1-2-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-2" role="tab" aria-controls="tabset-1-2" aria-selected="false" href="">Financial Crisis Timeline</a></li></ul>
+<ul class="nav nav-tabs" role="tablist"><li class="nav-item" role="presentation"><a class="nav-link active" id="tabset-1-1-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-1" role="tab" aria-controls="tabset-1-1" aria-selected="true" href="">Key finding</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-1-2-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-2" role="tab" aria-controls="tabset-1-2" aria-selected="false" href="">Equity Premium Heatmap</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-1-3-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-3" role="tab" aria-controls="tabset-1-3" aria-selected="false" href="">Notes</a></li></ul>
 <div class="tab-content">
 <div id="tabset-1-1" class="tab-pane active" role="tabpanel" aria-labelledby="tabset-1-1-tab">
-<p>The heatmap below shows mean equity premium by decade and country. Darker green indicates higher premium; red indicates negative premium. Missing cells represent periods with insufficient data.</p>
-<div class="cell">
+<p><span id="historical-evidence"></span> <strong>The equity premium passes the test in 14 of 16 countries.</strong> The <em>equity premium</em> is the extra yearly return from owning shares instead of lending to the government at the short-term bill rate. The data are the <a href="https://www.macrohistory.net/database/" target="_blank" rel="noopener noreferrer">Jordà-Schularick-Taylor Macrohistory Database</a>: 18 advanced economies, 1870 to 2020. The test comes from the Swedroe evidence-based investing framework, which asks whether an effect shows up in many countries and not only in one. A country passes when all three hold:</p>
+<ul>
+<li>the average premium is above zero;</li>
+<li>the <em>t-statistic</em> is above 2 (it measures how many standard errors the average sits above zero; above 2 is conventionally read as unlikely to be luck);</li>
+<li>more than half of the years have a positive premium.</li>
+</ul>
+<p><strong>Germany</strong> fails with all years (t-statistic 1.57) but passes once the hyperinflation years 1922-23 are removed (t-statistic 3.68), so its failure comes from two years out of 145. Hyperinflation is a period when prices rose so fast that money lost its value; share prices measured in paper money rose sharply, then fell back. Also failing: PRT. This page does not test whether a few particular years explain that. The database also covers CAN and IRL, but neither has a year with both an equity return and a bill rate, so they are left out of the test.</p>
+<div class="cell" data-tbl-cap="Equity premium by country, full sample, sorted by mean premium. Percentages are per year. 'Yearly spread' is the standard deviation of the yearly premium, a measure of how much it varies from year to year. 'Passes' means all three tests above are met. 'Crises' counts the years flagged by the database's crisis indicator, and 'Crisis years' lists them. Data source: JST Macrohistory Database.">
 <div class="cell-output-display">
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<p><img src="evidence_files/figure-html/jst-heatmap-1.png" class="img-fluid figure-img" width="1152"></p>
-<figcaption>Equity premium heatmap: mean excess return (equity total return minus bill rate) by decade and country, 1870-2020. Green shades indicate positive premium, red indicates negative. Data source: <a href="https://www.macrohistory.net/database/" target="_blank" rel="noopener noreferrer">JST Macrohistory Database</a>. Generated by <a href="https://github.com/JohnGavin/historical/blob/main/R/plan_jst.R#L13" target="_blank" rel="noopener noreferrer">R/plan_jst.R</a>.</figcaption>
-</figure>
+<div class="datatables html-widget html-fill-item" id="htmlwidget-267618c19f3c6ff0fdee" style="width:100%;height:auto;"></div>
+<script type="application/json" data-for="htmlwidget-267618c19f3c6ff0fdee">{"x":{"filter":"none","vertical":false,"data":[["DEU","FIN","JPN","ITA","NLD","SWE","ESP","AUS","USA","CHE","GBR","BEL","DNK","NOR","FRA","PRT"],["1870-2020","1896-2020","1886-2020","1870-2020","1900-2020","1871-2020","1900-2020","1870-2020","1872-2020","1900-2020","1871-2020","1870-2020","1875-2020","1881-2020","1870-2020","1880-2020"],[145,125,133,131,121,150,117,148,149,121,150,147,146,140,144,141],[22.49,10.4,9.35,7.2,6.79,6.7,6.48,6.45,6.42,5.93,5.92,5.7,5.19,5.19,4.53,4.01],[172.8,30.33,26.46,31.27,22.81,19.81,21.23,15.8,18.09,18.58,19.05,22.9,18.04,20.06,21.65,26.96],[1.57,3.84,4.08,2.63,3.27,4.14,3.3,4.97,4.33,3.51,3.81,3.02,3.48,3.06,2.51,1.77],[66.90000000000001,59.2,65.40000000000001,55.7,63.6,62,62.4,73.59999999999999,66.40000000000001,66.90000000000001,64.7,53.1,61,60,57.6,58.9],["No","Yes","Yes","Yes","Yes","Yes","Yes","Yes","Yes","Yes","Yes","Yes","Yes","Yes","Yes","No"],[5,5,7,9,2,6,8,2,6,5,4,8,6,4,4,5],["1873, 1891, 1901, 1931, 2008","1877, 1900, 1921, 1931, 1991","1871, 1890, 1901, 1907, 1920, 1927, 1997","1873, 1887, 1893, 1907, 1921, 1930, 1935, 1990, 2008","1921, 2008","1878, 1907, 1922, 1931, 1991, 2008","1883, 1890, 1913, 1920, 1924, 1931, 1977, 2008","1893, 1989","1873, 1893, 1907, 1930, 1984, 2007","1870, 1910, 1931, 1991, 2008","1890, 1974, 1991, 2007","1870, 1876, 1885, 1925, 1931, 1934, 1939, 2008","1877, 1885, 1908, 1921, 1987, 2008","1899, 1922, 1931, 1988","1882, 1889, 1930, 2008","1890, 1920, 1923, 1931, 2008"]],"container":"<table class=\"compact stripe\">\n  <thead>\n    <tr>\n      <th>Country<\/th>\n      <th>Period<\/th>\n      <th>Years<\/th>\n      <th>Mean premium (% a year)<\/th>\n      <th>Yearly spread (%)<\/th>\n      <th>t-statistic<\/th>\n      <th>Years positive (%)<\/th>\n      <th>Passes<\/th>\n      <th>Crises<\/th>\n      <th>Crisis years<\/th>\n    <\/tr>\n  <\/thead>\n<\/table>","options":{"pageLength":20,"dom":"t","autoWidth":false,"columnDefs":[{"targets":6,"render":"function(data, type, row, meta) {\n    return type !== 'display' ? data : DTWidget.formatRound(data, 1, 3, \",\", \".\", null);\n  }"},{"targets":3,"render":"function(data, type, row, meta) {\n    return type !== 'display' ? data : DTWidget.formatRound(data, 2, 3, \",\", \".\", null);\n  }"},{"targets":4,"render":"function(data, type, row, meta) {\n    return type !== 'display' ? data : DTWidget.formatRound(data, 2, 3, \",\", \".\", null);\n  }"},{"targets":5,"render":"function(data, type, row, meta) {\n    return type !== 'display' ? data : DTWidget.formatRound(data, 2, 3, \",\", \".\", null);\n  }"},{"className":"dt-center","targets":[1,2,3,4,5,6,7,8]},{"name":"Country","targets":0},{"name":"Period","targets":1},{"name":"Years","targets":2},{"name":"Mean premium (% a year)","targets":3},{"name":"Yearly spread (%)","targets":4},{"name":"t-statistic","targets":5},{"name":"Years positive (%)","targets":6},{"name":"Passes","targets":7},{"name":"Crises","targets":8},{"name":"Crisis years","targets":9}],"order":[],"orderClasses":false,"lengthMenu":[10,20,25,50,100],"rowCallback":"function(row, data, displayNum, displayIndex, dataIndex) {\nvar value=data[7]; $(this.api().cell(row, 7).node()).css({'font-weight':'bold','color':value == \"Yes\" ? \"#0b2a1b\" : value == \"No\" ? \"#ffffff\" : null,'background-color':value == \"Yes\" ? \"#69d4a0\" : value == \"No\" ? \"#8a2f2f\" : null});\n}"}},"evals":["options.columnDefs.0.render","options.columnDefs.1.render","options.columnDefs.2.render","options.columnDefs.3.render","options.rowCallback"],"jsHooks":[]}</script>
 </div>
+</div>
+<p>Germany, with and without the hyperinflation years 1922-23. The mean premium of 22.5% a year with all years falls to 8.3% without them, because the two years dominate the average.</p>
+<div class="cell" data-tbl-cap="Germany's equity premium with and without the hyperinflation years 1922-23. Both rows use the same calculation. Percentages are per year. Data source: JST Macrohistory Database.">
+<div class="cell-output-display">
+<table class="table table-sm caption-top table-striped small">
+<caption>Germany’s equity premium with and without the hyperinflation years 1922-23. Both rows use the same calculation. Percentages are per year. Data source: JST Macrohistory Database.</caption>
+<thead>
+<tr class="header">
+<th style="text-align: left;" data-quarto-table-cell-role="th">Sample</th>
+<th style="text-align: right;" data-quarto-table-cell-role="th">Years</th>
+<th style="text-align: right;" data-quarto-table-cell-role="th">Mean premium (% a year)</th>
+<th style="text-align: right;" data-quarto-table-cell-role="th">Yearly spread (%)</th>
+<th style="text-align: right;" data-quarto-table-cell-role="th">t-statistic</th>
+<th style="text-align: right;" data-quarto-table-cell-role="th">Years positive (%)</th>
+<th style="text-align: center;" data-quarto-table-cell-role="th">Passes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">All years</td>
+<td style="text-align: right;">145</td>
+<td style="text-align: right;">22.49</td>
+<td style="text-align: right;">172.80</td>
+<td style="text-align: right;">1.57</td>
+<td style="text-align: right;">66.9</td>
+<td style="text-align: center;">No</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Excluding 1922-23</td>
+<td style="text-align: right;">144</td>
+<td style="text-align: right;">8.32</td>
+<td style="text-align: right;">27.13</td>
+<td style="text-align: right;">3.68</td>
+<td style="text-align: right;">66.7</td>
+<td style="text-align: center;">Yes</td>
+</tr>
+</tbody>
+</table>
 </div>
 </div>
 </div>
 <div id="tabset-1-2" class="tab-pane" role="tabpanel" aria-labelledby="tabset-1-2-tab">
-<p>Financial crises (identified by the JST <code>crisisJST</code> indicator) are shown below as segments spanning crisis years for each country.</p>
+<p>The heatmap shows the mean equity premium by decade and country. Green is a positive premium, red a negative one, and grey a decade with no data. Colours are capped at plus or minus 20% so that a few extreme cells do not wash out the rest. Cells beyond the cap are drawn at the cap: DEU 1920s (+254%), ITA 1870s (+42%), ITA 1940s (+39%), DEU 1950s (+36%), FIN 1990s (+32%), DNK 2020s (+31%), JPN 1880s (+28%), PRT 1980s (+26%), SWE 1980s (+25%), JPN 1950s (+24%), JPN 1940s (+24%).</p>
 <div class="cell">
 <div class="cell-output-display">
 <div class="quarto-figure quarto-figure-center">
 <figure class="figure">
-<p><img src="evidence_files/figure-html/jst-crises-timeline-1.png" class="img-fluid figure-img" width="1152"></p>
-<figcaption>Financial crisis timeline: crisis years by country, 1870-2020. Each segment represents a crisis year as identified by the JST crisisJST indicator. Data source: <a href="https://www.macrohistory.net/database/" target="_blank" rel="noopener noreferrer">JST Macrohistory Database</a>.</figcaption>
+<p><img src="evidence_files/figure-html/jst-heatmap-1.png" class="img-fluid figure-img" alt="Heatmap of the mean yearly equity premium in percent by decade (horizontal) and country (vertical), 1870 to 2020. Colours are capped at plus or minus 20 percent." width="1152"></p>
+<figcaption>Equity premium heatmap: mean yearly premium (equity total return minus bill rate, in percent) by decade and country, 1870-2020. Green is positive, red negative; colours are capped at +/-20%. Cells beyond the cap are drawn at the cap: DEU 1920s (+254%), ITA 1870s (+42%), ITA 1940s (+39%), DEU 1950s (+36%), FIN 1990s (+32%), DNK 2020s (+31%), JPN 1880s (+28%), PRT 1980s (+26%), SWE 1980s (+25%), JPN 1950s (+24%), JPN 1940s (+24%). Data source: JST Macrohistory Database.</figcaption>
 </figure>
 </div>
 </div>
 </div>
 </div>
-</div>
-</div>
-</div>
-<div id="tabset-2-4" class="tab-pane" role="tabpanel" aria-labelledby="tabset-2-4-tab">
-<p>The table below shows the number of crisis years per country, sorted by total crisis-years.</p>
-<div class="cell" data-tbl-cap="Financial crisis frequency by country: total crisis-years identified by the JST crisisJST indicator. Countries are sorted by total crisis count. Data source: <a href=&quot;https://www.macrohistory.net/database/&quot; target=&quot;_blank&quot; rel=&quot;noopener noreferrer&quot;>JST Macrohistory Database</a>.">
-<div class="cell-output-display">
-<div class="datatables html-widget html-fill-item" id="htmlwidget-979bc5f8336e3c8f6441" style="width:100%;height:auto;"></div>
-<script type="application/json" data-for="htmlwidget-979bc5f8336e3c8f6441">{"x":{"filter":"none","vertical":false,"data":[["ITA","BEL","ESP","JPN","DNK","SWE","USA","CHE","DEU","FIN","PRT","FRA","GBR","NOR","AUS","NLD","CAN","IRL"],[9,8,8,7,6,6,6,5,5,5,5,4,4,4,2,2,1,1],["1873, 1887, 1893, 1907, 1921, 1930, 1935, 1990, 2008","1870, 1876, 1885, 1925, 1931, 1934, 1939, 2008","1883, 1890, 1913, 1920, 1924, 1931, 1977, 2008","1871, 1890, 1901, 1907, 1920, 1927, 1997","1877, 1885, 1908, 1921, 1987, 2008","1878, 1907, 1922, 1931, 1991, 2008","1873, 1893, 1907, 1930, 1984, 2007","1870, 1910, 1931, 1991, 2008","1873, 1891, 1901, 1931, 2008","1877, 1900, 1921, 1931, 1991","1890, 1920, 1923, 1931, 2008","1882, 1889, 1930, 2008","1890, 1974, 1991, 2007","1899, 1922, 1931, 1988","1893, 1989","1921, 2008","1907","2008"]],"container":"<table class=\"display\">\n  <thead>\n    <tr>\n      <th>Country<\/th>\n      <th>Total Crisis Years<\/th>\n      <th>Crisis Years<\/th>\n    <\/tr>\n  <\/thead>\n<\/table>","options":{"pageLength":20,"dom":"t","columnDefs":[{"className":"dt-center","targets":1},{"name":"Country","targets":0},{"name":"Total Crisis Years","targets":1},{"name":"Crisis Years","targets":2}],"order":[],"autoWidth":false,"orderClasses":false,"lengthMenu":[10,20,25,50,100],"rowCallback":"function(row, data, displayNum, displayIndex, dataIndex) {\nvar value=data[1]; $(this.api().cell(row, 1).node()).css({'background':isNaN(parseFloat(value)) || value <= 1.000000 ? '' : 'linear-gradient(90.000000deg, transparent ' + Math.max(9.000000 - value, 0)/8.000000 * 100 + '%, #f08080 ' + Math.max(9.000000 - value, 0)/8.000000 * 100 + '%)','background-size':'100% 90%','background-repeat':'no-repeat','background-position':'center'});\n}"}},"evals":["options.rowCallback"],"jsHooks":[]}</script>
-</div>
-</div>
-</div>
-<div id="tabset-2-5" class="tab-pane" role="tabpanel" aria-labelledby="tabset-2-5-tab">
+<div id="tabset-1-3" class="tab-pane" role="tabpanel" aria-labelledby="tabset-1-3-tab">
 <ul>
-<li><strong>Equity premium</strong> = equity total return (<code>eq_tr</code>) - short-term government bill rate (<code>bill_rate</code>)</li>
-<li><strong>Pervasiveness criteria</strong>: mean premium &gt; 0, t-stat &gt; 2, and positive in &gt;50% of years</li>
-<li><strong>Crisis indicator</strong>: <code>crisisJST</code> binary flag (1 = crisis year)</li>
-<li><strong>Country coverage</strong>: 18 countries: AUS, BEL, CHE, DEU, DNK, ESP, FIN, FRA, GBR, ITA, JPN, NLD, NOR, PRT, SWE, USA</li>
-<li><strong>Data period</strong>: 1870 to 2020 (2,718 country-year observations)</li>
+<li><strong>Equity premium</strong> = equity total return (<code>eq_tr</code>) minus the short-term government bill rate (<code>bill_rate</code>). Total return includes dividends.</li>
+<li><strong>Units:</strong> the database stores returns as fractions (0.06 is 6%). The targets multiply by 100 and round last; the pass test and the decade ratios are computed from the unrounded values.</li>
+<li><strong>Country codes</strong> are the three-letter ISO codes used by the database (for example DEU is Germany).</li>
+<li><strong>Pervasive</strong> means: mean premium above zero, t-statistic above 2, and more than half of the years positive.</li>
+<li><strong>Crisis indicator:</strong> <code>crisisJST</code>, a flag (1 is a crisis year). Crises are flagged in 18 of the 18 countries, with 1 to 9 crisis years each.</li>
+<li><strong>Country coverage:</strong> 18 countries (AUS, BEL, CAN, CHE, DEU, DNK, ESP, FIN, FRA, GBR, IRL, ITA, JPN, NLD, NOR, PRT, SWE, USA); 16 have the data to be tested.</li>
+<li><strong>Data period:</strong> 1870 to 2020 (2,718 country-year observations).</li>
+<li><strong>Source:</strong> Òscar Jordà, Moritz Schularick, and Alan M. Taylor (2017). “Macrofinancial History and the New Business Cycle Facts.” In <em>NBER Macroeconomics Annual 2016</em>, volume 31, edited by Martin Eichenbaum and Jonathan A. Parker. Chicago: University of Chicago Press. <a href="https://doi.org/10.1086/690241" target="_blank" rel="noopener noreferrer">DOI: 10.1086/690241</a></li>
 </ul>
-<p>All target computations are defined in <a href="https://github.com/JohnGavin/historical/blob/main/R/plan_jst.R#L13"><code>R/plan_jst.R</code></a>.</p>
-</div>
-</div>
-</div>
+<p>All target computations are defined in <a href="https://github.com/JohnGavin/historical/blob/main/R/plan_jst.R#L57" target="_blank" rel="noopener noreferrer"><code>R/plan_jst.R</code></a>.</p>
 </div>
 </div>
 </div>
 <div class="tabset-margin-container"></div><div class="panel-tabset">
-<ul class="nav nav-tabs" role="tablist"><li class="nav-item" role="presentation"><a class="nav-link active" id="tabset-4-1-tab" data-bs-toggle="tab" data-bs-target="#tabset-4-1" role="tab" aria-controls="tabset-4-1" aria-selected="true" href="">Data</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-4-2-tab" data-bs-toggle="tab" data-bs-target="#tabset-4-2" role="tab" aria-controls="tabset-4-2" aria-selected="false" href="">R environment</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-4-3-tab" data-bs-toggle="tab" data-bs-target="#tabset-4-3" role="tab" aria-controls="tabset-4-3" aria-selected="false" href="">This page</a></li></ul>
+<ul class="nav nav-tabs" role="tablist"><li class="nav-item" role="presentation"><a class="nav-link active" id="tabset-2-1-tab" data-bs-toggle="tab" data-bs-target="#tabset-2-1" role="tab" aria-controls="tabset-2-1" aria-selected="true" href="">Data</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-2-2-tab" data-bs-toggle="tab" data-bs-target="#tabset-2-2" role="tab" aria-controls="tabset-2-2" aria-selected="false" href="">R environment</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-2-3-tab" data-bs-toggle="tab" data-bs-target="#tabset-2-3" role="tab" aria-controls="tabset-2-3" aria-selected="false" href="">This page</a></li></ul>
 <div class="tab-content">
-<div id="tabset-4-1" class="tab-pane active" role="tabpanel" aria-labelledby="tabset-4-1-tab">
+<div id="tabset-2-1" class="tab-pane active" role="tabpanel" aria-labelledby="tabset-2-1-tab">
 <p><em>Hover any item for its exact provenance. This is a static snapshot — it does not refresh itself.</em></p>
 <table class="caption-top table">
 <thead>
@@ -401,15 +355,15 @@ document.addEventListener('DOMContentLoaded', function() {
 <tbody>
 <tr class="odd">
 <td><span title="git rev-parse HEAD, resolved at render time">Commit</span></td>
-<td><a href="https://github.com/JohnGavin/historical/commit/c3bea5ac8c5d5a48f7cdc26f5ba594e1d8f3ae36"><code>c3bea5a</code></a></td>
+<td><a href="https://github.com/JohnGavin/historical/commit/60e93990eec4a204561d7fa580b222fb8cceb12f"><code>60e9399</code></a></td>
 </tr>
 <tr class="even">
 <td><span title="git rev-parse --abbrev-ref HEAD (detached HEAD resolves to the commit SHA instead)">Branch</span></td>
-<td><code>main</code></td>
+<td><code>fix/evidence-page-units</code></td>
 </tr>
 <tr class="odd">
 <td><span title="git status --porcelain --untracked-files=no at render time -- reports the COMMITTED source only. Excludes this render's own output (docs/*.html, docs/*_files/**, docs/_targets_meta_snapshot.csv), since our publish flow is render then commit the rendered output, and excludes ALL untracked files/directories, since those were never part of the committed source this page was built from. 'clean' means no tracked source file differs from HEAD -- it says nothing about untracked local clutter on the machine that rendered it">Source tree</span></td>
-<td>dirty (1 source file modified: .claude/CURRENT_WORK.md)</td>
+<td>clean</td>
 </tr>
 <tr class="even">
 <td><span title="scanned from R/ and packages/historicaldata/R/ at render time">Data sources referenced</span></td>
@@ -417,11 +371,11 @@ document.addEventListener('DOMContentLoaded', function() {
 </tr>
 <tr class="odd">
 <td><span title="nrow(targets::tar_meta(store = ...))">Targets in store</span></td>
-<td>1945</td>
+<td>2046</td>
 </tr>
 <tr class="even">
 <td><span title="max(targets::tar_meta()$time)">Store last built</span></td>
-<td>2026-12-24 11:20 GMT</td>
+<td>2026-12-26 09:47 GMT</td>
 </tr>
 <tr class="odd">
 <td><span title="GitHub issue tracker for this repo">Open issues</span></td>
@@ -430,7 +384,7 @@ document.addEventListener('DOMContentLoaded', function() {
 </tbody>
 </table>
 </div>
-<div id="tabset-4-2" class="tab-pane" role="tabpanel" aria-labelledby="tabset-4-2-tab">
+<div id="tabset-2-2" class="tab-pane" role="tabpanel" aria-labelledby="tabset-2-2-tab">
 <table class="caption-top table">
 <colgroup>
 <col style="width: 50%">
@@ -454,7 +408,7 @@ document.addEventListener('DOMContentLoaded', function() {
 </tbody>
 </table>
 </div>
-<div id="tabset-4-3" class="tab-pane" role="tabpanel" aria-labelledby="tabset-4-3-tab">
+<div id="tabset-2-3" class="tab-pane" role="tabpanel" aria-labelledby="tabset-2-3-tab">
 <table class="caption-top table">
 <colgroup>
 <col style="width: 50%">
@@ -481,7 +435,7 @@ document.addEventListener('DOMContentLoaded', function() {
 </tr>
 <tr class="even">
 <td><span title="this page's own source, scanned for DT::datatable()/hd_dt() vs knitr::kable() at render time">Table engine</span></td>
-<td>DT <code>0.34.0</code></td>
+<td>knitr::kable() (base HTML table, no DT)</td>
 </tr>
 </tbody>
 </table>
@@ -494,7 +448,7 @@ document.addEventListener('DOMContentLoaded', function() {
 <li><strong><a href="falsification.html">Falsification</a></strong> — applies formal hypothesis testing to each strategy’s conditional independence claims; the long-run JST evidence is a key input to those priors</li>
 <li><strong><a href="leaderboard.html">Strategy Leaderboard</a></strong> — ranks all strategies on risk-adjusted return; the equity premium evidence here contextualises what “good” looks like across 100+ years</li>
 <li><strong><a href="stock-backtest.html#factor-level-deep-dive">Factor MAX</a></strong> — applies cross-sectional factor rotation to the same academic factors whose long-run premia are documented in the JST data</li>
-<li><strong><a href="failures.html">Negative Results</a></strong> — strategies that failed to survive empirical scrutiny; the historical evidence framework here explains why they were rejected</li>
+<li><strong><a href="failures.html">Failed and Watch Strategies</a></strong> — strategies that failed to survive empirical scrutiny, with the failing test and the reason for each; the historical evidence framework here explains why they were rejected</li>
 </ul>
 </section>
 
