@@ -221,7 +221,7 @@ ggplot(jst_equity_premium, aes(x = decade, y = iso, fill = mean_premium)) +
 - **Data period:** `r yr_from` to `r yr_to` (`r format(jst_summary$n_obs, big.mark = ",")` country-year observations).
 - **Source:** Òscar Jordà, Moritz Schularick, and Alan M. Taylor (2017). "Macrofinancial History and the New Business Cycle Facts." In *NBER Macroeconomics Annual 2016*, volume 31, edited by Martin Eichenbaum and Jonathan A. Parker. Chicago: University of Chicago Press. [DOI: 10.1086/690241](https://doi.org/10.1086/690241){target="_blank" rel="noopener noreferrer"}
 
-All target computations are defined in [`R/plan_jst.R`](https://github.com/JohnGavin/historical/blob/main/R/plan_jst.R){target="_blank" rel="noopener noreferrer"}.
+All target computations are defined in [`R/plan_jst.R`](https://github.com/JohnGavin/historical/blob/main/R/plan_jst.R#L57){target="_blank" rel="noopener noreferrer"}.
 
 :::
 
