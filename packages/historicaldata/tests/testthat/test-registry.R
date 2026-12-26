@@ -2,7 +2,7 @@ test_that("hd_datasets returns expected structure", {
   ds <- hd_datasets()
   expect_type(ds, "list")
   expect_true(length(ds) >= 2)
-  expect_named(ds, c("equity_daily", "crypto_daily", "macro_daily", "factors", "macro_vintages", "metadata", "metadata_amendments", "fundamentals", "jst_macrohistory", "alphavantage_daily", "kraken_ohlcvt",
+  expect_named(ds, c("equity_daily", "crypto_daily", "crypto_volume_daily", "macro_daily", "factors", "macro_vintages", "metadata", "metadata_amendments", "fundamentals", "jst_macrohistory", "alphavantage_daily", "kraken_ohlcvt",
                     paste0("hl_", c("perp_daily", "perp_hourly", "perp_15m", "spot_daily",
                                     "spot_hourly", "spot_15m", "perp_4h", "spot_4h",
                                     "perp_funding", "perp_funding_daily", "perp_oi_snapshot",
@@ -40,6 +40,16 @@ test_that("every entry declares expected_update_days and date_column (#863)", {
   expect_identical(ds$macro_daily$expected_update_days, "archived")
   # crypto_daily is refreshed daily by .github/workflows/crypto-daily.yml.
   expect_identical(ds$crypto_daily$expected_update_days, 1L)
+  # crypto_volume_daily is refreshed daily by .github/workflows/crypto-volume-daily.yml (#871).
+  expect_identical(ds$crypto_volume_daily$expected_update_days, 1L)
+  expect_identical(ds$crypto_volume_daily$date_column, "date")
+  expect_identical(
+    ds$crypto_volume_daily$schema,
+    c("date", "ticker", "volume_usd", "volume_type", "source", "updated_at")
+  )
+  expect_match(ds$crypto_volume_daily$url,
+               "^hf://datasets/.+/crypto_volume_daily\\.parquet$")
+  expect_match(ds$crypto_volume_daily$description, "GLOBAL volume")
   # No documented schedule -> NA, not an invented number.
   expect_true(is.na(ds$factors$expected_update_days))
   # No observation-date column.
