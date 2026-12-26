@@ -129,6 +129,7 @@ jst_country_table |>
     options = list(
       pageLength = 20,
       dom = "t",
+      autoWidth = FALSE,
       columnDefs = list(list(className = "dt-center", targets = 1:8))
     ),
     rownames = FALSE,
