@@ -11,8 +11,73 @@
 #   - rsc_regime, rsc_thresholds, rsc_params (plan_risk_state.R)
 #   - ecb_raw (plan_ecb.R) — for CISS-based regime
 #
+# The page that showed these results is retired (it now redirects to
+# docs/failures.qmd, tab "Retired experiments"). The targets stay because the
+# QA gates read eur_results / eur_comparison / eur_ciss_results and the retired
+# entry quotes eur_ciss_sensitivity.
+#
+# Corrections (2026-12): the CISS overlay used to trade on the same day's
+# reading with cut-offs taken from the whole sample. Neither was possible in
+# practice. The signal is now delayed by eur_params$signal_delay_days, the
+# cut-offs use only readings before the test window, and both overlays pay the
+# US overlay's switching cost.
+#
 # Naming convention: eur_*
-# Total targets: 9
+# Total targets: 7
+
+# Cut-offs (33rd and 67th percentile of CISS equity) from readings dated BEFORE
+# the test window opens. Whole-sample cut-offs would use test-year data to
+# decide the test-year positions.
+eur_ciss_cutoffs <- function(ciss_eq, oos_start) {
+  train <- ciss_eq$ciss_equity[ciss_eq$date < oos_start & !is.na(ciss_eq$ciss_equity)]
+  if (length(train) < 100L) {
+    cli::cli_abort(c(
+      "x" = "Only {length(train)} CISS readings before {oos_start}; need at least 100 for cut-offs.",
+      "i" = "Cut-offs must come from data before the test window."
+    ))
+  }
+  stats::quantile(train, c(0.33, 0.67), names = FALSE)
+}
+
+# Equity exposure from the reading `delay_days` observations earlier. A delay
+# below 1 would trade on a value that was not yet published, which is the
+# defect this function exists to prevent.
+eur_ciss_exposure <- function(ciss_eq, cutoffs, params, delay_days) {
+  if (!is.numeric(delay_days) || length(delay_days) != 1L || is.na(delay_days) ||
+      delay_days < 1 || delay_days != round(delay_days)) {
+    cli::cli_abort(c(
+      "x" = "{.arg delay_days} must be a whole number of at least 1.",
+      "i" = "A same-day signal trades on a value that was not yet published."
+    ))
+  }
+  x <- ciss_eq$ciss_equity
+  same_day <- dplyr::case_when(
+    is.na(x)          ~ NA_real_,
+    x <= cutoffs[1]   ~ params$exposure_benign,
+    x <= cutoffs[2]   ~ params$exposure_cautious,
+    TRUE              ~ params$exposure_hostile
+  )
+  tibble::tibble(date = ciss_eq$date, ciss_exposure = dplyr::lag(same_day, delay_days))
+}
+
+# One fund's overlay and buy-and-hold returns over the test window, with the US
+# overlay's switching cost: cost_per_trade * |change in exposure| * 2 (see
+# rsc_portfolio in plan_risk_state.R). `daily` has date, eu_ret, rf_lag.
+eur_ciss_net_returns <- function(daily, ciss_exposure, params) {
+  daily |>
+    dplyr::select(date, eu_ret, rf_lag) |>
+    dplyr::inner_join(ciss_exposure |> dplyr::select(date, ciss_exposure), by = "date") |>
+    dplyr::filter(!is.na(ciss_exposure)) |>
+    dplyr::arrange(date) |>
+    dplyr::mutate(
+      rf_use      = ifelse(is.na(rf_lag), 0, rf_lag),
+      trade_cost  = params$switch_cost *
+        abs(ciss_exposure - dplyr::lag(ciss_exposure, default = ciss_exposure[1L])) * 2,
+      ret_ciss_overlay = ciss_exposure * eu_ret + (1 - ciss_exposure) * rf_use - trade_cost,
+      ret_buyhold = eu_ret
+    ) |>
+    dplyr::filter(date >= params$oos_start, date <= params$test_end)
+}
 
 plan_european_overlay <- function() {
   list(
@@ -26,6 +91,22 @@ plan_european_overlay <- function() {
     targets::tar_target(eur_params, {
       p <- bt_partitions$macro
       list(
+        # CISS publication delay, in trading days: the overlay may only act on
+        # a reading this many trading days after its date. Basis: on 26 Dec
+        # 2026 the newest published CISS value was dated 18 Dec, about a week
+        # earlier. That is one observation, not the ECB's release schedule
+        # (not verified), so 6 is an assumption; the sensitivity target shows
+        # the result at other delays.
+        signal_delay_days = 6L,
+        signal_delay_note = paste0(
+          "The delay is an assumption. On 26 December 2026 the newest published ",
+          "CISS value was dated 18 December, about a week earlier. ",
+          "The ECB's release schedule itself was not verified."
+        ),
+        # Delays tried in the sensitivity table (must include signal_delay_days).
+        sensitivity_delays = c(1L, 2L, 5L, 6L, 7L, 10L, 15L),
+        # Same switching cost as the US overlay (rsc_portfolio): one home.
+        switch_cost = rsc_params$cost_per_trade,
         eu_tickers      = c("EXSA.DE", "FEZ", "VGK", "EWG", "EWQ"),
         eu_ticker_labels = c(
           EXSA.DE = "STOXX Europe 600",
@@ -165,7 +246,11 @@ plan_european_overlay <- function() {
           arrange(date) |>
           mutate(
             rf_use     = ifelse(is.na(rf_lag), 0, rf_lag),
-            ret_overlay = exposure * eu_ret + (1 - exposure) * rf_use,
+            # Switching cost as in rsc_portfolio: cost_per_trade * |change in
+            # exposure| * 2 on days the regime changes.
+            trade_cost = eur_params$switch_cost *
+              abs(exposure - dplyr::lag(exposure, default = exposure[1L])) * 2,
+            ret_overlay = exposure * eu_ret + (1 - exposure) * rf_use - trade_cost,
             ret_buyhold = eu_ret
           )
 
@@ -186,58 +271,6 @@ plan_european_overlay <- function() {
           calc_metrics(d$ret_buyhold[is_test],  rf[is_test],  d$date[is_test],  "OOS",      "Buy & Hold", tkr, bh),
           calc_metrics(d$ret_overlay[is_test],  rf[is_test],  d$date[is_test],  "OOS",      "RSC Overlay", tkr, ov)
         )
-      })
-    }),
-
-
-    # ── Fama-French regression: falsification for each EU ticker ─────────
-    targets::tar_target(eur_ff_regression, {
-      library(dplyr)
-
-      # Fetch FF5 + Momentum daily factors (same as plan_falsification.R)
-      ff5 <- hd_factors(dataset = "FF5", frequency = "daily") |>
-        filter(factor_name != "RF") |>
-        mutate(date = as.Date(date), value = value / 100) |>
-        select(date, factor_name, value)
-
-      mom <- hd_factors(dataset = "Mom", frequency = "daily") |>
-        mutate(date = as.Date(date), value = value / 100) |>
-        select(date, factor_name, value)
-
-      factors_daily <- bind_rows(ff5, mom)
-
-      rf_daily <- hd_factors(dataset = "FF5", frequency = "daily") |>
-        filter(factor_name == "RF") |>
-        mutate(date = as.Date(date), rf = value / 100) |>
-        select(date, rf)
-
-      purrr::map_dfr(eur_params$eu_tickers, function(tkr) {
-        d <- eur_daily |>
-          filter(ticker == tkr, !is.na(eu_ret), !is.na(exposure)) |>
-          arrange(date) |>
-          mutate(
-            rf_use      = ifelse(is.na(rf_lag), 0, rf_lag),
-            ret_overlay = exposure * eu_ret + (1 - exposure) * rf_use
-          ) |>
-          select(date, strategy_ret = ret_overlay)
-
-        tryCatch({
-          res <- hd_factor_null_test(
-            strategy_daily = d,
-            rf_daily       = rf_daily,
-            factors_daily  = factors_daily
-          )
-          tibble::tibble(
-            ticker       = tkr,
-            asset        = eur_params$eu_ticker_labels[tkr],
-            alpha_annual = round(res$alpha_annual * 100, 2),
-            alpha_tstat  = round(res$alpha_tstat_hac, 3),
-            r_squared    = round(res$r_squared * 100, 1)
-          )
-        }, error = function(e) {
-          cli::cli_warn("FF regression failed for {tkr}: {conditionMessage(e)}")
-          NULL
-        })
       })
     }),
 
@@ -300,6 +333,11 @@ plan_european_overlay <- function() {
 
 
     # ── CISS-based European regime (native vol proxy) ─────────────────
+    # ciss_regime / ciss_equity are the reading's own date. ciss_exposure is
+    # the exposure the overlay may hold on that date: it comes from the
+    # reading eur_params$signal_delay_days observations earlier, because the
+    # ECB publishes CISS with a delay. Cut-offs use readings before the test
+    # window only (eur_ciss_cutoffs).
     targets::tar_target(eur_ciss_regime, {
       library(dplyr)
 
@@ -314,23 +352,18 @@ plan_european_overlay <- function() {
         return(NULL)
       }
 
-      # Classify regime using percentile thresholds on CISS equity
-      # (analogous to VIX-based RSC but using European-native stress)
-      q33 <- quantile(ciss_eq$ciss_equity, 0.33, na.rm = TRUE)
-      q67 <- quantile(ciss_eq$ciss_equity, 0.67, na.rm = TRUE)
+      cutoffs <- eur_ciss_cutoffs(ciss_eq, eur_params$oos_start)
+      delayed <- eur_ciss_exposure(ciss_eq, cutoffs, eur_params,
+                                   eur_params$signal_delay_days)
 
       ciss_eq |>
         mutate(
           ciss_regime = case_when(
-            ciss_equity <= q33 ~ "benign",
-            ciss_equity <= q67 ~ "cautious",
+            ciss_equity <= cutoffs[1] ~ "benign",
+            ciss_equity <= cutoffs[2] ~ "cautious",
             TRUE ~ "hostile"
           ),
-          ciss_exposure = case_when(
-            ciss_regime == "benign"  ~ eur_params$exposure_benign,
-            ciss_regime == "cautious" ~ eur_params$exposure_cautious,
-            ciss_regime == "hostile" ~ eur_params$exposure_hostile
-          )
+          ciss_exposure = delayed$ciss_exposure
         )
     }),
 
@@ -347,14 +380,7 @@ plan_european_overlay <- function() {
       purrr::map_dfr(eur_params$eu_tickers, function(tkr) {
         d <- eur_daily |>
           filter(ticker == tkr, !is.na(eu_ret)) |>
-          select(date, eu_ret, rf_lag) |>
-          inner_join(eur_ciss_regime |> select(date, ciss_exposure), by = "date") |>
-          mutate(
-            rf_use = ifelse(is.na(rf_lag), 0, rf_lag),
-            ret_ciss_overlay = ciss_exposure * eu_ret + (1 - ciss_exposure) * rf_use,
-            ret_buyhold = eu_ret
-          ) |>
-          filter(date >= eur_params$oos_start, date <= eur_params$test_end)
+          eur_ciss_net_returns(eur_ciss_regime, eur_params)
 
         if (nrow(d) < 20) return(NULL)
 
@@ -391,56 +417,42 @@ plan_european_overlay <- function() {
       })
     }),
 
-    # ── Caption: dynamic summary of findings ────────────────────────────
-    targets::tar_target(eur_caption, {
+    # ── CISS overlay: result at other publication delays ───────────────
+    # Same cut-offs, cost and window as eur_ciss_results, one row per fund and
+    # delay in eur_params$sensitivity_delays. Backs the retired-experiments
+    # entry: "below buy and hold at every delay tried" is derived from
+    # below_buyhold, not typed.
+    targets::tar_target(eur_ciss_sensitivity, {
       library(dplyr)
 
-      # Which EU tickers improve in OOS with overlay?
-      oos <- eur_results |> filter(period == "OOS")
+      if (is.null(eur_ciss_regime)) return(NULL)
 
-      bh_sharpe <- oos |>
-        filter(strategy == "Buy & Hold") |>
-        select(ticker, asset, sharpe_bh = hac_sharpe)
+      ciss_eq <- eur_ciss_regime |> select(date, ciss_equity)
+      cutoffs <- eur_ciss_cutoffs(ciss_eq, eur_params$oos_start)
 
-      ov_sharpe <- oos |>
-        filter(strategy == "RSC Overlay") |>
-        select(ticker, sharpe_ov = hac_sharpe)
-
-      comparison <- bh_sharpe |>
-        inner_join(ov_sharpe, by = "ticker") |>
-        mutate(delta = sharpe_ov - sharpe_bh)
-
-      improved <- comparison |> filter(delta > 0.02)
-      hurt     <- comparison |> filter(delta < -0.02)
-
-      oos_start_yr <- format(eur_params$oos_start, "%Y")
-      n_tickers    <- length(eur_params$eu_tickers)
-
-      paste0(
-        "**European equity RSC overlay (#58): US VIX regime applied to ",
-        n_tickers, " European ETFs.** ",
-        "Same RSC thresholds as SPY overlay; t+1 execution enforced. ",
-        "OOS period: ", oos_start_yr, " onward. ",
-        if (nrow(improved) > 0) {
-          paste0(
-            "Overlay improves Sharpe for: ",
-            paste(improved$asset, collapse = ", "), ". "
+      purrr::map_dfr(eur_params$eu_tickers, function(tkr) {
+        daily <- eur_daily |> filter(ticker == tkr, !is.na(eu_ret))
+        purrr::map_dfr(eur_params$sensitivity_delays, function(k) {
+          d <- eur_ciss_net_returns(
+            daily, eur_ciss_exposure(ciss_eq, cutoffs, eur_params, k), eur_params
           )
-        } else {
-          "No European ETF benefits from the US VIX overlay in OOS. "
-        },
-        if (nrow(hurt) > 0) {
-          paste0(
-            "Overlay hurts Sharpe for: ",
-            paste(hurt$asset, collapse = ", "), ". "
+          if (nrow(d) < 20) return(NULL)
+          sh_ov <- hd_hac_sharpe(hd_excess_returns(
+            d$ret_ciss_overlay, d$rf_use, "Research: ETF/cash overlay"))$naive_sharpe
+          sh_bh <- hd_hac_sharpe(hd_excess_returns(
+            d$ret_buyhold, d$rf_use, "Research: ETF buy and hold"))$naive_sharpe
+          tibble::tibble(
+            ticker         = tkr,
+            asset          = eur_params$eu_ticker_labels[tkr],
+            delay_days     = k,
+            sharpe_overlay = round(sh_ov, 3),
+            sharpe_buyhold = round(sh_bh, 3),
+            below_buyhold  = sh_ov < sh_bh,
+            window_start   = min(d$date),
+            window_end     = max(d$date)
           )
-        } else {
-          ""
-        },
-        "US-EU vol correlation is ~0.85 in crises, but the RSC thresholds ",
-        "were trained on US data only — transfer may be imperfect for ",
-        "European-specific vol regimes (ECB, EUR/USD)."
-      )
+        })
+      })
     })
 
   )

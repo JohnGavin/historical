@@ -37,6 +37,7 @@ rafi_metrics	rafi_metrics			window-metrics: one row per strategy and period with
 mr_metrics	mr_metrics			window-metrics: one row per strategy and period with the window_start and window_end the metrics were computed over; a results table ordered by strategy, not a time series
 eur_ciss_results	eur_ciss_results			window-metrics: one row per strategy and period with the window_start and window_end the metrics were computed over; a results table ordered by strategy, not a time series
 eur_results	eur_results			window-metrics: one row per strategy and period with the window_start and window_end the metrics were computed over; a results table ordered by strategy, not a time series
+eur_ciss_sensitivity	eur_ciss_sensitivity			window-metrics: one row per fund and delay with the window_start and window_end the Sharpe values were computed over; not a time series
 rsc_metrics	rsc_metrics			window-metrics: one row per strategy and period with the window_start and window_end the metrics were computed over; a results table ordered by strategy, not a time series
 eur_comparison	eur_comparison			window-metrics: one row per strategy and period with the window_start and window_end the metrics were computed over; a results table ordered by strategy, not a time series
 leaderboard	leaderboard			window-metrics: one row per strategy and period with the window_start and window_end the metrics were computed over; a results table ordered by strategy, not a time series

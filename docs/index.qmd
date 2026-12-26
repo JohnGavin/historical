@@ -385,10 +385,6 @@ Pages follow the pipeline, left to right. Exploratory pages are in the Appendix.
 
 <h4 class="card-group-title">Appendix (exploratory)</h4>
 <div class="card-grid">
-<a href="european-overlay.html" class="info-card">
-<h4>European Overlay</h4>
-<p>CISS vs VIX regime comparison: ECB's Composite Indicator of Systemic Stress as a European-native volatility proxy.</p>
-</a>
 <a href="avoid-worst-days.html" class="info-card">
 <h4>Avoid Worst Days</h4>
 <p>Thought experiment: removing the market's N worst days improves returns more than missing the N best days hurts. A hindsight series, not a tradeable strategy.</p>
