@@ -2,7 +2,12 @@ test_that("hd_datasets returns expected structure", {
   ds <- hd_datasets()
   expect_type(ds, "list")
   expect_true(length(ds) >= 2)
-  expect_named(ds, c("equity_daily", "crypto_daily", "macro_daily", "factors", "macro_vintages", "metadata", "metadata_amendments", "fundamentals", "jst_macrohistory", "alphavantage_daily", "kraken_ohlcvt"), ignore.order = TRUE)
+  expect_named(ds, c("equity_daily", "crypto_daily", "macro_daily", "factors", "macro_vintages", "metadata", "metadata_amendments", "fundamentals", "jst_macrohistory", "alphavantage_daily", "kraken_ohlcvt",
+                    paste0("hl_", c("perp_daily", "perp_hourly", "perp_15m", "spot_daily",
+                                    "spot_hourly", "spot_15m", "perp_4h", "spot_4h",
+                                    "perp_funding", "perp_funding_daily", "perp_oi_snapshot",
+                                    "perp_dexs", "perp_markets", "perp_dex_params"))),
+               ignore.order = TRUE)
 
   # Each dataset has required fields
   for (nm in names(ds)) {
@@ -10,6 +15,37 @@ test_that("hd_datasets returns expected structure", {
                 info = paste("Missing fields in", nm))
     expect_type(ds[[nm]]$url, "character")
     expect_type(ds[[nm]]$schema, "character")
+  }
+})
+
+test_that("every entry declares expected_update_days and date_column (#863)", {
+  ds <- hd_datasets()
+  for (nm in names(ds)) {
+    e <- ds[[nm]]
+    expect_true(all(c("expected_update_days", "date_column") %in% names(e)),
+                info = paste("Missing cadence fields in", nm))
+    d <- e$expected_update_days
+    expect_true(identical(d, "archived") || (is.numeric(d) && length(d) == 1L &&
+                                               (is.na(d) || d > 0)),
+                info = paste("expected_update_days must be a positive number, NA or 'archived':", nm))
+    col <- e$date_column
+    expect_true(is.character(col) && length(col) == 1L, info = paste("date_column type:", nm))
+    # A declared date column must be a column the schema lists.
+    if (!is.na(col)) {
+      expect_true(col %in% e$schema, info = paste("date_column not in schema:", nm))
+    }
+  }
+  # The two archived datasets (docs/DATA_SOURCING_LESSONS.md) are marked so.
+  expect_identical(ds$equity_daily$expected_update_days, "archived")
+  expect_identical(ds$macro_daily$expected_update_days, "archived")
+  # crypto_daily is refreshed daily by .github/workflows/crypto-daily.yml.
+  expect_identical(ds$crypto_daily$expected_update_days, 1L)
+  # No documented schedule -> NA, not an invented number.
+  expect_true(is.na(ds$factors$expected_update_days))
+  # No observation-date column.
+  for (nm in c("metadata", "metadata_amendments", "jst_macrohistory",
+               "fundamentals", "kraken_ohlcvt")) {
+    expect_true(is.na(ds[[nm]]$date_column), info = nm)
   }
 })
 
