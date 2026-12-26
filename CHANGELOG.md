@@ -11,6 +11,19 @@
 ### Known Limitations
 - Not run on GitHub yet. Left for after merge: the seed run, whether the keyless endpoint answers GitHub's runner addresses (unverified), last-checked freshness (waits for PR #1169) and the registry entry. CoinGecko corrections older than the 7-day overlap are not picked up.
 
+## 2026-12-26 (the 14 Hyperliquid tables are in the dataset registry; the cadence check refuses a non-date or future newest value, Fixes #870, Refs #863)
+
+### Completed
+- `packages/historicaldata/R/registry.R`: `hd_datasets()` now also lists the 14 single-file tables of `HL_HIST_TABLES` (`scripts/hl_history_guard.R`) as `hl_<table>`, built by one helper (`hd_hl_datasets()`), URL from `hd_base_url("hyperliquid/<table>.parquet")` so `HD_HF_REPO` applies. Each `schema` was read from the published file's columns (2026-12-26), `expected_update_days` is 7 (`hl-weekly.yml`). `date_column` is the table's `when` column, except `hl_perp_funding` (`time`, a timestamp, not `time_ms`) and `hl_perp_dexs` (`fetched_at`, rewritten every run); `hl_perp_markets` stays NA. Perpetual descriptions say synthetic exposure with funding, not ownership. The day-partitioned folders are not registered (the registry's readers take one file per dataset). `packages/historicaldata` stays 0.6.0 (main is 0.5.2).
+- `scripts/check_dataset_cadence.R`: a newest value that is not a Date, a timestamp or an ISO date string (a bare number such as epoch milliseconds is not converted), or that is later than today in UTC, is COULD-NOT-DECIDE naming the dataset, never WITHIN-CADENCE. Default `--today` is the UTC date. Name column widened to 22.
+- Tests: `tests/testthat/test-hl-registry.R` (names and date columns derived from `HL_HIST_TABLES`, two stated exceptions), new cases in `test-check-dataset-cadence.R`, `test-registry.R` and both snapshots updated. The live schema test (`test-remote-live.R`) no longer stops at the first unreadable file: it passes over non-`hf://` entries by name, collects unreadable `hf://` files, checks every readable one, skips once at the end naming them, and prints one line per `hl_*` table.
+- `docs/DATA_SOURCES.md`: the hand-typed table list is replaced by a pointer to `HL_HIST_TABLES`.
+- `scripts/check_dataset_cadence.R`: `cdc_newest_from_path()` no longer trusts `max()` on a text column (DuckDB 1.5.1 answers from truncated Parquet statistics, so `hl_perp_oi_snapshot`'s 23-character `fetched_at` came back as `"2026-12-"` and the table read COULD-NOT-DECIDE); it takes the maximum of the distinct values in R, while Date and timestamp columns keep the fast path. Tests write a local Parquet file.
+
+### Known Limitations
+- `hd_download()` (`cache.R`) cannot fetch any `hf://` address, so downloading the `hl_*` tables to the cache does nothing; it needs its own issue.
+- The live schema test also skips on `fundamentals` (HTTP 404 on the published file today), unrelated to this change.
+
 ## 2026-12-25 (the European Overlay page warns that the CISS overlay results are under correction)
 
 ### Completed
