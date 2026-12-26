@@ -3,7 +3,7 @@
     Code
       str(hd_datasets())
     Output
-      List of 25
+      List of 26
        $ equity_daily         :List of 8
         ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/equity_daily.parquet"
         ..$ schema              : chr [1:11] "date" "open" "high" "low" ...
@@ -20,6 +20,13 @@
         ..$ expected_update_days: int 1
         ..$ date_column         : chr "date"
         ..$ description         : chr "Cryptocurrency daily OHLCV (Yahoo Finance)"
+       $ crypto_volume_daily  :List of 6
+        ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/crypto_volume_daily.parquet"
+        ..$ schema              : chr [1:6] "date" "ticker" "volume_usd" "volume_type" ...
+        ..$ frequency           : chr "daily"
+        ..$ expected_update_days: int 1
+        ..$ date_column         : chr "date"
+        ..$ description         : chr "Daily traded volume in USD of 16 Solana ecosystem tokens (CoinGecko, keyless). One row per (ticker, date). GLOB"| __truncated__
        $ macro_daily          :List of 6
         ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/macro_daily.parquet"
         ..$ schema              : chr [1:4] "date" "value" "series_id" "source"
