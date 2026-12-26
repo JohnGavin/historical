@@ -9,8 +9,9 @@ name: Crypto volume daily
 #   scripts/crypto_volume_daily.R fetch      per token, its days since the newest stored day plus 7
 #                                            (365 for a token with no rows), merged on (ticker, date);
 #                                            exit 1 = a token had 7 days of exact zeros and its new
-#                                            rows were withheld, exit 3 = a token was skipped or the
-#                                            rate limit stopped the run
+#                                            rows were withheld, exit 3 = a token was skipped, the
+#                                            rate limit stopped the run, or a token's newest fetched
+#                                            day is missing or over 2 days old (frozen)
 #   scripts/crypto_volume_daily.R guard      old vs new: no ticker or stored key lost, no duplicate
 #                                            key, volume not negative or missing, same columns and
 #                                            types; any violation = exit 1 and nothing is published

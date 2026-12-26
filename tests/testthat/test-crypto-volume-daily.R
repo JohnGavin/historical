@@ -17,9 +17,11 @@ source(here::here("scripts", "crypto_volume_daily.R"))
   cli::cli_abort(c("x" = "HTTP {status}"), class = "cv_http_error", status = status)
 }
 
-# A fake CoinGecko: `days` midnight points stamped today-(days-1) .. today, plus a live point.
+# A fake CoinGecko: `days` midnight points ending `lag(id) - 1` days before today (lag 1 = the normal
+# newest stored day, yesterday), plus a live point when lag is 1. lag(id) NA = an empty 200 reply.
 # behave(id, days, n) returns NULL (answer) or an HTTP status (abort); n = calls so far for the id.
-.cv_fake <- function(vol = .cv_vol, behave = function(id, days, n) NULL, live = TRUE) {
+.cv_fake <- function(vol = .cv_vol, behave = function(id, days, n) NULL, live = TRUE,
+                     lag = function(id) 1L) {
   env <- new.env()
   env$calls <- list()
   env$n <- list()
@@ -28,10 +30,12 @@ source(here::here("scripts", "crypto_volume_daily.R"))
     env$n[[id]] <- (env$n[[id]] %||% 0L) + 1L
     st <- behave(id, days, env$n[[id]])
     if (!is.null(st)) .cv_http_err(st)
-    stamps <- .cv_today - seq(days - 1L, 0L)
+    lg <- lag(id)
+    if (is.na(lg)) return(data.frame(ts = as.POSIXct(character(), tz = "UTC"), volume = numeric()))
+    stamps <- .cv_today - (lg - 1L) - seq(days - 1L, 0L)
     pts <- data.frame(ts = as.POSIXct(format(stamps), tz = "UTC"),
                       volume = vapply(stamps, function(s) vol(id, s - 1L), numeric(1)))
-    if (live) pts <- rbind(pts, data.frame(ts = as.POSIXct("2026-04-15 06:30:00", tz = "UTC"), volume = 9999))
+    if (live && lg == 1L) pts <- rbind(pts, data.frame(ts = as.POSIXct("2026-04-15 06:30:00", tz = "UTC"), volume = 9999))
     pts
   }
   list(fn = fn, env = env)
@@ -161,12 +165,13 @@ test_that("nothing new: no file written, exit 0", {
 })
 
 test_that("a null point is a missing day: nothing is stored for it and no gate fires", {
-  pub <- .cv_pub("AAA", to = as.Date("2026-04-10"))
-  nul <- function(id, day) if (day >= as.Date("2026-04-11")) NA_real_ else .cv_vol(id, day)
-  r <- .cv_run(.cv_put(pub), .cv_tk("AAA"), .cv_fake(vol = nul))
+  pub <- .cv_pub("AAA", to = as.Date("2026-04-14"))
+  pub <- pub[pub$date != as.Date("2026-04-13"), ]                       # the stored table has a hole on 04-13
+  nul <- function(id, day) if (day == as.Date("2026-04-13")) NA_real_ else .cv_vol(id, day)
+  r <- .cv_run(.cv_put(pub), .cv_tk("AAA"), .cv_fake(vol = nul))        # newest fetched day is 04-14: not frozen
   expect_identical(r$res$status, 0L)
   expect_false(r$res$wrote)
-  expect_identical(r$res$n_new, 0L)
+  expect_identical(r$res$n_new, 0L)                                     # the null day is not filled
 })
 
 # ── the zero gate ───────────────────────────────────────────────────
@@ -221,11 +226,77 @@ test_that("an old zero run in a seed history does not withhold, and the coverage
 })
 
 test_that("7 missing days do not trigger the gate", {
-  pub <- .cv_pub("BBB", vol = function(id, d) 0)                      # stored: 14 zero days, all exactly zero
-  nul <- function(id, day) NA_real_                                    # nothing usable fetched: all null
+  pub <- .cv_pub("BBB", to = as.Date("2026-04-07"), vol = function(id, d) 0)   # stored: 7 zero days up to 04-07
+  nul <- function(id, day) if (day == as.Date("2026-04-14")) 0 else NA_real_   # 04-08..04-13 null, 04-14 zero
   r <- .cv_run(.cv_put(pub), .cv_tk("BBB"), .cv_fake(vol = nul))
   expect_identical(r$res$withheld, character())
   expect_identical(r$res$status, 0L)
+})
+
+# ── a feed that stopped advancing ───────────────────────────────────
+.cv_lag_bbb <- function(n) function(id) if (id == "bbb-coin") n else 1L
+.cv_frozen_run <- function(lag, env = parent.frame()) {            # the output folder lives as long as the test
+  pub <- .cv_pub(to = as.Date("2026-04-12"))
+  .cv_run(.cv_put(pub), .cv_tk(c("AAA", "BBB", "CCC")), .cv_fake(lag = lag),
+          out = file.path(withr::local_tempdir(.local_envir = env), "new.parquet"))
+}
+
+test_that("an empty 200 reply is frozen: named, exit 3, the other tokens are still written", {
+  r <- .cv_frozen_run(.cv_lag_bbb(NA_integer_))
+  expect_identical(r$res$status, 3L)
+  expect_identical(r$res$frozen, "BBB")
+  expect_identical(r$res$failed, character())
+  expect_match(r$res$why, "FROZEN 1 token(s)", fixed = TRUE)
+  expect_match(r$res$why, "BBB (no points fetched)", fixed = TRUE)
+  expect_true(any(grepl("^BBB: frozen, no points fetched", r$res$coverage)))
+  got <- .cv_read(r$out)
+  got$date <- as.Date(got$date)
+  expect_identical(max(got$date[got$ticker == "AAA"]), as.Date("2026-04-14"))
+  expect_identical(max(got$date[got$ticker == "CCC"]), as.Date("2026-04-14"))
+  expect_identical(max(got$date[got$ticker == "BBB"]), as.Date("2026-04-12"))   # kept as stored
+})
+
+test_that("a reply whose newest day is 5 days old is frozen and names that day", {
+  r <- .cv_frozen_run(.cv_lag_bbb(5L))                                  # newest fetched 04-10
+  expect_identical(r$res$status, 3L)
+  expect_identical(r$res$frozen, "BBB")
+  expect_match(r$res$why, "BBB (newest 2026-04-10)", fixed = TRUE)
+  expect_true(any(grepl("^BBB: frozen, newest fetched day 2026-04-10", r$res$coverage)))
+  expect_true(r$res$wrote)
+  got <- .cv_read(r$out)
+  expect_identical(max(as.Date(got$date[got$ticker == "AAA"])), as.Date("2026-04-14"))
+})
+
+test_that("3 days behind is frozen (more than 2 days before today)", {
+  r <- .cv_frozen_run(.cv_lag_bbb(4L))                                  # newest fetched 04-11 = today - 4
+  expect_identical(r$res$frozen, "BBB")
+  expect_identical(r$res$status, 3L)
+  r <- .cv_frozen_run(.cv_lag_bbb(3L))                                  # newest fetched 04-12 = today - 3
+  expect_identical(r$res$frozen, "BBB")
+})
+
+test_that("a normal reply ending yesterday is not frozen", {
+  r <- .cv_frozen_run(function(id) 1L)
+  expect_identical(r$res$status, 0L)
+  expect_identical(r$res$frozen, character())
+  expect_false(any(grepl("frozen", r$res$coverage)))
+  expect_false(grepl("FROZEN", r$res$why))
+})
+
+test_that("a reply whose newest day is 2 days before today is not frozen", {
+  r <- .cv_frozen_run(.cv_lag_bbb(2L))                                  # newest fetched 04-13 = today - 2
+  expect_identical(r$res$status, 0L)
+  expect_identical(r$res$frozen, character())
+})
+
+test_that("a withheld zero-week token is not also called frozen, and a withhold outranks a frozen token (exit 1)", {
+  pub <- .cv_pub(to = as.Date("2026-04-07"))
+  lag <- function(id) if (id == "ccc-coin") 5L else 1L
+  r <- .cv_run(.cv_put(pub), .cv_tk(c("AAA", "BBB", "CCC")),
+               .cv_fake(vol = .zeros_from(as.Date("2026-04-08")), lag = lag))
+  expect_identical(r$res$withheld, "BBB")
+  expect_identical(r$res$frozen, "CCC")
+  expect_identical(r$res$status, 1L)
 })
 
 # ── failures ────────────────────────────────────────────────────────

@@ -44,6 +44,12 @@
 #              day arrives all its rows are written, so the gate releases by itself. An old zero run
 #              inside the history never withholds (the coverage print names it); missing days never
 #              trigger it.
+#              FROZEN: a token fetched without error whose newest day available from the source in
+#              this run (judged on the fetched rows, not the stored table) is missing (an empty reply,
+#              or only null or live points) or is more than 2 days before today (normal is yesterday)
+#              is named with that day, returned as `frozen`, printed in the coverage lines, and makes
+#              the exit 3 (unless a withheld token already makes it 1). Other tokens and any rows it did
+#              bring are still written.
 #              Without --published (or with no file there) fetch is exit 3, unless --seed.
 #              The coverage print lists every token with fewer than 365 stored days, a gap, or a
 #              zero run of 7 days or more, by name and dates: never silent.
@@ -57,7 +63,8 @@
 #   Rscript scripts/crypto_volume_daily.R guard [--seed] [--old=FILE] --new=FILE
 #
 # Exit status: 0 PASS | 1 FAIL (guard violation, or a zero week withheld) | 2 usage (or a refused
-#   seed) | 3 INDETERMINATE (cannot download or read a file, a token failed, nothing fetched).
+#   seed) | 3 INDETERMINATE (cannot download or read a file, a token failed or is frozen, nothing
+#   fetched).
 #   1 outranks 3. 3 is never 0. `fetch` writes --out only when it holds a change and at least one
 #   token was fetched; the workflow publishes only when the file exists and the GUARD passes.
 #   Checks are plain R guards as in crypto_daily.R, not pointblank, so the job needs no extra package.
@@ -91,6 +98,7 @@ CV_HF_PATH <- "crypto_volume_daily.parquet"
 CV_MAX_DAYS <- 365L          # keyless CoinGecko history cap
 CV_OVERLAP_DAYS <- 7L        # overlap, so a late or restated value is refetched
 CV_ZERO_DAYS <- 7L           # a trailing run of this many exact zeros withholds a token
+CV_FROZEN_DAYS <- 2L         # a fetched token whose newest day is more than this many days old is frozen
 CV_MAX_ATTEMPTS <- 3L
 CV_WAIT_429 <- c(60, 120)    # seconds before try 2 and 3 after a rate limit
 CV_WAIT_OTHER <- c(10, 20)
@@ -271,6 +279,16 @@ cv_zero_gate <- function(table, fresh) {
   sort(hit)
 }
 
+# The fetched tokens whose newest fetched day is missing or more than CV_FROZEN_DAYS days before
+# `today`. Returns a named Date vector (names = tickers, sorted; NA = nothing fetched).
+cv_frozen <- function(fresh, today) {
+  newest <- vapply(fresh, function(f) if (nrow(f) == 0L) NA_real_ else as.numeric(max(f$date)), numeric(1))
+  hit <- is.na(newest) | newest < as.numeric(today) - CV_FROZEN_DAYS
+  out <- as.Date(newest[hit], origin = "1970-01-01")
+  names(out) <- names(newest)[hit]
+  out[order(names(out))]
+}
+
 # Coverage lines (printed, never silent): a token with fewer than 365 stored days, a gap, or an
 # old zero run of CV_ZERO_DAYS or more.
 cv_coverage <- function(table, tokens) {
@@ -375,8 +393,9 @@ cv_order <- function(tokens, pub) {
 cv_run <- function(published_path, out_path, tokens, seed = FALSE, fetch_fn = cv_coingecko_fetch,
                    sleep_fn = Sys.sleep, pace = 10, now = Sys.time(), today = as.Date(now, tz = "UTC")) {
   res <- function(status, why = "", failed = character(), untried = character(), withheld = character(),
-                  n_new = 0L, n_restated = 0L, n_kept = 0L, wrote = FALSE, coverage = character()) {
-    list(status = status, failed = failed, untried = untried, withheld = withheld, n_new = n_new,
+                  n_new = 0L, n_restated = 0L, n_kept = 0L, wrote = FALSE, coverage = character(),
+                  frozen = character()) {
+    list(status = status, failed = failed, untried = untried, withheld = withheld, frozen = frozen, n_new = n_new,
          n_restated = n_restated, n_kept = n_kept, wrote = wrote, why = why, coverage = coverage)
   }
   has_pub <- !is.null(published_path) && file.exists(published_path)
@@ -429,6 +448,8 @@ cv_run <- function(published_path, out_path, tokens, seed = FALSE, fetch_fn = cv
 
   merged <- cv_merge(pub, fresh, now = now)
   withheld <- cv_zero_gate(merged$table, fresh)
+  fz <- cv_frozen(fresh[setdiff(names(fresh), withheld)], today)
+  frozen <- names(fz)
   if (length(withheld) > 0L) {
     merged <- cv_merge(pub, fresh[setdiff(names(fresh), withheld)], now = now)
     for (tk in withheld) {
@@ -437,11 +458,14 @@ cv_run <- function(published_path, out_path, tokens, seed = FALSE, fetch_fn = cv
   }
   changed <- merged$n_new > 0L || merged$n_restated > 0L
   cov <- cv_coverage(merged$table, tokens$ticker)
+  cov <- c(cov, vapply(seq_along(fz), function(i) {
+    sprintf("%s: frozen, %s", frozen[i], if (is.na(fz[i])) "no points fetched" else paste("newest fetched day", format(fz[i])))
+  }, ""))
   if (changed) {
     wrote <- .cd_write(merged$table, CV_SCHEMA, out_path)
     if (!wrote$ok) {
       return(res(3L, wrote$why, failed = failed, untried = untried, withheld = withheld,
-                 n_new = merged$n_new, n_restated = merged$n_restated, coverage = cov))
+                 n_new = merged$n_new, n_restated = merged$n_restated, coverage = cov, frozen = frozen))
     }
   }
   why <- character()
@@ -451,14 +475,21 @@ cv_run <- function(published_path, out_path, tokens, seed = FALSE, fetch_fn = cv
     why <- c(why, sprintf("WITHHELD %d token(s), %d days or more of exact zeros: %s", length(withheld),
                           CV_ZERO_DAYS, paste(withheld, collapse = ", ")))
   }
+  if (length(frozen) > 0L) {
+    why <- c(why, sprintf("FROZEN %d token(s), newest day more than %d days before today: %s", length(frozen),
+                          CV_FROZEN_DAYS, paste(sprintf("%s (%s)", frozen,
+                                                        ifelse(is.na(fz), "no points fetched", paste("newest", format(fz)))),
+                                                collapse = ", ")))
+  }
   if (merged$n_kept > 0L) {
     why <- c(why, sprintf("kept %d stored row(s): the new value was a zero over a positive one", merged$n_kept))
   }
   if (!changed && length(why) == 0L) why <- "nothing new: every fetched value is already stored"
-  status <- if (length(withheld) > 0L) 1L else if (length(failed) > 0L || length(untried) > 0L) 3L else 0L
+  status <- if (length(withheld) > 0L) 1L else
+    if (length(failed) > 0L || length(untried) > 0L || length(frozen) > 0L) 3L else 0L
   res(status, paste(why, collapse = "; "), failed = failed, untried = untried, withheld = withheld,
       n_new = merged$n_new, n_restated = merged$n_restated, n_kept = merged$n_kept, wrote = changed,
-      coverage = cov)
+      coverage = cov, frozen = frozen)
 }
 
 # ── Download ────────────────────────────────────────────────────────
