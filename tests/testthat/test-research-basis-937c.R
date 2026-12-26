@@ -118,7 +118,8 @@ test_that("rafi_decay Sharpe is on the excess basis, per early/late split", {
   list(
     params = list(
       eu_tickers = "VGK", eu_ticker_labels = c(VGK = "FTSE Europe"),
-      oos_start = as.Date("2019-06-01"), test_end = as.Date("2019-08-31")
+      oos_start = as.Date("2019-06-01"), test_end = as.Date("2019-08-31"),
+      switch_cost = 0.0005
     ),
     daily = tibble::tibble(
       date = dates, ticker = "VGK", label = "FTSE Europe",
@@ -131,13 +132,17 @@ test_that("rafi_decay Sharpe is on the excess basis, per early/late split", {
   )
 }
 .hac <- function(x) hd_hac_sharpe(x)$naive_sharpe
+# Switching cost, computed independently of the target: cost * |change in exposure| * 2.
+.switch_cost <- function(expo, cost = 0.0005) {
+  cost * abs(expo - c(expo[1], expo[-length(expo)])) * 2
+}
 
 test_that("eur_results hac_sharpe is on the excess basis (buy-and-hold and RSC overlay)", {
   toy <- .eur_toy()
   out <- .run(.target_command(plan_european_overlay(), "eur_results"),
               eur_params = toy$params, eur_daily = toy$daily)
   d <- toy$daily
-  overlay <- d$exposure * d$eu_ret + (1 - d$exposure) * d$rf_lag
+  overlay <- d$exposure * d$eu_ret + (1 - d$exposure) * d$rf_lag - .switch_cost(d$exposure)
   bh <- out[out$strategy == "Buy & Hold" & out$period == "Full", ]
   ov <- out[out$strategy == "RSC Overlay" & out$period == "Full", ]
   expect_equal(bh$hac_sharpe, round(.hac(d$eu_ret - d$rf_lag), 3))
@@ -182,7 +187,8 @@ test_that("eur_ciss_results hac_sharpe is on the excess basis", {
               eur_params = toy$params, eur_daily = toy$daily, eur_ciss_regime = ciss)
   d <- toy$daily
   w <- d$date >= toy$params$oos_start & d$date <= toy$params$test_end
-  ov_ret <- ciss$ciss_exposure * d$eu_ret + (1 - ciss$ciss_exposure) * d$rf_lag
+  ov_ret <- ciss$ciss_exposure * d$eu_ret + (1 - ciss$ciss_exposure) * d$rf_lag -
+    .switch_cost(ciss$ciss_exposure)
   bh <- out[out$strategy == "Buy & Hold", ]
   ov <- out[out$strategy == "CISS Overlay", ]
   expect_equal(bh$hac_sharpe, round(.hac((d$eu_ret - d$rf_lag)[w]), 3))

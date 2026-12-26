@@ -136,14 +136,20 @@ test_that("rafi_params$test_end tracks bt_partitions$factor$test_end (oos_start 
 
 test_that("eur_params$test_end tracks bt_partitions$macro$test_end", {
   cmd <- .target_command(plan_european_overlay(), "eur_params")
-  p_a <- .eval_command(cmd, bt_partitions = list(macro = list(
+  rsc <- list(cost_per_trade = 0.0005)
+  p_a <- .eval_command(cmd, rsc_params = rsc, bt_partitions = list(macro = list(
     test_start = as.Date("2020-01-01"), test_end = as.Date("2023-12-31")
   )))
-  p_b <- .eval_command(cmd, bt_partitions = list(macro = list(
+  p_b <- .eval_command(cmd, rsc_params = rsc, bt_partitions = list(macro = list(
     test_start = as.Date("2020-01-01"), test_end = as.Date("2021-06-30")
   )))
   expect_equal(p_a$test_end, as.Date("2023-12-31"))
   expect_equal(p_b$test_end, as.Date("2021-06-30"))
+  # the switching cost has one home: the US overlay's parameter
+  expect_equal(p_a$switch_cost, rsc$cost_per_trade)
+  # the publication delay is one named parameter and is part of the sensitivity set
+  expect_true(p_a$signal_delay_days %in% p_a$sensitivity_delays)
+  expect_gte(p_a$signal_delay_days, 1L)
 })
 
 # ── 2. Behavioural: perturbing test_end moves the emitted Testing window ───
