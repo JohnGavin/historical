@@ -13,6 +13,14 @@
 - The t-statistic assumes independent years; this page does not test for serial correlation.
 - Portugal also fails the test (t-statistic 1.77); no explanation is tested here.
 
+### Corrections to this entry (Evidence page review)
+- Germany: one year, not two. 1923 has no bill rate in the database, so it was never in the calculation; only 1922 is removed (145 to 144 years; its nominal share return is +2,069%). The bullets above that say "1922-23" or "two years" are superseded by this line. `jst_germany_hyperinflation` now labels its second row "Excluding 1922", worked out from the data (`JST_HYPERINFLATION_YEARS` lists the candidate years; only those with both an equity return and a bill rate count), and `jst_summary` gains `hyperinflation_in_sample`, `hyperinflation_no_bill_rate` and `hyperinflation_return` so the page can say which year is tested and why 1923 cannot be.
+- Country names (Germany, Finland, ...) replace the three-letter codes in the table, the prose, the capped-cell list and the heatmap axis. Names come from the `country` column of the JST data (`jst_country_names()` in `R/plan_jst.R`); a code with no name, or two names, stops the build with a message. `jst_pervasiveness` and `jst_equity_premium` carry a `country` column and `jst_summary` a `country_names` lookup.
+- Country table: every listed crisis year is visible at 1300 and 1000 pixels wide (before, at 1300 the last year of Germany's list was cut off). The smaller table type and the duplicate scroll rule are gone, so table text is body text. To make room, "Yearly spread" moved to the Germany table only, the period folded into the years column ("145 (1870-2020)"), the crisis count folded into the crisis-years column, and cells and headers may wrap.
+- Heatmap: a decade with no data is now drawn grey, as the text says (before it showed the plot background); the cells beyond the colour cap are listed once, in the caption.
+- The portal card (`index.qmd`, `index.html`) and the `DASHBOARDS.md` row describe the page as it is now (before: crisis timeline, crisis-frequency table, Negative Results tab).
+- The dark/light toggle at the top right was half hidden under the site menu on this branch (Quarto's own toggle sits 22 px from the top of a page that is not a dashboard; the site menu is 43 px tall). It now sits below the menu. The live page did not have the fault: it carried its own toggle, which this branch removed. Not fixed here: the A-/A+ font buttons that `vignette-shared.js` adds next to the toggle do not appear on this page; measured in a browser (the element is absent), cause not investigated.
+
 ## 2026-12-25 (scripts/verify.sh runs its R program from a file and prints the message of every failing test, Fixes #1252)
 
 ### Completed

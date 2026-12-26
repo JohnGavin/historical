@@ -23,12 +23,15 @@ format:
           figure { margin: 2em 0; }
           figcaption { margin-top: 0.5em; }
           table { margin: 1.5em auto; }
-          /* smaller type so the country table, with its crisis columns, fits */
-          table.dataTable { font-size: 0.78em; }
-          table.dataTable td { padding: 4px 8px; }
-          table.dataTable td:last-child { white-space: normal; min-width: 10em; width: 26%; text-align: left; }
+          /* Quarto's own dark/light toggle is placed 22px from the top of the page,
+             under the sticky 43px site menu; move it below the menu */
+          .quarto-color-scheme-toggle.top-right { top: 52px; }
+          /* cells and headers wrap instead of running on (vignette-shared.css
+             sets nowrap), so the table fits its box at the body text size and
+             every listed year stays visible */
+          table.dataTable td, table.dataTable th { white-space: normal; padding: 4px 8px; }
+          table.dataTable td:last-child { min-width: 7em; text-align: left; }
           table.dataTable { width: 100% !important; }
-          div.dataTables_wrapper { overflow-x: auto; }
           </style>
 execute:
   echo: false
@@ -70,8 +73,11 @@ t2   <- function(x) formatC(x, format = "f", digits = 2)
 
 n_pass   <- jst_summary$pervasive_count
 n_tested <- jst_summary$pervasive_total
+nm       <- jst_summary$country_names           # code -> name, from the data
 failing  <- jst_summary$failing
 untested <- jst_summary$untested
+failing_names  <- unname(nm[failing])
+untested_names <- unname(nm[untested])
 yr_from  <- jst_summary$year_range[1]
 yr_to    <- jst_summary$year_range[2]
 
@@ -79,7 +85,25 @@ deu_all <- jst_germany_hyperinflation[jst_germany_hyperinflation$sample == "All 
 deu_ex  <- jst_germany_hyperinflation[jst_germany_hyperinflation$sample != "All years", ]
 deu_flips <- nrow(deu_all) == 1L && nrow(deu_ex) == 1L &&
   !deu_all$pervasive && deu_ex$pervasive
-other_failing <- setdiff(failing, "DEU")
+other_failing <- unname(nm[setdiff(failing, "DEU")])
+
+# Which hyperinflation years are in the premium sample, and which cannot be
+# tested because the database has no bill rate for them (jst_summary).
+hyper_in  <- jst_summary$hyperinflation_in_sample
+hyper_off <- jst_summary$hyperinflation_no_bill_rate
+year_list <- function(y) {
+  y <- as.character(sort(y)); n <- length(y)
+  if (n <= 1L) y else paste0(paste(y[-n], collapse = ", "), " and ", y[n])
+}
+count_word <- function(n) {
+  words <- c("one", "two", "three", "four", "five")
+  if (n >= 1L && n <= length(words)) words[n] else as.character(n)
+}
+hyper_in_txt  <- year_list(hyper_in)
+hyper_off_txt <- year_list(hyper_off)
+deu_ret <- jst_summary$hyperinflation_return
+deu_ret_txt <- paste0("+", formatC(deu_ret, format = "f", digits = 0, big.mark = ","), "% in ", names(deu_ret))
+deu_removed_txt <- paste0(count_word(length(hyper_in)), if (length(hyper_in) == 1L) " year" else " years")
 
 # Heatmap colour cap: the 95th percentile of the absolute decade means, rounded
 # up to a multiple of 5. A few cells (Germany in the 1920s) are far larger than
@@ -92,9 +116,20 @@ capped <- jst_equity_premium |>
   arrange(desc(abs(mean_premium)))
 capped_txt <- if (nrow(capped) == 0L) "No cell is above the cap." else paste0(
   "Cells beyond the cap are drawn at the cap: ",
-  paste0(capped$iso, " ", capped$decade, "s (", sprintf("%+.0f", capped$mean_premium), "%)",
+  paste0(capped$country, " ", capped$decade, "s (", sprintf("%+.0f", capped$mean_premium), "%)",
          collapse = ", "), "."
 )
+
+# One tile for every country and decade between the first and last decade. A
+# pair with no data gets NA, which the heatmap draws grey.
+heat <- dplyr::cross_join(
+  distinct(jst_equity_premium, country),
+  data.frame(decade = seq(min(jst_equity_premium$decade),
+                          max(jst_equity_premium$decade), by = 10))
+) |>
+  left_join(jst_equity_premium[c("country", "decade", "mean_premium")],
+            by = c("country", "decade"))
+n_empty <- sum(is.na(heat$mean_premium))
 ```
 
 ::: {.panel-tabset}
@@ -108,36 +143,33 @@ capped_txt <- if (nrow(capped) == 0L) "No cell is above the cap." else paste0(
 - the *t-statistic* is above 2 (it measures how many standard errors the average sits above zero; above 2 is conventionally read as unlikely to be luck);
 - more than half of the years have a positive premium.
 
-`r if (deu_flips) paste0("**Germany** fails with all years (t-statistic ", t2(deu_all$t_stat), ") but passes once the hyperinflation years 1922-23 are removed (t-statistic ", t2(deu_ex$t_stat), "), so its failure comes from two years out of ", deu_all$n_years, ". Hyperinflation is a period when prices rose so fast that money lost its value; share prices measured in paper money rose sharply, then fell back.") else if ("DEU" %in% failing) "**Germany** fails the test; the table below shows it with and without the hyperinflation years 1922-23." else ""` `r if (length(other_failing) > 0) paste0("Also failing: ", paste(other_failing, collapse = ", "), ". This page does not test whether a few particular years explain that.") else ""` `r if (length(untested) > 0) paste0("The database also covers ", paste(untested, collapse = " and "), ", but neither has a year with both an equity return and a bill rate, so ", if (length(untested) == 1L) "it is" else "they are", " left out of the test.") else ""`
+`r if (deu_flips) paste0("**Germany** fails with all years (t-statistic ", t2(deu_all$t_stat), ") but passes once ", hyper_in_txt, " is removed (t-statistic ", t2(deu_ex$t_stat), "), so its failure comes from ", deu_removed_txt, " out of ", deu_all$n_years, ". ", hyper_in_txt, " was a year of hyperinflation, a period when prices rose so fast that money lost its value: German shares returned ", paste(deu_ret_txt, collapse = " and "), " in paper money, then fell back.", if (length(hyper_off) > 0) paste0(" ", hyper_off_txt, ", the other hyperinflation year, cannot be tested: the database records no bill rate for it, so it was never in the calculation.") else "") else if ("DEU" %in% failing) "**Germany** fails the test; the table below shows it with and without its hyperinflation year." else ""` `r if (length(other_failing) > 0) paste0("Also failing: ", paste(other_failing, collapse = ", "), ". This page does not test whether a few particular years explain that.") else ""` `r if (length(untested) > 0) paste0("The database also covers ", paste(untested_names, collapse = " and "), ", but neither has a year with both an equity return and a bill rate, so ", if (length(untested) == 1L) "it is" else "they are", " left out of the test.") else ""`
 
 ```{r jst-country-table}
 #| label: jst-country-table
-#| tbl-cap: "Equity premium by country, full sample, sorted by mean premium. Percentages are per year. 'Yearly spread' is the standard deviation of the yearly premium, a measure of how much it varies from year to year. 'Passes' means all three tests above are met. 'Crises' counts the years flagged by the database's crisis indicator, and 'Crisis years' lists them. Data source: JST Macrohistory Database."
+#| tbl-cap: "Equity premium by country, full sample, sorted by mean premium. Percentages are per year. 'Years' is the number of years with both an equity return and a bill rate, with the first and last of them in brackets. 'Passes' means all three tests above are met. 'Crises (years)' is the number of years flagged by the database's crisis indicator, then the years themselves. Data source: JST Macrohistory Database."
 
 jst_country_table |>
   transmute(
-    Country = iso,
-    Period = paste0(from_year, "-", to_year),
-    Years = n_years,
+    Country = country,
+    `Years (period)` = paste0(n_years, " (", from_year, "\u2011", to_year, ")"),
     `Mean premium (% a year)` = mean_premium,
-    `Yearly spread (%)` = sd_premium,
     `t-statistic` = t_stat,
     `Years positive (%)` = pct_positive,
     Passes = ifelse(pervasive, "Yes", "No"),
-    Crises = n_crises,
-    `Crisis years` = crisis_years
+    `Crises (years)` = ifelse(n_crises == 0L, "0", paste0(n_crises, " (", crisis_years, ")"))
   ) |>
   datatable(
     options = list(
       pageLength = 20,
       dom = "t",
       autoWidth = FALSE,
-      columnDefs = list(list(className = "dt-center", targets = 1:8))
+      columnDefs = list(list(className = "dt-center", targets = 1:5))
     ),
     rownames = FALSE,
     class = "compact stripe"
   ) |>
-  formatRound(c("Mean premium (% a year)", "Yearly spread (%)", "t-statistic"), digits = 2) |>
+  formatRound(c("Mean premium (% a year)", "t-statistic"), digits = 2) |>
   formatRound("Years positive (%)", digits = 1) |>
   formatStyle(
     "Passes",
@@ -147,11 +179,11 @@ jst_country_table |>
   )
 ```
 
-`r if (nrow(jst_germany_hyperinflation) == 2L) paste0("Germany, with and without the hyperinflation years 1922-23. The mean premium of ", pct1(deu_all$mean_premium), " a year with all years falls to ", pct1(deu_ex$mean_premium), " without them, because the two years dominate the average.") else ""`
+`r if (nrow(jst_germany_hyperinflation) == 2L) paste0("Germany, with and without ", hyper_in_txt, ". The mean premium of ", pct1(deu_all$mean_premium), " a year with all years falls to ", pct1(deu_ex$mean_premium), " without ", if (length(hyper_in) == 1L) "that year" else "those years", ", because ", if (length(hyper_in) == 1L) "it dominates" else "they dominate", " the average.") else ""`
 
 ```{r jst-germany}
 #| label: jst-germany
-#| tbl-cap: "Germany's equity premium with and without the hyperinflation years 1922-23. Both rows use the same calculation. Percentages are per year. Data source: JST Macrohistory Database."
+#| tbl-cap: !expr 'paste0("Equity premium for Germany with and without ", hyper_in_txt, ", the hyperinflation ", if (length(hyper_in) == 1L) "year" else "years", " in the sample", if (length(hyper_off) > 0) paste0(" (", hyper_off_txt, " has no bill rate, so it cannot be tested)") else "", ". Both rows use the same calculation. Percentages are per year. Yearly spread is the standard deviation of the yearly premium, a measure of how much it varies from year to year. Data source: JST Macrohistory Database.")'
 
 jst_germany_hyperinflation |>
   transmute(
@@ -168,16 +200,16 @@ jst_germany_hyperinflation |>
 
 ## Equity Premium Heatmap
 
-The heatmap shows the mean equity premium by decade and country. Green is a positive premium, red a negative one, and grey a decade with no data. Colours are capped at plus or minus `r cap`% so that a few extreme cells do not wash out the rest. `r capped_txt`
+The heatmap shows the mean equity premium by decade and country. Green is a positive premium, red a negative one`r if (n_empty > 0) ", and grey a decade with no data" else ""`. Colours are capped at plus or minus `r cap`% so that a few extreme cells do not wash out the rest; the caption under the chart lists the cells beyond the cap.
 
 ```{r jst-heatmap}
 #| label: jst-heatmap
-#| fig-cap: !expr 'paste0("Equity premium heatmap: mean yearly premium (equity total return minus bill rate, in percent) by decade and country, ", jst_summary$year_range[1], "-", jst_summary$year_range[2], ". Green is positive, red negative; colours are capped at +/-", cap, "%. ", capped_txt, " Data source: JST Macrohistory Database.")'
+#| fig-cap: !expr 'paste0("Equity premium heatmap: mean yearly premium (equity total return minus bill rate, in percent) by decade and country, ", jst_summary$year_range[1], "-", jst_summary$year_range[2], ". Green is positive, red negative", if (n_empty > 0) ", grey no data" else "", "; colours are capped at +/-", cap, "%. ", capped_txt, " Data source: JST Macrohistory Database.")'
 #| fig-alt: !expr 'paste0("Heatmap of the mean yearly equity premium in percent by decade (horizontal) and country (vertical), ", jst_summary$year_range[1], " to ", jst_summary$year_range[2], ". Colours are capped at plus or minus ", cap, " percent.")'
 #| fig-width: 12
 #| fig-height: 8
 
-ggplot(jst_equity_premium, aes(x = decade, y = iso, fill = mean_premium)) +
+ggplot(heat, aes(x = decade, y = country, fill = mean_premium)) +
   geom_tile(color = "#1a1a1a", linewidth = 0.5) +
   scale_fill_gradient2(
     low = "#f08080",
@@ -203,6 +235,7 @@ ggplot(jst_equity_premium, aes(x = decade, y = iso, fill = mean_premium)) +
     text = element_text(colour = "#e0e0e0"),
     axis.text = element_text(colour = "#cccccc"),
     axis.text.x = element_text(angle = 45, hjust = 1),
+    axis.title.y = element_text(margin = margin(r = 12)),
     panel.grid.major = element_blank(),
     panel.grid.minor = element_blank(),
     legend.background = element_rect(fill = "#1a1a1a", colour = NA),
@@ -216,10 +249,9 @@ ggplot(jst_equity_premium, aes(x = decade, y = iso, fill = mean_premium)) +
 
 - **Equity premium** = equity total return (`eq_tr`) minus the short-term government bill rate (`bill_rate`). Total return includes dividends.
 - **Units:** the database stores returns as fractions (0.06 is 6%). The targets multiply by 100 and round last; the pass test and the decade ratios are computed from the unrounded values.
-- **Country codes** are the three-letter ISO codes used by the database (for example DEU is Germany).
 - **Pervasive** means: mean premium above zero, t-statistic above 2, and more than half of the years positive.
 - **Crisis indicator:** `crisisJST`, a flag (1 is a crisis year). Crises are flagged in `r nrow(jst_crises)` of the `r jst_summary$n_countries` countries, with `r min(jst_crises$n_crises)` to `r max(jst_crises$n_crises)` crisis years each.
-- **Country coverage:** `r jst_summary$n_countries` countries (`r paste(sort(unique(c(jst_country_table$iso, untested))), collapse = ", ")`); `r n_tested` have the data to be tested.
+- **Country coverage:** `r jst_summary$n_countries` countries (`r paste(sort(unname(nm)), collapse = ", ")`); `r n_tested` have the data to be tested.
 - **Data period:** `r yr_from` to `r yr_to` (`r format(jst_summary$n_obs, big.mark = ",")` country-year observations).
 - **Source:** Òscar Jordà, Moritz Schularick, and Alan M. Taylor (2017). "Macrofinancial History and the New Business Cycle Facts." In *NBER Macroeconomics Annual 2016*, volume 31, edited by Martin Eichenbaum and Jonathan A. Parker. Chicago: University of Chicago Press. [DOI: 10.1086/690241](https://doi.org/10.1086/690241){target="_blank" rel="noopener noreferrer"}
 

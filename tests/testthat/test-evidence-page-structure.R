@@ -38,3 +38,42 @@ testthat::test_that("the page reads its numbers from targets and silences nothin
   testthat::expect_false(grepl("1.57", src, fixed = TRUE))
   testthat::expect_false(grepl("3.68", src, fixed = TRUE))
 })
+
+testthat::test_that("table text is body text and the shared stylesheet's rules are not repeated", {
+  src <- paste(.src(), collapse = "\n")
+  # No smaller table type, no second overflow rule (vignette-shared.css has it).
+  testthat::expect_false(grepl("table.dataTable { font-size", src, fixed = TRUE))
+  testthat::expect_false(grepl("dataTables_wrapper { overflow-x", src, fixed = TRUE))
+})
+
+testthat::test_that("countries are shown by name, from the data, never by three-letter code", {
+  src <- paste(.src(), collapse = "\n")
+  testthat::expect_true(grepl("Country = country", src, fixed = TRUE))
+  testthat::expect_false(grepl("Country = iso", src, fixed = TRUE))
+  testthat::expect_true(grepl("y = country", src, fixed = TRUE))
+  testthat::expect_false(grepl("y = iso", src, fixed = TRUE))
+  testthat::expect_false(grepl("capped$iso", src, fixed = TRUE))
+})
+
+testthat::test_that("the hyperinflation years are derived, not typed as '1922-23' or 'two years'", {
+  src <- paste(.src(), collapse = "\n")
+  testthat::expect_false(grepl("1922-23", src, fixed = TRUE))
+  testthat::expect_false(grepl("two years", src, fixed = TRUE))
+  testthat::expect_false(grepl("1923", src, fixed = TRUE))
+})
+
+testthat::test_that("the heatmap's capped-cell list appears once (the caption), not also in the text", {
+  src <- paste(.src(), collapse = "\n")
+  testthat::expect_false(grepl("`r capped_txt`", src, fixed = TRUE))
+  testthat::expect_equal(lengths(regmatches(src, gregexpr("capped_txt", src, fixed = TRUE))), 2L)
+  # one definition and one use (the figure caption)
+})
+
+testthat::test_that("the portal card and the dashboard table describe the page as it is", {
+  card <- readLines(here::here("docs", "index.qmd"), warn = FALSE)
+  card <- paste(card[grepl("equity premium", card, ignore.case = TRUE)], collapse = "\n")
+  testthat::expect_false(grepl("crisis timeline", card, ignore.case = TRUE))
+  dash <- paste(readLines(here::here("docs", "DASHBOARDS.md"), warn = FALSE), collapse = "\n")
+  row <- regmatches(dash, regexpr("\\| `evidence\\.qmd`[^\n]*", dash))
+  testthat::expect_false(grepl("crisis timeline|crisis-frequency|Negative Results", row))
+})

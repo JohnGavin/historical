@@ -6,7 +6,10 @@ testthat::local_edition(3)
 #   2. Order of operations. The pass test (mean > 0, t > 2, > 50% positive years)
 #      and the decade Sharpe were computed from values already rounded to two
 #      decimals. They must use the unrounded values.
-#   3. Germany with and without the 1922-23 hyperinflation, both computed.
+#   3. Germany with and without the hyperinflation year that is in the sample.
+#      1923 has no bill rate, so only 1922 can be removed (never "two years").
+#   4. Country names come from the database's own `country` column; a code with
+#      no name, or two names, is an error.
 # All data are synthetic (hermetic). Every expected value below is an
 # independent base-R hand computation, never read back from the code under test.
 
@@ -30,10 +33,10 @@ source(here::here("R/plan_jst.R"))
   c(n = n, mean = m, sd = s, t = m / (s / sqrt(n)), pos = 100 * mean(prem > 0))
 }
 
-.mk <- function(iso, prem, years, bill = 0.02, crisis = 0) {
+.mk <- function(iso, prem, years, bill = 0.02, crisis = 0, country = paste0("Land ", iso)) {
   data.frame(
-    iso = iso, year = years, eq_tr = bill + prem, bill_rate = bill,
-    crisisJST = crisis, stringsAsFactors = FALSE
+    iso = iso, country = country, year = years, eq_tr = bill + prem,
+    bill_rate = bill, crisisJST = crisis, stringsAsFactors = FALSE
   )
 }
 
@@ -46,10 +49,10 @@ source(here::here("R/plan_jst.R"))
 .e <- c(-1.5, -0.5, 0.5, 1.5)
 .m <- 2.004 * sd(.e) / sqrt(4)
 .prem_ccc <- 0.01 * (.m + .e)
-# DEU: 28 ordinary years plus 1922 (+2060%) and 1923 (-90%).
+# DEU: 28 ordinary years plus 1922 (+2060%). 1923 has an equity return but, as
+# in the real database, NO bill rate, so it never enters the premium.
 .prem_deu <- rep(c(0.16, 0.06, -0.04), 10)
 .prem_deu[which(1900:1929 == 1922)] <- 20.6
-.prem_deu[which(1900:1929 == 1923)] <- -0.9
 
 .raw <- rbind(
   .mk("AAA", .prem_aaa, 1900:1929),
@@ -57,6 +60,7 @@ source(here::here("R/plan_jst.R"))
   .mk("CCC", .prem_ccc, 1900:1903),
   .mk("DEU", .prem_deu, 1900:1929)
 )
+.raw$bill_rate[.raw$iso == "DEU" & .raw$year == 1923] <- NA
 
 testthat::test_that("jst_pervasiveness reports percentages, not fractions", {
   out <- .run("jst_pervasiveness", jst_raw = .raw)
@@ -93,18 +97,57 @@ testthat::test_that("the decade Sharpe is computed before rounding", {
   testthat::expect_gt(aaa$sharpe, 7)
 })
 
-testthat::test_that("Germany is shown with and without 1922-23, both computed", {
+testthat::test_that("Germany is shown with and without 1922, the only hyperinflation year in the sample", {
   out <- .run("jst_germany_hyperinflation", jst_raw = .raw)
   testthat::expect_equal(nrow(out), 2L)
-  keep <- !(1900:1929 %in% c(1922, 1923))
-  all_ <- .stats(.prem_deu)
-  ex   <- .stats(.prem_deu[keep])
-  testthat::expect_equal(out$n_years, c(30L, 28L))
+  # 1923 has no bill rate: out of the "all years" sample already.
+  in_all <- !(1900:1929 %in% 1923)
+  in_ex  <- !(1900:1929 %in% c(1922, 1923))
+  all_ <- .stats(.prem_deu[in_all])
+  ex   <- .stats(.prem_deu[in_ex])
+  testthat::expect_equal(out$n_years, c(29L, 28L))
   testthat::expect_equal(out$t_stat, round(c(all_[["t"]], ex[["t"]]), 2))
   testthat::expect_equal(out$mean_premium, round(100 * c(all_[["mean"]], ex[["mean"]]), 2))
-  # The verdict flips only because of the two years.
+  # The verdict flips only because of the one year.
   testthat::expect_equal(out$pervasive, c(FALSE, TRUE))
-  testthat::expect_match(out$sample[2], "1922")
+  testthat::expect_equal(out$sample, c("All years", "Excluding 1922"))
+})
+
+testthat::test_that("Germany has one row when no hyperinflation year has both inputs", {
+  raw <- .raw[!(.raw$iso == "DEU" & .raw$year == 1922), ]
+  out <- .run("jst_germany_hyperinflation", jst_raw = raw)
+  testthat::expect_equal(out$sample, "All years")
+})
+
+testthat::test_that("the summary says which hyperinflation years are tested and which cannot be", {
+  per <- .run("jst_pervasiveness", jst_raw = .raw)
+  s <- .run("jst_summary", jst_raw = .raw, jst_pervasiveness = per)
+  testthat::expect_equal(s$hyperinflation_in_sample, 1922L)
+  testthat::expect_equal(s$hyperinflation_no_bill_rate, 1923L)
+  # 1922 equity return: eq_tr = bill + 20.6 = 20.62, shown in percent.
+  testthat::expect_equal(unname(s$hyperinflation_return), 100 * (0.02 + 20.6))
+  testthat::expect_equal(names(s$hyperinflation_return), "1922")
+})
+
+testthat::test_that("country names come from the data and reach every table", {
+  per <- .run("jst_pervasiveness", jst_raw = .raw)
+  testthat::expect_equal(per$country[per$iso == "DEU"], "Land DEU")
+  eq <- .run("jst_equity_premium", jst_raw = .raw)
+  testthat::expect_equal(unique(eq$country[eq$iso == "BBB"]), "Land BBB")
+  s <- .run("jst_summary", jst_raw = .raw, jst_pervasiveness = per)
+  testthat::expect_equal(s$country_names[["AAA"]], "Land AAA")
+})
+
+testthat::test_that("a country code with no name, or with two names, is an error", {
+  noname <- .raw
+  noname$country[noname$iso == "CCC"] <- NA_character_
+  testthat::expect_error(.run("jst_pervasiveness", jst_raw = noname), "CCC")
+  twonames <- .raw
+  twonames$country[twonames$iso == "CCC" & twonames$year == 1900] <- "Other"
+  testthat::expect_error(.run("jst_pervasiveness", jst_raw = twonames), "CCC")
+  noname2 <- .raw
+  noname2$country <- NULL
+  testthat::expect_error(.run("jst_pervasiveness", jst_raw = noname2), "country")
 })
 
 testthat::test_that("the country table carries crisis count and years, zero where none", {
