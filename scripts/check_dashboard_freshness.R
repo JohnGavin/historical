@@ -28,7 +28,7 @@
 #     returns NULL invisibly (confirmed by inspection), so its cost cannot be
 #     reused. Given that cost, this check is NOT added to verify.sh --quick
 #     mode (documented there as "parse + tar_validate only"); it runs in full
-#     mode only, embedded in the SAME Rscript process (via source(), not a
+#     mode only, sourced by scripts/verify_main.R in the SAME Rscript process (via source(), not a
 #     second `nix develop --command` call) to avoid paying a second ~13s
 #     nix-develop entry on top of the ~7.5s tar_manifest() cost.
 #   Check 2 (source-vs-render staleness) -- for each docs/*.qmd, compare its
@@ -254,8 +254,8 @@
 # Usage:
 #   nix develop --command Rscript scripts/check_dashboard_freshness.R
 #     Runs Check 1 + Check 2 (no store needed). This is also what
-#     scripts/verify.sh's full mode calls, but embedded via source() into
-#     its existing Rscript process rather than spawned as a second process
+#     scripts/verify.sh's full mode calls, but via source() from
+#     scripts/verify_main.R, in its existing Rscript process rather than spawned as a second process
 #     (see the cost note above) -- run this file directly only for a
 #     standalone/manual check.
 #   nix develop --command Rscript scripts/check_dashboard_freshness.R --data-staleness

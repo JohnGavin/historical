@@ -9,6 +9,17 @@
 ### Known Limitations
 - One successful run does not prove every later run is keyless-safe. Not yet in the last-checked freshness table.
 
+## 2026-12-25 (scripts/verify.sh runs its R program from a file and prints the message of every failing test, Fixes #1252)
+
+### Completed
+- `scripts/verify_main.R` (new): the R program that `scripts/verify.sh` used to pass to `Rscript -e` as a shell string, moved with its logic and marker lines unchanged. R refuses a `-e` expression of 10,000 characters or more. The helper functions sit at top level, so a test can `source()` the file without running anything; the program runs only when the file is executed as a script (`--quick` selects the short mode). `scripts/verify.sh` keeps its marker parsing, baselines and exit codes (0 verified, 1 ran and found a problem, 2 did not run) and now calls `Rscript scripts/verify_main.R`.
+- Failure messages: after each suite the program prints a block `::VERIFY:ROOT_FAIL_MESSAGES_START::` ... `_END::` (and `PKG_`) with, for each failing test, `file::test` and the first 8 lines of its message. The 3 root and 1 package baseline failures print too. The shell does not parse these blocks. A message is untrusted text: `::VERIFY:` inside a message (and inside a skip reason) is rewritten so it cannot satisfy or spoof a marker. Messages are read from the raw test results, because `as.data.frame()` leaves an uncaught error's message out.
+- `tests/testthat/test-verify-main.R` (new, 8 tests): the helpers, the 8-line cut, the marker rewrite, an uncaught error's message, `verify.sh --quick` exiting 2 ("VERIFICATION DID NOT RUN") on a syntax error in the program and 1 (not 2) when it ran and `docs/_targets.R` is missing, and a guard that `verify.sh` has no `Rscript -e`.
+- `scripts/check_dashboard_freshness.R`: two comments updated (it is now sourced by `verify_main.R`).
+
+### Known Limitations
+- The issue gave the full-mode program as 9,961 characters; measured on this tree it was 7,030 characters (7,044 bytes). The change is still the fix the issue asks for, but the program was not 39 characters from the limit.
+
 ## 2026-12-26 (daily traded volume of 16 Solana ecosystem tokens, a new scheduled job, Refs #871)
 
 ### Completed

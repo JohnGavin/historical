@@ -57,6 +57,12 @@
 # scripts/build.sh instead (main-checkout only) — see that script and
 # check_dashboard_freshness.R own header comment.
 #
+# The R program itself is scripts/verify_main.R (#1252); this script runs it
+# inside `nix develop` and turns its ::VERIFY:...:: marker lines into PASS/FAIL
+# and the exit code. In full mode it also prints the first lines of each
+# failing test's message (between ::VERIFY:ROOT_FAIL_MESSAGES_START:: and
+# _END::, and the same for PKG_); this script does not parse those blocks.
+#
 # Both testthat suites carry a small number of known pre-existing failures
 # (see the BASELINE_* arrays below, issue #569) that predate this script and
 # are NOT regressions. verify.sh exits 0 only if a suite's failing-test
@@ -211,207 +217,17 @@ WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 R_OUT="$WORK_DIR/r_out.txt"
 
-# R fragment shared by both modes (#680): validate the REAL pipeline
-# (docs/_targets.R), always naming script= explicitly — see the header
-# comment for why relying on the ambient (gitignored) _targets.yaml is the
-# bug this issue is about. Does NOT quit() on failure -- unlike the root
-# _targets.R gate above, a failure here is reported via OVERALL_STATUS
-# (exit 1), never treated as "verification did not run" (exit 2).
-DOCS_VALIDATE_FRAGMENT='
-    docs_parse_ok <- tryCatch({
-      parse(file.path("docs", "_targets.R"))
-      TRUE
-    }, error = function(e) {
-      message("DOCS_PARSE_ERROR: ", conditionMessage(e))
-      FALSE
-    })
-    cat("::VERIFY:DOCS_PARSE_OK::", docs_parse_ok, "\n")
-
-    # tar_validate() needs no store and runs no target body -- see the
-    # header comment for exactly what this does and does not prove.
-    validate_start <- Sys.time()
-    validate_ok <- if (isTRUE(docs_parse_ok)) {
-      tryCatch({
-        targets::tar_validate(script = file.path("docs", "_targets.R"), store = tempfile())
-        TRUE
-      }, error = function(e) {
-        message("TAR_VALIDATE_ERROR: ", conditionMessage(e))
-        FALSE
-      })
-    } else {
-      message("TAR_VALIDATE_ERROR: skipped -- docs/_targets.R failed to parse")
-      FALSE
-    }
-    validate_elapsed <- as.numeric(Sys.time() - validate_start, units = "secs")
-    cat("::VERIFY:TAR_VALIDATE_OK::", validate_ok, "\n")
-    cat(sprintf("::VERIFY:TAR_VALIDATE_ELAPSED:: %.2f\n", validate_elapsed))
-'
-
-# scripts/check_dashboard_freshness.R Check 1 (dead target references) and
-# Check 2 (source-vs-render staleness) -- #695, the third render-time
-# surface named by #680 that nothing else in this script catches: a
-# docs/*.qmd chunk calling tar_read() for a target name that no longer
-# exists fails only at an actual quarto render (Check 1); a committed .html
-# older than its own .qmd source silently keeps serving stale content, since
-# GitHub Pages serves the committed .html directly with nothing re-rendering
-# it (Check 2). FULL MODE ONLY, not --quick: Check 1 needs
-# targets::tar_manifest(docs/_targets.R), which must fully evaluate the real
-# pipeline script -- the same order of cost (~7-8s warm, measured
-# 2026-08-20) as this script own tar_validate() call above, and --quick is
-# documented as parse plus structural validate only. Embedded via source()
-# into THIS Rscript process rather than a second nix develop --command call,
-# to avoid paying a second ~13s nix-develop entry on top of that ~7-8s
-# manifest cost. Does NOT quit() on failure, matching
-# DOCS_VALIDATE_FRAGMENT above and check_dashboard_freshness.R own internal
-# contract (see that script header comment) -- a problem is reported via
-# OVERALL_STATUS below via the printed ::VERIFY:DASHBOARD_FRESHNESS_STATUS::
-# marker, never treated as verification did not run.
-DASHBOARD_FRESHNESS_FRAGMENT='
-    source(file.path("scripts", "check_dashboard_freshness.R"))
-    invisible(.cdf_main(data_staleness = FALSE))
-'
-
+# The R program lives in scripts/verify_main.R (#1252): it used to be a shell
+# string passed to Rscript with -e, which R limits to 10,000 characters. This
+# script only reads the ::VERIFY:...:: marker lines it prints.
+MAIN_ARGS=()
 if [[ "$QUICK" -eq 1 ]]; then
-  R_SCRIPT='
-    cat("::VERIFY:CWD::", getwd(), "\n")
-    parse_ok <- tryCatch({
-      parse(file.path("_targets.R"))
-      TRUE
-    }, error = function(e) {
-      message("PARSE_ERROR: ", conditionMessage(e))
-      FALSE
-    })
-    if (!isTRUE(parse_ok)) quit(status = 1, save = "no")
-    cat("::VERIFY:PARSE_OK::\n")
-'"$DOCS_VALIDATE_FRAGMENT"'
-  '
-else
-  R_SCRIPT='
-    cat("::VERIFY:CWD::", getwd(), "\n")
-    cat("::VERIFY:EDITION::", testthat::edition_get(), "\n")
-    pkg_path <- file.path("packages", "historicaldata")
-
-    parse_ok <- tryCatch({
-      parse(file.path("_targets.R"))
-      TRUE
-    }, error = function(e) {
-      message("PARSE_ERROR: ", conditionMessage(e))
-      FALSE
-    })
-    if (!isTRUE(parse_ok)) quit(status = 1, save = "no")
-    cat("::VERIFY:PARSE_OK::\n")
-'"$DOCS_VALIDATE_FRAGMENT"'
-'"$DASHBOARD_FRESHNESS_FRAGMENT"'
-
-    # NOT_CRAN=true — WITHOUT this, testthat silently SKIPS every
-    # skip_on_cran()-gated test, and that gate is what this project uses to
-    # guard its mandated snapshot tests (error messages, captions, function
-    # signatures, target schemas — see the snapshot-test-policy rule). A
-    # plain `Rscript -e test_dir(...)` run leaves NOT_CRAN unset, so those
-    # snapshot tests never execute at all — they get written, committed, and
-    # then never checked again. Confirmed empirically 2026-07-19 (#569
-    # follow-up) on this exact root suite: NOT_CRAN unset -> 41 skipped;
-    # NOT_CRAN=true -> 0 skipped, same 3 baseline failures either way.
-    Sys.setenv(NOT_CRAN = "true")
-
-    suppressPackageStartupMessages(library(testthat))
-
-    # Pull the failure message out of a test_dir() result row so we can tell
-    # a snapshot mismatch/missing-snapshot failure (testthat mentions
-    # "snapshot" in the condition message) apart from an ordinary assertion
-    # failure. Heuristic, based on testthat'"'"'s documented expect_snapshot()
-    # message format — a missing/stale snapshot means the test never ran
-    # under the old NOT_CRAN-unset regime, not that behaviour regressed.
-    extract_fail_msg <- function(result_list) {
-      msgs <- vapply(result_list, function(cond) {
-        if (inherits(cond, "expectation") && !inherits(cond, "expectation_success")) {
-          tryCatch(conditionMessage(cond), error = function(e) "<no message>")
-        } else {
-          NA_character_
-        }
-      }, character(1))
-      paste(msgs[!is.na(msgs)], collapse = " ||| ")
-    }
-
-    # Pull the skip() reason out of a test result row (#580). A skipped test
-    # (df$skipped > 0) carries an "expectation_skip" condition among its
-    # recorded results (confirmed empirically against this testthat version —
-    # NOT "skip", which is a different, unrelated condition class); surfacing
-    # its message is what makes a rising SKIP count diagnosable instead of
-    # just visible as a bare number.
-    extract_skip_msg <- function(result_list) {
-      msgs <- vapply(result_list, function(cond) {
-        if (inherits(cond, "expectation_skip")) {
-          tryCatch(conditionMessage(cond), error = function(e) "<no message>")
-        } else {
-          NA_character_
-        }
-      }, character(1))
-      msgs <- msgs[!is.na(msgs)]
-      if (length(msgs) == 0) "<no skip reason recorded>" else paste(msgs, collapse = " ||| ")
-    }
-
-    report_suite <- function(res) {
-      df <- as.data.frame(res)
-      fail_idx <- which((df$failed > 0) | (df$error > 0))
-      sig <- sort(paste0(df$file[fail_idx], "::", df$test[fail_idx]))
-      snap_sig <- character(0)
-      for (i in fail_idx) {
-        msg <- extract_fail_msg(df$result[[i]])
-        if (grepl("snapshot", msg, ignore.case = TRUE)) {
-          snap_sig <- c(snap_sig, paste0(df$file[i], "::", df$test[i]))
-        }
-      }
-      skip_idx <- which(df$skipped > 0)
-      skip_detail <- vapply(skip_idx, function(i) {
-        sprintf("%s::%s -- %s", df$file[i], df$test[i], extract_skip_msg(df$result[[i]]))
-      }, character(1))
-      list(total = nrow(df), failed = length(sig), skipped = sum(df$skipped),
-           sig = sig, snap_sig = sort(snap_sig), skip_detail = sort(skip_detail))
-    }
-
-    # Root suite: tests/testthat/ exercises repo-root R/ scripts that are
-    # NOT part of packages/historicaldata (see tests/testthat.R). Note this
-    # is test_dir(), not test_local() — test_local() fails at repo root
-    # because there is no DESCRIPTION file here.
-    root_res <- test_dir("tests/testthat", stop_on_failure = FALSE, reporter = "silent")
-    root <- report_suite(root_res)
-    cat("::VERIFY:ROOT_SIGNATURES_START::\n")
-    if (length(root$sig) > 0) cat(paste(root$sig, collapse = "\n"), "\n", sep = "")
-    cat("::VERIFY:ROOT_SIGNATURES_END::\n")
-    cat("::VERIFY:ROOT_SNAPSHOT_FAILS_START::\n")
-    if (length(root$snap_sig) > 0) cat(paste(root$snap_sig, collapse = "\n"), "\n", sep = "")
-    cat("::VERIFY:ROOT_SNAPSHOT_FAILS_END::\n")
-    cat("::VERIFY:ROOT_SKIP_DETAILS_START::\n")
-    if (length(root$skip_detail) > 0) cat(paste(root$skip_detail, collapse = "\n"), "\n", sep = "")
-    cat("::VERIFY:ROOT_SKIP_DETAILS_END::\n")
-    cat(sprintf("::VERIFY:ROOT_SUMMARY:: total=%d failed=%d skipped=%d\n", root$total, root$failed, root$skipped))
-
-    # Package suite: packages/historicaldata — load_all() first so the
-    # package tests see the current source, not an installed copy.
-    suppressPackageStartupMessages(library(pkgload))
-    load_all(pkg_path, quiet = TRUE)
-    pkg_res <- test_dir(file.path(pkg_path, "tests", "testthat"),
-                         package = "historicaldata", stop_on_failure = FALSE, reporter = "silent")
-    pkg <- report_suite(pkg_res)
-    cat("::VERIFY:PKG_SIGNATURES_START::\n")
-    if (length(pkg$sig) > 0) cat(paste(pkg$sig, collapse = "\n"), "\n", sep = "")
-    cat("::VERIFY:PKG_SIGNATURES_END::\n")
-    cat("::VERIFY:PKG_SNAPSHOT_FAILS_START::\n")
-    if (length(pkg$snap_sig) > 0) cat(paste(pkg$snap_sig, collapse = "\n"), "\n", sep = "")
-    cat("::VERIFY:PKG_SNAPSHOT_FAILS_END::\n")
-    cat("::VERIFY:PKG_SKIP_DETAILS_START::\n")
-    if (length(pkg$skip_detail) > 0) cat(paste(pkg$skip_detail, collapse = "\n"), "\n", sep = "")
-    cat("::VERIFY:PKG_SKIP_DETAILS_END::\n")
-    cat(sprintf("::VERIFY:PKG_SUMMARY:: total=%d failed=%d skipped=%d\n", pkg$total, pkg$failed, pkg$skipped))
-
-    cat("::VERIFY:DONE::\n")
-  '
+  MAIN_ARGS=(--quick)
 fi
 
 echo "--- entering nix develop (warm: ~13s, cold build: 10+ min compiling R packages) ---"
 set +e
-nix develop "$REPO_ROOT" --command Rscript -e "$R_SCRIPT" 2>&1 | tee "$R_OUT"
+nix develop "$REPO_ROOT" --command Rscript "$REPO_ROOT/scripts/verify_main.R" ${MAIN_ARGS[@]+"${MAIN_ARGS[@]}"} 2>&1 | tee "$R_OUT"
 NIX_STATUS=${PIPESTATUS[0]}
 set -e
 echo "--- nix develop exited $NIX_STATUS ---"
