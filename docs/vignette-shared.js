@@ -81,16 +81,16 @@ document.addEventListener('DOMContentLoaded', function () {
 
 // Add font +/- buttons next to the built-in dark/light toggle, and label
 // the toggle for screen readers (it ships from Quarto with no aria-label).
-document.addEventListener('DOMContentLoaded', function () {
+function hdAddFontControls() {
   var toggle = document.querySelector('.quarto-color-scheme-toggle');
-  if (!toggle) return;
+  if (!toggle) return false;
 
   if (!toggle.getAttribute('aria-label')) {
     toggle.setAttribute('aria-label', 'Toggle dark or light mode');
     toggle.setAttribute('title', 'Toggle dark/light mode');
   }
 
-  if (document.querySelector('.hd-font-controls')) return;
+  if (document.querySelector('.hd-font-controls')) return true;
 
   var wrap = document.createElement('span');
   wrap.className = 'hd-font-controls';
@@ -120,6 +120,18 @@ document.addEventListener('DOMContentLoaded', function () {
   wrap.appendChild(minusBtn);
   wrap.appendChild(plusBtn);
   toggle.insertAdjacentElement('afterend', wrap);
+  return true;
+}
+// Dashboard pages have the toggle when the DOM is ready. A `format: html` page
+// gets it from Quarto's own script a moment later, so watch for it (for at most
+// 10 seconds) instead of giving up.
+document.addEventListener('DOMContentLoaded', function () {
+  if (hdAddFontControls()) return;
+  var obs = new MutationObserver(function () {
+    if (hdAddFontControls()) obs.disconnect();
+  });
+  obs.observe(document.body, { childList: true, subtree: true });
+  setTimeout(function () { obs.disconnect(); }, 10000);
 });
 
 // Click-to-zoom on plots (not captions, not tables)

@@ -367,7 +367,7 @@ Pages follow the pipeline, left to right. Exploratory pages are in the Appendix.
 </a>
 <a href="evidence.html" class="info-card">
 <h4>Evidence &amp; Context</h4>
-<p>Long-run equity premium across countries, cross-geography pervasiveness test, crisis timeline, decade heatmaps. Context for the Swedroe evidence-based framework.</p>
+<p>A pass or fail test of the equity premium in each country over the long run, why Germany fails it, each country's crisis years, and a decade-by-country heatmap. Context for the Swedroe evidence-based framework.</p>
 </a>
 </div>
 
