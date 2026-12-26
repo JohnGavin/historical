@@ -218,7 +218,7 @@ if (!eur_ok) {
 } else {
   cat(
     "**European Overlay (retired).** This page tested whether a market-stress signal could time ",
-    "five European equity funds (ETFs, exchange-traded funds). The overlay held ",
+    n_funds, " European equity funds (ETFs, exchange-traded funds). The overlay held ",
     paste(pct(expo), collapse = ", "), " of the fund in shares, the rest in cash, when stress was ",
     "low, middling or high. One version used the ECB's ",
     "<a href='https://www.ecb.europa.eu/pub/pdf/scpwps/ecbwp1426.pdf' target='_blank' rel='noopener noreferrer'>CISS</a> ",
