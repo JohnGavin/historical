@@ -13,6 +13,16 @@
 - `hd_download()` (`cache.R`) cannot fetch any `hf://` address, so downloading the `hl_*` tables to the cache does nothing; it needs its own issue.
 - The live schema test also skips on `fundamentals` (HTTP 404 on the published file today), unrelated to this change.
 
+## 2026-12-25 (the European Overlay page warns that the CISS overlay results are under correction)
+
+### Completed
+- `docs/european-overlay.qmd` and the committed `docs/european-overlay.html`: a `.callout-warning` above the existing note, shown on both tabs, says the CISS overlay figures use each day's stress reading to trade that same day and cut-offs that include the test years, and that with a one-day lag and cut-offs from before 2020 the CISS overlay's Sharpe ratio is below buy and hold for all five funds over 2020-2023.
+- Cause (read in code, not changed here): `eur_ciss_regime` takes the 33rd/67th percentile cut-offs from the whole history and `eur_ciss_results` joins the reading to the same day's return (`R/plan_european_overlay.R`); the VIX overlay lags its signal and uses pre-test data only.
+- The HTML was rendered for this page only, from the main checkout's built store. Compared with the old HTML, only the note, widget ids and the build-info block differ; no table value changed.
+
+### Known Limitations
+- No number, target or pipeline code was changed. The CISS overlay figures and their captions on the page are unchanged until the correction is made.
+
 ## 2026-12-25 (the Hyperliquid 5-minute Worker gets a fifth retry pass inside 260 s, Refs #1113)
 
 ### Completed
