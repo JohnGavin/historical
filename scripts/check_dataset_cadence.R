@@ -16,8 +16,9 @@
 #                       "fetch broke".
 #   ARCHIVED            registry says "archived": no refresh by decision; not
 #                       judged
-#   COULD-NOT-DECIDE    no date column, no declared cadence, or the data could
-#                       not be read; the reason is printed
+#   COULD-NOT-DECIDE    no date column, no declared cadence, the data could
+#                       not be read, or the newest value is not a date or lies
+#                       in the future (UTC); the reason is printed
 #
 # Usage: Rscript scripts/check_dataset_cadence.R [--today=YYYY-MM-DD]
 #                                                [--datasets=a,b]
@@ -33,9 +34,23 @@
 # one day behind the check.
 CDC_GRACE_DAYS <- 1L
 
+# One value as a Date, or NA when it is not a date. Accepted: a Date, a
+# timestamp (read as UTC) and a string that starts with an ISO date. A bare
+# number (for example epoch milliseconds) is NOT converted: no unit is guessed.
+cdc_as_date <- function(x) {
+  if (inherits(x, "Date")) return(x)
+  if (inherits(x, "POSIXt")) return(as.Date(x, tz = "UTC"))
+  if (is.character(x) && grepl("^[0-9]{4}-[0-9]{2}-[0-9]{2}", x)) {
+    return(as.Date(substr(x, 1L, 10L), optional = TRUE))
+  }
+  as.Date(NA)
+}
+
 # Verdict for one dataset. `entry` is one element of hd_datasets();
-# `read_newest(dataset, date_column)` returns the newest observation date (any
-# value as.Date() accepts) and may signal an error; `today` is a Date.
+# `read_newest(dataset, date_column)` returns the newest observation date (a
+# Date, a timestamp or an ISO date string; see cdc_as_date()) and may signal an
+# error; `today` is a Date (UTC). A newest value of another type, or later than
+# `today`, is COULD-NOT-DECIDE.
 # Returns list(verdict, newest, age_days, reason).
 cdc_judge <- function(name, entry, read_newest, today) {
   res <- function(verdict, newest = as.Date(NA), age = NA_real_, reason = "") {
@@ -61,17 +76,29 @@ cdc_judge <- function(name, entry, read_newest, today) {
   if (is.null(col) || length(col) != 1L || is.na(col)) {
     return(res("COULD-NOT-DECIDE", reason = "no date column (date_column is NA)"))
   }
-  newest <- tryCatch(
-    as.Date(read_newest(name, col)),
+  raw <- tryCatch(
+    read_newest(name, col),
     error = function(e) structure(conditionMessage(e), class = "cdc_read_error")
   )
-  if (inherits(newest, "cdc_read_error")) {
+  if (inherits(raw, "cdc_read_error")) {
     return(res("COULD-NOT-DECIDE",
-               reason = paste0("could not read: ", gsub("\\s+", " ", newest))))
+               reason = paste0("could not read: ", gsub("\\s+", " ", raw))))
   }
-  if (length(newest) != 1L || is.na(newest)) {
+  if (length(raw) != 1L || is.na(raw)) {
     return(res("COULD-NOT-DECIDE",
                reason = paste0("no usable value in column '", col, "'")))
+  }
+  newest <- cdc_as_date(raw)
+  if (is.na(newest)) {
+    return(res("COULD-NOT-DECIDE",
+               reason = paste0("newest value in column '", col,
+                               "' is not a date, a timestamp or an ISO date string (",
+                               class(raw)[1], ": ", substr(format(raw), 1L, 30L), ")")))
+  }
+  if (newest > today) {
+    return(res("COULD-NOT-DECIDE", newest = newest,
+               reason = paste0("newest value in column '", col, "' (", format(newest),
+                               ") is later than today (", format(today), ", UTC)")))
   }
   age <- as.numeric(today - newest)
   if (age <= cadence + CDC_GRACE_DAYS) {
@@ -113,7 +140,7 @@ cdc_run <- function(registry, read_newest, today, datasets = names(registry)) {
   }
   results <- lapply(datasets, function(nm) cdc_judge(nm, registry[[nm]], read_newest, today))
   for (r in results) {
-    cat(sprintf("%-20s %-19s newest=%-10s age=%-5s %s\n",
+    cat(sprintf("%-22s %-19s newest=%-10s age=%-5s %s\n",
                 r$dataset, r$verdict,
                 if (is.na(r$newest)) "-" else format(r$newest),
                 if (is.na(r$age_days)) "-" else format(r$age_days),
@@ -139,7 +166,7 @@ if (sys.nframe() == 0L) {
     if (length(hit) == 0L) NULL else sub(paste0("^--", name, "="), "", hit[1])
   }
   today_arg <- get_arg("today")
-  today <- if (is.null(today_arg)) Sys.Date() else as.Date(today_arg, optional = TRUE)
+  today <- if (is.null(today_arg)) as.Date(Sys.time(), tz = "UTC") else as.Date(today_arg, optional = TRUE)
   if (is.na(today)) {
     cat("Usage: --today must be YYYY-MM-DD\n")
     quit(save = "no", status = 2L)

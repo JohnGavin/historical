@@ -81,6 +81,42 @@ test_that("an unknown dataset name is a usage error (exit 2)", {
   expect_equal(status, 2L)
 })
 
+# A newest value that is not a date (an epoch-millisecond number) or that lies
+# in the future must never read as WITHIN-CADENCE (#1169, #870).
+test_that("a planted epoch-millisecond number is COULD-NOT-DECIDE naming the dataset", {
+  ms <- 1766707200000  # 2025-12-26 in epoch milliseconds
+  reg <- list(hl_perp_funding_daily = .entry(7L, col = "time_ms"))
+  out <- utils::capture.output(status <- cdc_run(reg, .reader(list(hl_perp_funding_daily = ms)), .today))
+  r <- cdc_judge("hl_perp_funding_daily", .entry(7L), .reader(list(hl_perp_funding_daily = ms)), .today)
+  expect_equal(r$verdict, "COULD-NOT-DECIDE")
+  expect_match(r$reason, "not a date")
+  expect_equal(status, 3L)
+  expect_match(paste(out, collapse = "\n"), "hl_perp_funding_daily +COULD-NOT-DECIDE")
+})
+
+test_that("a planted future date is COULD-NOT-DECIDE, not WITHIN-CADENCE", {
+  r <- cdc_judge("a", .entry(7L), .reader(list(a = .today + 400L)), .today)
+  expect_equal(r$verdict, "COULD-NOT-DECIDE")
+  expect_match(r$reason, "later than today")
+  # A timestamp and an ISO string are still understood.
+  ts <- as.POSIXct("2026-12-08 10:00:00", tz = "UTC")
+  expect_equal(cdc_judge("a", .entry(7L), .reader(list(a = ts)), .today)$verdict, "WITHIN-CADENCE")
+  expect_equal(cdc_judge("a", .entry(7L), .reader(list(a = "2026-12-08T00:00:00Z")), .today)$verdict,
+               "WITHIN-CADENCE")
+  # Today itself is not the future.
+  expect_equal(cdc_judge("a", .entry(7L), .reader(list(a = .today)), .today)$verdict, "WITHIN-CADENCE")
+  expect_equal(cdc_judge("a", .entry(7L), .reader(list(a = "not a date")), .today)$verdict,
+               "COULD-NOT-DECIDE")
+})
+
+test_that("the dataset-name column fits the longest hl_ name", {
+  reg <- list(hl_perp_funding_daily = .entry(7L), x = .entry(7L))
+  out <- utils::capture.output(cdc_run(reg, .reader(list(hl_perp_funding_daily = as.Date("2026-12-08"),
+                                                         x = as.Date("2026-12-08"))), .today))
+  expect_match(out[1], "^hl_perp_funding_daily +WITHIN-CADENCE")
+  expect_match(out[2], "^x {21} WITHIN-CADENCE")
+})
+
 # End to end through the package's own read path, on the bundled fixtures.
 .run_script <- function(args) {
   out <- suppressWarnings(system2(
