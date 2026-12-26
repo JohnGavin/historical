@@ -45,6 +45,10 @@ utils_path <- if (file.exists("vignette_utils.R")) "vignette_utils.R" else
 source(utils_path)
 ```
 
+::: {.callout-warning .small}
+**Results under correction (25 December 2026).** The CISS overlay figures on this page use each day's stress reading to trade that same day, and cut-offs that include data from the test years. Neither would have been possible in practice. With a one-day lag and cut-offs from before 2020, the CISS overlay's Sharpe ratio is below buy and hold for all five funds over 2020-2023. Please do not rely on the CISS overlay results until this note is removed.
+:::
+
 ::: {.callout-note .small}
 European overlay strategies. Tests whether US VIX-based regime signals generalise to European equities, and compares with the ECB's own [CISS](https://www.ecb.europa.eu/pub/pdf/scpwps/ecbwp1426.pdf){target="_blank" rel="noopener noreferrer"} (<abbr title="Composite Indicator of Systemic Stress — ECB's flagship daily systemic risk indicator combining bond, equity, FX, money market, and financial intermediary stress">Composite Indicator of Systemic Stress</abbr>) equity sub-index as a European-native vol proxy. CISS equity correlates r≈0.75 with VIX over 6,000+ daily observations (2000-2026). See also: [ECB CISS data portal](https://data.ecb.europa.eu/data/datasets/CISS){target="_blank" rel="noopener noreferrer"}.
 :::
