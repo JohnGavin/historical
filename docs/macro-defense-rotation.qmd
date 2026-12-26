@@ -633,7 +633,6 @@ ggplot(both, aes(date, cum, colour = method)) +
 #### Related Vignettes
 
 - **[Avoid Worst Days](avoid-worst-days.html)** — theoretical analysis of return asymmetry; Macro Defense Rotation is the practical, tradeable counterpart
-- **[European Overlay](european-overlay.html)** — applies a similar regime-detection logic using ECB CISS systemic-stress data across European equities
 - **[Strategy Leaderboard](leaderboard.html)** — comparative ranking of Macro Defense Rotation against all other strategies
 
 #### Build Info

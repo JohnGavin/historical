@@ -396,7 +396,7 @@ test_that("#771 fals_dt: LONG caption collapses in <details>; &lt;/&gt; escaped 
 
 # ---------------------------------------------------------------------------
 # #771: the same source-level guard, extended to the dashboards migrated to
-# hd_caption() (european-overlay, momentum-prepeak). Unlike the leaderboard
+# hd_caption() (momentum-prepeak; european-overlay was retired and is now a redirect stub). Unlike the leaderboard
 # test above, caption text here is nested (htmltools::HTML(paste0(...))), so
 # this counts string literals RECURSIVELY in UNNAMED arguments (the named
 # `style =` CSS string is not caption text). falsification.qmd and
@@ -417,7 +417,7 @@ literal_caption_text_nchar <- function(expr) {
   }, integer(1)))
 }
 
-HD_CAPTION_MIGRATED_QMDS <- c("european-overlay.qmd", "momentum-prepeak.qmd")
+HD_CAPTION_MIGRATED_QMDS <- c("momentum-prepeak.qmd")
 
 test_that("migrated dashboards: no bespoke tags$caption() carries >300 literal chars", {
   skip_if_not(requireNamespace("knitr", quietly = TRUE))

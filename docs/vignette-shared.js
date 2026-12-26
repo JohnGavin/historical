@@ -164,7 +164,6 @@ var HD_SITE_NAV = [
   { label: 'Verdict', href: 'leaderboard.html' },
   { label: 'Failures', href: 'failures.html' },
   { label: 'Appendix', items: [
-    { label: 'European overlay', href: 'european-overlay.html' },
     { label: 'Avoid worst days', href: 'avoid-worst-days.html' },
     { label: 'BDBB SOL', href: 'bdbb-sol.html' },
     { label: 'Quiz: which is real?', href: 'quiz.html' },

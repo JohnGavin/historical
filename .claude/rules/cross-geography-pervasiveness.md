@@ -20,7 +20,6 @@ paths:
   - "docs/evidence.qmd"
   - "docs/factor-max.qmd"
   - "docs/drif.qmd"
-  - "docs/european-overlay.qmd"
   - "explorations/**"
 ---
 
