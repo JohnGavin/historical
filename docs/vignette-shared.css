@@ -270,6 +270,16 @@ details summary { cursor: pointer; color: #6c9bd2; }
 .hd-font-btn:hover, .hd-font-btn:focus-visible {
   opacity: 1; background: rgba(128, 128, 128, 0.25);
 }
+/* Article pages (not dashboards): Quarto floats its dark/light toggle
+   (.quarto-color-scheme-toggle.top-right) 22px from the top, half under the
+   sticky 43px site menu; move it below the menu. The A-/A+ buttons are
+   inserted right after the toggle by vignette-shared.js, and the toggle is
+   out of the page flow, so they are placed beside it. Dashboard toggles are
+   not .top-right, so these rules do not match there. */
+.quarto-color-scheme-toggle.top-right { top: 52px; }
+.quarto-color-scheme-toggle.top-right + .hd-font-controls {
+  position: absolute; top: 52px; right: 44px; margin: 0; z-index: 1000;
+}
 
 /* Full window width for html-format (non-dashboard) vignette pages, matching
    dashboard-format vignettes such as european-overlay.qmd (layout/style

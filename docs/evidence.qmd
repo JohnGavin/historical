@@ -1,11 +1,9 @@
 ---
 title: "Evidence & Context"
-subtitle: "Strategy Verdicts and Long-Run Historical Evidence"
+subtitle: "Does the equity premium hold up across countries and across 150 years?"
 # page-layout: full + no TOC so this page matches the window-width layout of
-# the dashboard-format vignettes (e.g. european-overlay.qmd) instead of
-# Quarto's default constrained article column (issue: layout/style report,
-# 2026-08). toc: true removed -- was the only vignette in the project with a
-# TOC sidebar, which reserved horizontal space this page does not need.
+# the dashboard-format vignettes. The font-size and dark/light buttons come
+# from vignette-shared.js; this page does not add its own.
 page-layout: full
 format:
   html:
@@ -25,52 +23,13 @@ format:
           figure { margin: 2em 0; }
           figcaption { margin-top: 0.5em; }
           table { margin: 1.5em auto; }
-          .negative-card {
-            background: #1a1a2e; border: 1px solid #d73027; border-radius: 8px;
-            padding: 16px; margin: 16px 0;
-          }
-          .negative-card h3 { color: #d73027; margin-top: 0; }
-          .lesson { background: #111; border-left: 4px solid #e6a817; padding: 12px 16px; margin: 12px 0; }
-          #ui-controls {
-            position: fixed; top: 10px; right: 10px; z-index: 9999;
-            display: flex; gap: 5px; background: var(--bs-body-bg);
-            padding: 5px; border-radius: 4px; border: 1px solid var(--bs-border-color);
-          }
-          #ui-controls button {
-            padding: 5px 10px; border: 1px solid var(--bs-border-color);
-            background: var(--bs-body-bg); color: var(--bs-body-color);
-            cursor: pointer; border-radius: 3px;
-          }
-          #ui-controls button:hover { opacity: 0.8; }
+          /* cells and headers wrap instead of running on (vignette-shared.css
+             sets nowrap), so the table fits its box at the body text size and
+             every listed year stays visible */
+          table.dataTable td, table.dataTable th { white-space: normal; padding: 4px 8px; }
+          table.dataTable td:last-child { min-width: 7em; text-align: left; }
+          table.dataTable { width: 100% !important; }
           </style>
-          <script>
-          document.addEventListener('DOMContentLoaded', function() {
-            var toolbar = document.createElement('div');
-            toolbar.id = 'ui-controls';
-            toolbar.innerHTML = '<button id="font-down" title="Decrease font">A-</button>' +
-              '<button id="font-up" title="Increase font">A+</button>' +
-              '<button id="theme-toggle" title="Toggle dark/light">◐</button>';
-            document.body.appendChild(toolbar);
-            var baseSize = parseFloat(localStorage.getItem('font-size-px') || '20.8');
-            document.documentElement.style.fontSize = baseSize + 'px';
-            document.getElementById('font-up').addEventListener('click', function() {
-              baseSize = Math.min(baseSize + 1, 28);
-              document.documentElement.style.fontSize = baseSize + 'px';
-              localStorage.setItem('font-size-px', baseSize);
-            });
-            document.getElementById('font-down').addEventListener('click', function() {
-              baseSize = Math.max(baseSize - 1, 12);
-              document.documentElement.style.fontSize = baseSize + 'px';
-              localStorage.setItem('font-size-px', baseSize);
-            });
-            document.getElementById('theme-toggle').addEventListener('click', function() {
-              var current = document.documentElement.getAttribute('data-bs-theme');
-              var next = current === 'dark' ? 'light' : 'dark';
-              document.documentElement.setAttribute('data-bs-theme', next);
-              localStorage.setItem('quarto-color-scheme', next);
-            });
-          });
-          </script>
 execute:
   echo: false
   warning: false
@@ -84,7 +43,6 @@ library(targets)
 library(dplyr)
 library(here)
 library(ggplot2)
-library(tidyr)
 library(DT)
 
 store_path <- if (dir.exists("_targets")) "_targets" else
@@ -94,214 +52,209 @@ tar_config_set(store = store_path)
 utils_path <- if (file.exists("vignette_utils.R")) "vignette_utils.R" else
   file.path(here::here(), "docs/vignette_utils.R")
 source(utils_path)
+# jst_year_list() (one copy, shared with the targets) and the line where
+# plan_jst() starts, for the source link in the Notes
+jst_source    <- if (file.exists("../R/plan_jst.R")) "../R/plan_jst.R" else
+  file.path(here::here(), "R/plan_jst.R")
+source(jst_source)
+plan_jst_line <- grep("^plan_jst <- function", readLines(jst_source, warn = FALSE))[1]
+stopifnot(!is.na(plan_jst_line))
 
-jst_equity_premium <- safe_tar_read("jst_equity_premium")
-jst_pervasiveness  <- safe_tar_read("jst_pervasiveness")
-jst_crises         <- safe_tar_read("jst_crises")
-jst_summary        <- safe_tar_read("jst_summary")
+jst_equity_premium         <- safe_tar_read("jst_equity_premium")
+jst_country_table          <- safe_tar_read("jst_country_table")
+jst_germany_hyperinflation <- safe_tar_read("jst_germany_hyperinflation")
+jst_crises                 <- safe_tar_read("jst_crises")
+jst_summary                <- safe_tar_read("jst_summary")
+```
+
+```{r derived-values}
+#| label: derived-values
+#| include: false
+# Every number in the prose below is derived here from the targets
+# (dynamic-prose-values rule); none is typed by hand.
+pct1 <- function(x) paste0(formatC(x, format = "f", digits = 1), "%")
+t2   <- function(x) formatC(x, format = "f", digits = 2)
+
+n_pass   <- jst_summary$pervasive_count
+n_tested <- jst_summary$pervasive_total
+nm       <- jst_summary$country_names           # code -> name, from the data
+failing  <- jst_summary$failing
+untested <- jst_summary$untested
+untested_names <- unname(nm[untested])
+yr_from  <- jst_summary$year_range[1]
+yr_to    <- jst_summary$year_range[2]
+
+deu_all <- jst_germany_hyperinflation[jst_germany_hyperinflation$sample == "All years", ]
+deu_ex  <- jst_germany_hyperinflation[jst_germany_hyperinflation$sample != "All years", ]
+deu_flips <- nrow(deu_all) == 1L && nrow(deu_ex) == 1L &&
+  !deu_all$pervasive && deu_ex$pervasive
+other_failing <- unname(nm[setdiff(failing, "DEU")])
+
+# Which hyperinflation years are in the premium sample, and which cannot be
+# tested because the database has no bill rate for them (jst_summary).
+hyper_in  <- jst_summary$hyperinflation_in_sample
+hyper_off <- jst_summary$hyperinflation_no_bill_rate
+count_word <- function(n) {
+  words <- c("one", "two", "three", "four", "five")
+  if (n >= 1L && n <= length(words)) words[n] else as.character(n)
+}
+hyper_in_txt  <- jst_year_list(hyper_in)
+hyper_off_txt <- jst_year_list(hyper_off)
+deu_ret <- jst_summary$hyperinflation_return
+deu_ret_txt <- paste0("+", formatC(deu_ret, format = "f", digits = 0, big.mark = ","), "% in ", names(deu_ret))
+deu_removed_txt <- paste0(count_word(length(hyper_in)), if (length(hyper_in) == 1L) " year" else " years")
+
+# Heatmap colour cap: the 95th percentile of the absolute decade means, rounded
+# up to a multiple of 5. A few cells (Germany in the 1920s) are far larger than
+# the rest and would turn every other cell the same colour; they are drawn at
+# the cap, and the caption names them.
+cap <- ceiling(stats::quantile(abs(jst_equity_premium$mean_premium), 0.95,
+                               na.rm = TRUE, names = FALSE) / 5) * 5
+capped <- jst_equity_premium |>
+  filter(abs(mean_premium) > cap) |>
+  arrange(desc(abs(mean_premium)))
+capped_txt <- if (nrow(capped) == 0L) "No cell is above the cap." else paste0(
+  "Cells beyond the cap are drawn at the cap: ",
+  paste0(capped$country, " ", capped$decade, "s (", sprintf("%+.0f", capped$mean_premium), "%)",
+         collapse = ", "), "."
+)
+
+# One tile for every country and decade between the first and last decade. A
+# pair with no data gets NA, which the heatmap draws grey.
+heat <- dplyr::cross_join(
+  distinct(jst_equity_premium, country),
+  data.frame(decade = seq(min(jst_equity_premium$decade),
+                          max(jst_equity_premium$decade), by = 10))
+) |>
+  left_join(jst_equity_premium[c("country", "decade", "mean_premium")],
+            by = c("country", "decade"))
+n_empty <- sum(is.na(heat$mean_premium))
 ```
 
 ::: {.panel-tabset}
 
-## Negative Results
+## Key finding
 
-Negative results now live in one place: the **[Failed and Watch Strategies](failures.html)** page. It lists every strategy whose computed verdict is not Keep, with the failing test, the key metrics, the written reason, the date and the issue link. The verdict is derived from the leaderboard and falsification numbers, so it cannot drift from them the way the hand-written cards that used to sit here did.
+[]{#historical-evidence}
+**The equity premium passes the test in `r n_pass` of `r n_tested` countries.** The *equity premium* is the extra yearly return from owning shares instead of lending to the government at the short-term bill rate. The data are the [Jordà-Schularick-Taylor Macrohistory Database](https://www.macrohistory.net/database/){target="_blank" rel="noopener noreferrer"}: `r jst_summary$n_countries` advanced economies, `r yr_from` to `r yr_to`. The test comes from the Swedroe evidence-based investing framework, which asks whether an effect shows up in many countries and not only in one. A country passes when all three hold:
 
-- Why each strategy is ranked where it is: [Strategy Leaderboard](leaderboard.html)
-- The alpha test behind the "no alpha" verdicts: [Strategy Falsification](falsification.html)
-- Avoid Worst Days analysis: [avoid-worst-days.html](avoid-worst-days.html)
+- the average premium is above zero;
+- the *t-statistic* is above 2 (it measures how many standard errors the average sits above zero; above 2 is conventionally read as unlikely to be luck);
+- more than half of the years have a positive premium.
 
-The long-run historical evidence on the equity premium stays on the next tab.
+`r if (deu_flips) paste0("**Germany** fails with all years (t-statistic ", t2(deu_all$t_stat), ") but passes once ", hyper_in_txt, " is removed (t-statistic ", t2(deu_ex$t_stat), "), so its failure comes from ", deu_removed_txt, " out of ", deu_all$n_years, ". ", hyper_in_txt, " was a year of hyperinflation, a period when prices rose so fast that money lost its value: German shares returned ", paste(deu_ret_txt, collapse = " and "), " in paper money.", if (length(hyper_off) > 0) paste0(" ", hyper_off_txt, ", the other hyperinflation year, cannot be tested: the database records no bill rate for it, so it was never in the calculation.") else "") else if ("DEU" %in% failing) "**Germany** fails the test; the table below shows it with and without its hyperinflation year." else ""` `r if (length(other_failing) > 0) paste0("Also failing: ", paste(other_failing, collapse = ", "), ". This page does not test whether a few particular years explain that.") else ""` `r if (length(untested) > 0) paste0("The database also covers ", paste(untested_names, collapse = " and "), ", but neither has a year with both an equity return and a bill rate, so ", if (length(untested) == 1L) "it is" else "they are", " left out of the test.") else ""`
 
-## Historical Evidence {#historical-evidence}
+```{r jst-country-table}
+#| label: jst-country-table
+#| tbl-cap: "Equity premium by country, full sample, sorted by mean premium. Percentages are per year. 'Years' is the number of years with both an equity return and a bill rate, with the first and last of them in brackets. 'Passes' means all three tests above are met. 'Crises (years)' is the number of years flagged by the database's crisis indicator, then the years themselves. Data source: JST Macrohistory Database."
 
-::: {.panel-tabset}
-
-### Overview
-
-The [Jordà-Schularick-Taylor Macrohistory Database](https://www.macrohistory.net/database/){target="_blank" rel="noopener noreferrer"} provides 150+ years of macroeconomic and financial data across `r jst_summary$n_countries` advanced economies, spanning `r jst_summary$year_range[1]` to `r jst_summary$year_range[2]`. This tab analyzes the equity premium (equity total return minus short-term government bill rate) to test the cross-geography pervasiveness criterion from the Swedroe evidence-based investing framework.
-
-**Key findings:**
-
-- Equity premium is positive in `r jst_summary$pervasive_count` of `r jst_summary$pervasive_total` countries over the full sample (mean > 0, t-stat > 2, majority of years positive)
-- Financial crises occurred in `r nrow(jst_crises)` countries, with total crisis-years ranging from `r min(jst_crises$n_crises)` to `r max(jst_crises$n_crises)` per country
-
-**Source:** Òscar Jordà, Moritz Schularick, and Alan M. Taylor (2017). "Macrofinancial History and the New Business Cycle Facts." In *NBER Macroeconomics Annual 2016*, volume 31, edited by Martin Eichenbaum and Jonathan A. Parker. Chicago: University of Chicago Press. [DOI: 10.1086/690241](https://doi.org/10.1086/690241){target="_blank" rel="noopener noreferrer"}
-
-### Cross-Geography Pervasiveness
-
-The table below shows full-sample equity premium statistics by country, sorted by mean premium. A factor is considered *pervasive* if it has a positive mean premium, t-statistic > 2, and is positive in more than 50% of years.
-
-```{r jst-pervasiveness}
-#| label: jst-pervasiveness
-#| tbl-cap: "Equity premium pervasiveness test: full-sample statistics by country. Countries are sorted by mean premium. The 'Pervasive' column indicates whether the premium meets all three criteria: positive mean, t-stat > 2, and positive in >50% of years. Data source: <a href=\"https://www.macrohistory.net/database/\" target=\"_blank\" rel=\"noopener noreferrer\">JST Macrohistory Database</a>."
-
-jst_pervasiveness |>
-  select(
-    Country = iso,
-    Period = from_year,
-    `To Year` = to_year,
-    `N Years` = n_years,
-    `Mean (%)` = mean_premium,
-    `SD (%)` = sd_premium,
-    `t-stat` = t_stat,
-    `% Positive` = pct_positive,
-    Pervasive = pervasive
+jst_country_table |>
+  transmute(
+    Country = country,
+    `Years (period)` = paste0(n_years, " (", from_year, "\u2011", to_year, ")"),
+    `Mean premium (% a year)` = mean_premium,
+    `t-statistic` = t_stat,
+    `Years positive (%)` = pct_positive,
+    Passes = ifelse(pervasive, "Yes", "No"),
+    `Crises (years)` = ifelse(n_crises == 0L, "0", paste0(n_crises, " (", crisis_years, ")"))
   ) |>
-  mutate(across(where(is.numeric), ~round(., 2))) |>
   datatable(
     options = list(
       pageLength = 20,
-      dom = 't',
-      columnDefs = list(
-        list(className = 'dt-center', targets = 1:8)
-      )
+      dom = "t",
+      autoWidth = FALSE,
+      columnDefs = list(list(className = "dt-center", targets = 1:5))
     ),
-    rownames = FALSE
+    rownames = FALSE,
+    class = "compact stripe"
   ) |>
+  formatRound(c("Mean premium (% a year)", "t-statistic"), digits = 2) |>
+  formatRound("Years positive (%)", digits = 1) |>
   formatStyle(
-    'Mean (%)',
-    background = styleColorBar(range(jst_pervasiveness$mean_premium, na.rm = TRUE), '#69d4a0'),
-    backgroundSize = '100% 90%',
-    backgroundRepeat = 'no-repeat',
-    backgroundPosition = 'center'
-  ) |>
-  formatStyle(
-    'Pervasive',
-    backgroundColor = styleEqual(c(TRUE, FALSE), c('#69d4a0', '#555555'))
+    "Passes",
+    backgroundColor = styleEqual(c("Yes", "No"), c("#69d4a0", "#8a2f2f")),
+    color = styleEqual(c("Yes", "No"), c("#0b2a1b", "#ffffff")),
+    fontWeight = "bold"
   )
 ```
 
-### Visualisations
+`r if (nrow(jst_germany_hyperinflation) == 2L) paste0("Germany, with and without ", hyper_in_txt, ". The mean premium of ", pct1(deu_all$mean_premium), " a year with all years falls to ", pct1(deu_ex$mean_premium), " without ", if (length(hyper_in) == 1L) "that year" else "those years", ", because ", if (length(hyper_in) == 1L) "it dominates" else "they dominate", " the average.") else ""`
 
-The two static figures below (heatmap, crisis timeline) are grouped into tabs to shorten this section further. Earlier revisions of this page kept the JST data tables outside any tab, citing a known defect class where a `DT::datatable()` table can measure zero height if its tab starts inactive. That risk has since been checked directly against this page's rendered HTML: the JST pervasiveness and crisis-frequency tables both carry their full row counts while sitting in an inactive tab, so the tables in this section are now nested in tabs like everything else.
+```{r jst-germany}
+#| label: jst-germany
+#| tbl-cap: !expr 'paste0("Equity premium for Germany with and without ", hyper_in_txt, ", the hyperinflation ", if (length(hyper_in) == 1L) "year" else "years", " in the sample", if (length(hyper_off) > 0) paste0(" (", hyper_off_txt, " has no bill rate, so it cannot be tested)") else "", ". Both rows use the same calculation. Percentages are per year. Yearly spread is the standard deviation of the yearly premium, a measure of how much it varies from year to year. Data source: JST Macrohistory Database.")'
 
-::: {.panel-tabset}
+jst_germany_hyperinflation |>
+  transmute(
+    Sample = sample,
+    Years = n_years,
+    `Mean premium (% a year)` = mean_premium,
+    `Yearly spread (%)` = sd_premium,
+    `t-statistic` = t_stat,
+    `Years positive (%)` = pct_positive,
+    Passes = ifelse(pervasive, "Yes", "No")
+  ) |>
+  knitr::kable(format = "html", align = "lrrrrrc", table.attr = 'class="table table-sm"')
+```
 
-#### Equity Premium Heatmap
+## Equity Premium Heatmap
 
-The heatmap below shows mean equity premium by decade and country. Darker green indicates higher premium; red indicates negative premium. Missing cells represent periods with insufficient data.
+The heatmap shows the mean equity premium by decade and country. Green is a positive premium, red a negative one`r if (n_empty > 0) ", and grey a decade with no data" else ""`. Colours are capped at plus or minus `r cap`% so that a few extreme cells do not wash out the rest; the caption under the chart lists the cells beyond the cap.
 
 ```{r jst-heatmap}
 #| label: jst-heatmap
-#| fig-cap: !expr 'paste0("Equity premium heatmap: mean excess return (equity total return minus bill rate) by decade and country, ", jst_summary$year_range[1], "-", jst_summary$year_range[2], ". Green shades indicate positive premium, red indicates negative. Data source: <a href=\"https://www.macrohistory.net/database/\" target=\"_blank\" rel=\"noopener noreferrer\">JST Macrohistory Database</a>. Generated by <a href=\"https://github.com/JohnGavin/historical/blob/main/R/plan_jst.R#L13\" target=\"_blank\" rel=\"noopener noreferrer\">R/plan_jst.R</a>.")'
+#| fig-cap: !expr 'paste0("Equity premium heatmap: mean yearly premium (equity total return minus bill rate, in percent) by decade and country, ", jst_summary$year_range[1], "-", jst_summary$year_range[2], ". Green is positive, red negative", if (n_empty > 0) ", grey no data" else "", "; colours are capped at +/-", cap, "%. ", capped_txt, " Data source: JST Macrohistory Database.")'
+#| fig-alt: !expr 'paste0("Heatmap of the mean yearly equity premium in percent by decade (horizontal) and country (vertical), ", jst_summary$year_range[1], " to ", jst_summary$year_range[2], ". Colours are capped at plus or minus ", cap, " percent.")'
 #| fig-width: 12
 #| fig-height: 8
 
-ggplot(jst_equity_premium, aes(x = decade, y = iso, fill = mean_premium)) +
-  geom_tile(color = "white", linewidth = 0.5) +
+ggplot(heat, aes(x = decade, y = country, fill = mean_premium)) +
+  geom_tile(color = "#1a1a1a", linewidth = 0.5) +
   scale_fill_gradient2(
     low = "#f08080",
-    mid = "#1a1a2e",
+    mid = "#2b2b3d",
     high = "#69d4a0",
     midpoint = 0,
+    limits = c(-cap, cap),
+    oob = scales::squish,
     na.value = "grey50",
-    name = "Mean Premium (%)"
+    name = "Mean premium\n(% a year)"
   ) +
   scale_x_continuous(breaks = seq(1870, 2020, 10)) +
   labs(
-    title = "Equity Premium by Decade and Country",
-    subtitle = paste0(jst_summary$year_range[1], "-", jst_summary$year_range[2]),
+    title = "Equity premium by decade and country",
+    subtitle = paste0(yr_from, "-", yr_to),
     x = "Decade",
     y = "Country"
   ) +
-  theme_minimal() +
+  theme_dark() +
   theme(
+    panel.background = element_rect(fill = "#1a1a1a", colour = NA),
+    plot.background = element_rect(fill = "#1a1a1a", colour = NA),
+    text = element_text(colour = "#e0e0e0"),
+    axis.text = element_text(colour = "#cccccc"),
     axis.text.x = element_text(angle = 45, hjust = 1),
+    axis.title.y = element_text(margin = margin(r = 12)),
     panel.grid.major = element_blank(),
     panel.grid.minor = element_blank(),
+    legend.background = element_rect(fill = "#1a1a1a", colour = NA),
     plot.title = element_text(face = "bold", size = 16),
-    plot.subtitle = element_text(size = 12, color = "grey60"),
+    plot.subtitle = element_text(size = 12, colour = "#bbbbbb"),
     legend.position = "right"
   )
 ```
 
-#### Financial Crisis Timeline
+## Notes
 
-Financial crises (identified by the JST `crisisJST` indicator) are shown below as segments spanning crisis years for each country.
+- **Equity premium** = equity total return (`eq_tr`) minus the short-term government bill rate (`bill_rate`). Total return includes dividends.
+- **Units:** the database stores returns as fractions (0.06 is 6%). The targets multiply by 100 and round last; the pass test and the decade ratios are computed from the unrounded values.
+- **Pervasive** means: mean premium above zero, t-statistic above 2, and more than half of the years positive.
+- **Crisis indicator:** `crisisJST`, a flag (1 is a crisis year). Crises are flagged in `r nrow(jst_crises)` of the `r jst_summary$n_countries` countries, with `r min(jst_crises$n_crises)` to `r max(jst_crises$n_crises)` crisis years each.
+- **Country coverage:** `r jst_summary$n_countries` countries (`r paste(sort(unname(nm)), collapse = ", ")`); `r n_tested` have the data to be tested.
+- **Data period:** `r yr_from` to `r yr_to` (`r format(jst_summary$n_obs, big.mark = ",")` country-year observations).
+- **Source:** Òscar Jordà, Moritz Schularick, and Alan M. Taylor (2017). "Macrofinancial History and the New Business Cycle Facts." In *NBER Macroeconomics Annual 2016*, volume 31, edited by Martin Eichenbaum and Jonathan A. Parker. Chicago: University of Chicago Press. [DOI: 10.1086/690241](https://doi.org/10.1086/690241){target="_blank" rel="noopener noreferrer"}
 
-```{r jst-crises-timeline}
-#| label: jst-crises-timeline
-#| fig-cap: !expr 'paste0("Financial crisis timeline: crisis years by country, ", jst_summary$year_range[1], "-", jst_summary$year_range[2], ". Each segment represents a crisis year as identified by the JST crisisJST indicator. Data source: <a href=\"https://www.macrohistory.net/database/\" target=\"_blank\" rel=\"noopener noreferrer\">JST Macrohistory Database</a>.")'
-#| fig-width: 12
-#| fig-height: 6
-
-crises_long <- jst_crises |>
-  separate_rows(crisis_years, sep = ", ") |>
-  mutate(year = as.integer(crisis_years)) |>
-  select(iso, year) |>
-  arrange(iso, year)
-
-ggplot(crises_long, aes(x = year, y = iso)) +
-  geom_point(color = "#f08080", size = 2) +
-  geom_segment(
-    aes(xend = year + 1, yend = iso),
-    color = "#f08080",
-    linewidth = 1,
-    alpha = 0.6
-  ) +
-  scale_x_continuous(breaks = seq(1870, 2020, 10)) +
-  labs(
-    title = "Financial Crisis Timeline",
-    subtitle = paste0(jst_summary$year_range[1], "-", jst_summary$year_range[2]),
-    x = "Year",
-    y = "Country"
-  ) +
-  theme_minimal() +
-  theme(
-    axis.text.x = element_text(angle = 45, hjust = 1),
-    panel.grid.major.y = element_blank(),
-    plot.title = element_text(face = "bold", size = 16),
-    plot.subtitle = element_text(size = 12, color = "grey60")
-  )
-```
-
-:::
-
-### Crisis Frequency Table
-
-The table below shows the number of crisis years per country, sorted by total crisis-years.
-
-```{r jst-crises-table}
-#| label: jst-crises-table
-#| tbl-cap: "Financial crisis frequency by country: total crisis-years identified by the JST crisisJST indicator. Countries are sorted by total crisis count. Data source: <a href=\"https://www.macrohistory.net/database/\" target=\"_blank\" rel=\"noopener noreferrer\">JST Macrohistory Database</a>."
-
-jst_crises |>
-  select(
-    Country = iso,
-    `Total Crisis Years` = n_crises,
-    `Crisis Years` = crisis_years
-  ) |>
-  datatable(
-    options = list(
-      pageLength = 20,
-      dom = 't',
-      columnDefs = list(
-        list(className = 'dt-center', targets = 1)
-      )
-    ),
-    rownames = FALSE
-  ) |>
-  formatStyle(
-    'Total Crisis Years',
-    background = styleColorBar(range(jst_crises$n_crises), '#f08080'),
-    backgroundSize = '100% 90%',
-    backgroundRepeat = 'no-repeat',
-    backgroundPosition = 'center'
-  )
-```
-
-### Data Notes
-
-- **Equity premium** = equity total return (`eq_tr`) - short-term government bill rate (`bill_rate`)
-- **Pervasiveness criteria**: mean premium > 0, t-stat > 2, and positive in >50% of years
-- **Crisis indicator**: `crisisJST` binary flag (1 = crisis year)
-- **Country coverage**: `r jst_summary$n_countries` countries: `r paste(sort(unique(jst_pervasiveness$iso)), collapse = ", ")`
-- **Data period**: `r jst_summary$year_range[1]` to `r jst_summary$year_range[2]` (`r format(jst_summary$n_obs, big.mark = ",")` country-year observations)
-
-All target computations are defined in [`R/plan_jst.R`](https://github.com/JohnGavin/historical/blob/main/R/plan_jst.R#L13).
-
-:::
+All target computations are defined in [`R/plan_jst.R`](https://github.com/JohnGavin/historical/blob/main/R/plan_jst.R#L`r plan_jst_line`){target="_blank" rel="noopener noreferrer"}.
 
 :::
 
@@ -316,4 +269,4 @@ build_info_tabset()
 - **[Falsification](falsification.html)** — applies formal hypothesis testing to each strategy's conditional independence claims; the long-run JST evidence is a key input to those priors
 - **[Strategy Leaderboard](leaderboard.html)** — ranks all strategies on risk-adjusted return; the equity premium evidence here contextualises what "good" looks like across 100+ years
 - **[Factor MAX](stock-backtest.html#factor-level-deep-dive)** — applies cross-sectional factor rotation to the same academic factors whose long-run premia are documented in the JST data
-- **[Negative Results](failures.html)** — strategies that failed to survive empirical scrutiny; the historical evidence framework here explains why they were rejected
+- **[Failed and Watch Strategies](failures.html)** — strategies that failed to survive empirical scrutiny, with the failing test and the reason for each; the historical evidence framework here explains why they were rejected
