@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-26 (the Evidence page shows percentages as percentages and is simpler; Germany is shown with and without 1922-23, Refs #792)
+
+### Completed
+- `R/plan_jst.R`: the JST premium targets now hold percentages (fraction times 100, then rounded). Before, columns headed "(%)" held fractions (0.06 was shown for 6%). The pass test (mean above 0, t-statistic above 2, more than half of years positive) and the decade Sharpe ratio (return per unit of risk) are computed from unrounded values; before, they used values already rounded to 2 decimals, so a 0.4% mean rounded to 0 and failed, and a Sharpe could be 0/0. Shared code is `jst_premium_years()` and `jst_premium_stats()`.
+- New targets: `jst_germany_hyperinflation` (Germany with all years and without 1922-23, both from the same function; t-statistic 1.57 and 3.68) and `jst_country_table` (the country table with crisis count and crisis years joined; countries with no crisis year get 0 and an empty string). `jst_summary` gains `failing` and `untested` (CAN and IRL have no year with both an equity return and a bill rate, so the test covers 16 of the 18 countries; the old page said 18 in one sentence and tested 16 in the next).
+- The Evidence page (`evidence.qmd` and the committed `evidence.html`, both in the docs folder): three tabs (Key finding with the country table, the Germany table and the pass test explained in plain English; Equity Premium Heatmap; Notes). The links-only "Negative Results" tab is gone: all four of its links (failures, leaderboard, falsification, avoid-worst-days) are in the site menu, and three are in the page's Related list. The separate crisis table and crisis timeline are gone; crisis count and years are columns of the country table. The page's own font and theme buttons are gone (`vignette-shared.js` provides them). `#historical-evidence` is now an explicit anchor on the first tab (Quarto had dropped the heading id, so the old anchor only loaded the page). Every number in the prose is derived from targets. The heatmap colour scale is capped at the 95th percentile of the decade means (rounded up to 5) and the caption names the cells beyond it (Germany 1920s is +254%).
+- Tests: `test-jst-evidence-units.R` (units, rounding order, Germany both ways, country table, summary; each failed on the old code first) and `test-evidence-page-structure.R`, both in `tests/testthat/`.
+- Consumers checked: `jst_equity_premium`, `jst_pervasiveness`, `jst_crises` and `jst_summary` are read only by the Evidence page (and listed in `DASHBOARDS.md`). `plan_jst_trend.R` and its test read `jst_raw`, whose units are unchanged. No pass/fail verdict changed for any of the 16 countries.
+
+### Known Limitations
+- The t-statistic assumes independent years; this page does not test for serial correlation.
+- Portugal also fails the test (t-statistic 1.77); no explanation is tested here.
+
 ## 2026-12-26 (the 14 Hyperliquid tables are in the dataset registry; the cadence check refuses a non-date or future newest value, Fixes #870, Refs #863)
 
 ### Completed
