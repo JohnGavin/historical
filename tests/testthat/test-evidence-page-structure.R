@@ -98,6 +98,15 @@ testthat::test_that("the Notes link to plan_jst.R is derived from the file, not 
   testthat::expect_length(grep("^plan_jst <- function", lines), 1L)
 })
 
+testthat::test_that("the toggle offset and the A-/A+ placement live in the shared stylesheet, not in the page", {
+  css <- paste(readLines(here::here("docs", "vignette-shared.css"), warn = FALSE), collapse = "\n")
+  testthat::expect_true(grepl(".quarto-color-scheme-toggle.top-right { top: 52px; }", css, fixed = TRUE))
+  testthat::expect_true(grepl(".quarto-color-scheme-toggle.top-right + .hd-font-controls", css, fixed = TRUE))
+  src <- paste(.src(), collapse = "\n")
+  testthat::expect_false(grepl("hd-font-controls", src, fixed = TRUE))
+  testthat::expect_false(grepl("top-right", src, fixed = TRUE))
+})
+
 testthat::test_that("vignette-shared.js waits for a toggle that Quarto adds after DOMContentLoaded", {
   js <- paste(readLines(here::here("docs", "vignette-shared.js"), warn = FALSE), collapse = "\n")
   testthat::expect_true(grepl("MutationObserver", js, fixed = TRUE))

@@ -23,14 +23,6 @@ format:
           figure { margin: 2em 0; }
           figcaption { margin-top: 0.5em; }
           table { margin: 1.5em auto; }
-          /* Quarto's own dark/light toggle is placed 22px from the top of the page,
-             under the sticky 43px site menu; move it below the menu */
-          .quarto-color-scheme-toggle.top-right { top: 52px; }
-          /* the A-/A+ buttons are added right after the toggle (vignette-shared.js);
-             on this page the toggle is out of the page flow, so they sit beside it */
-          .quarto-color-scheme-toggle.top-right + .hd-font-controls {
-            position: absolute; top: 52px; right: 44px; margin: 0; z-index: 1000;
-          }
           /* cells and headers wrap instead of running on (vignette-shared.css
              sets nowrap), so the table fits its box at the body text size and
              every listed year stays visible */
