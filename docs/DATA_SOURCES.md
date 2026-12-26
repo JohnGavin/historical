@@ -63,6 +63,24 @@ Trades cannot be fetched again later. `cloudflare/hl-trades-collector/worker.js`
 - **History cannot shrink, and values cannot get worse.** `crypto_daily.R guard` compares the new file with the downloaded published one and refuses (exit 1) any loss of history, new missing values over the published dates, new duplicate `(ticker, day)` keys, or a change of columns or types; a `date` not at 00:00:00 UTC is exit 3. A violation publishes nothing. The full rule list is the header of `scripts/crypto_daily.R`.
 - **One ticker never blocks the others.** A ticker that fails three times keeps its published rows, the rest are published, and the job fails with exit 3 naming it. A newest bar more than 2 days old is also exit 3 (the feed looks frozen).
 
+## Ingested: daily traded volume of 16 Solana ecosystem tokens, on Hugging Face (#871)
+
+| Source | Written by | Published to | Terms on redistribution |
+|---|---|---|---|
+| CoinGecko keyless `coins/{id}/market_chart?vs_currency=usd&days=N&interval=daily` (`total_volumes`) | `scripts/crypto_volume_daily.R`, daily 06:41 UTC, by `.github/workflows/crypto-volume-daily.yml` | public dataset `JohnGavin/finance-data`, file `crypto_volume_daily.parquet` (a separate file, not new rows in `crypto_daily.parquet`) | Not checked; derived figures only are published (owner decision 2026-12-20) |
+
+- **Columns.** `date`, `ticker`, `volume_usd`, `volume_type`, `source`, `updated_at`; key `(ticker, date)`. No price column: the price's home is `crypto_daily.parquet`. The 16 tokens are `data/solana_volume_tokens.csv` (ticker, CoinGecko id), the one list.
+- **"Aggregated".** The volume is summed over every exchange and chain CoinGecko tracks (`volume_type = "aggregated"`, `source = "coingecko"`). For USDC, USDT, SOL, RENDER and similar it is global volume, not Solana activity, and it is not interchangeable with Yahoo volume.
+- **Keyless cap.** Without a key the history is capped at 365 days (`days=366` is HTTP 401, error 10012), so a first run holds at most 365 days per token. Older history cannot be fetched keyless; the seed refuses to run when a file is already published, so it can never rebuild the table and drop days older than 365.
+- **Day rule (D-1).** A point stamped 00:00 UTC on day D is the trailing 24-hour volume, stored as day D-1. The live point (any stamp not at 00:00 UTC) is dropped. CoinGecko documents the field as "24hrs volume" and says the last completed UTC day is available after 00:35 UTC the next day, so the run starts at 06:41 UTC. Measured at 2026-12-26 00:07:30 UTC: the live JUP figure was 33130155 against 32999419 at the midnight point.
+- **Restatement rule.** CoinGecko updates the values of the last 2 days as later data arrives, so each run asks for the days since the token's newest stored day plus 7. A changed value replaces the stored one, except that a zero or missing value never replaces a positive one. An unchanged row keeps its old `updated_at`. A null point is a missing day.
+- **Zero gate.** If 7 or more consecutive days ending at a token's newest fetched day are all exactly zero (stored plus fetched), that token's new rows are withheld, it is named and the fetch exits 1; the other tokens are still written and published, and the gate releases by itself when a positive day arrives. An older zero run inside the history never withholds; the coverage print names it.
+- **Rate limit.** One request per token, 10 s apart, stalest token first. After 3 tokens in a row end in HTTP 429 the run stops, names the tokens not tried and exits 3.
+- **Guard.** `crypto_volume_daily.R guard` refuses (exit 1) a lost ticker, a lost stored key, a duplicate key, a negative or missing volume, or changed columns or types; with no published file it checks the new table's own rules, and only with `--seed`. These are plain R guards as in `crypto_daily.R`, not pointblank.
+- **Known limit.** CoinGecko may correct values older than the 7-day overlap; those corrections are not picked up.
+- **Keyless in Actions: to be confirmed by the first run.** Whether GitHub's shared runner addresses get HTTP 429 persistently from the keyless endpoint is unverified until the seed run. If they do, the fallback (a free CoinGecko demo key as a repository secret) is the owner's decision.
+- **First run.** Dispatch the workflow once with the input `seed` = true. Not yet registered in `hd_registry` and not yet in the last-checked freshness table.
+
 ## Ingested: Kalshi release distributions, derived per-event rows on Hugging Face (#1215)
 
 | Source | Written by | Published to | Terms on redistribution |

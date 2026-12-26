@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-26 (daily traded volume of 16 Solana ecosystem tokens, a new scheduled job, Refs #871)
+
+### Completed
+- `scripts/crypto_volume_daily.R` (`download | fetch | guard`), `.github/workflows/crypto-volume-daily.yml` (daily 06:41 UTC, `seed` dispatch input) and `data/solana_volume_tokens.csv` (the 16 tokens): the daily volume from CoinGecko's keyless `market_chart` goes to a new file `crypto_volume_daily.parquet` in the public dataset (columns date, ticker, volume_usd, volume_type = "aggregated", source, updated_at). `scripts/crypto_daily.R` and its workflow are unchanged; helpers are reused by `source()`.
+- Rules: a point at 00:00 UTC on day D is stored as D-1 and the live point is dropped; the window per token is days since its newest stored day plus 7 (365 for a token with no rows); a zero never replaces a positive value; 7 or more trailing exact-zero days withhold that token's new rows (exit 1, others still published, releases when a positive day arrives); 3 tokens in a row ending in HTTP 429 stop the run (exit 3); HTTP 404 is the only "no published file" signal and only `--seed` accepts it; `--seed` against a published file is refused (exit 2). The publish step reads the guard code only; the fetch code goes to the Verdict step.
+- Tests (fixtures, no network): `tests/testthat/test-crypto-volume-daily.R` and `test-crypto-volume-daily-workflow.R`. `docs/DATA_SOURCES.md` has a new section.
+
+### Known Limitations
+- Not run on GitHub yet. Left for after merge: the seed run, whether the keyless endpoint answers GitHub's runner addresses (unverified), last-checked freshness (waits for PR #1169) and the registry entry. CoinGecko corrections older than the 7-day overlap are not picked up.
+
 ## 2026-12-25 (the European Overlay page warns that the CISS overlay results are under correction)
 
 ### Completed
