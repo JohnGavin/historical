@@ -14,7 +14,8 @@ Tibble with 59 columns. Key columns:
 \itemize{
 \item \code{iso}: 3-letter country code (AUS, BEL, ..., USA)
 \item \code{year}: 1870-2020
-\item \code{eq_tr}: Equity total return index
+\item \code{eq_tr}: Equity total return for the year (price plus dividends), stored
+as a fraction: 0.06 means 6\%
 \item \code{bond_tr}: Government bond total return
 \item \code{housing_tr}: Housing total return (unique to JST)
 \item \code{bill_rate}: Short-term bill rate
