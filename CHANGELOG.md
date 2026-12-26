@@ -28,6 +28,30 @@
   - `R/plan_jst.R`: the comment on `jst_germany_hyperinflation` said Germany is the only failing country; Portugal fails too (see Known Limitations). It now says Germany is the failing country whose result flips without 1922.
   - One copy of the year-list helper: `evidence.qmd` uses `jst_year_list()` from `R/plan_jst.R` (the page sources that file); its own `year_list()` and the unused `failing_names` are gone.
 
+## 2026-12-26 (the Solana volumes dataset is in the dataset registry, Refs #871)
+
+### Completed
+- `packages/historicaldata/R/registry.R`: `hd_datasets()` lists `crypto_volume_daily` (columns date, ticker, volume_usd, volume_type, source, updated_at; `expected_update_days` 1 because `crypto-volume-daily.yml` runs daily at 06:41 UTC; `date_column` `date`). The description and the roxygen say the volume is global (summed over every exchange and chain CoinGecko tracks), not Solana-only, and that history starts 2025-12-26 (the first run was limited to 365 days; it accumulates, not a rolling window). Wording corrected: `crypto_daily` has prices for only 7 of the 16 tokens (BONK, HNT, PYTH, RAY, SOL, USDC, USDT), now stated in the description, the roxygen and `docs/DATA_SOURCES.md`. `man/hd_datasets.Rd`, `docs/api-historicaldata.md` and both snapshots regenerated; `test-registry.R` lists the new name and checks its entry. `packages/historicaldata` 0.6.0 -> 0.7.0 (a new registry entry is a feature). No sample fixture: like the `hl_*` tables, the entry is not in the `hd_sample_path()` map.
+- `docs/DATA_SOURCES.md`: the "to be confirmed by the first run" bullet now records the seed run ([run 51931334237](https://github.com/JohnGavin/historical/actions/runs/51931334237)): all 16 tokens fetched keyless on GitHub's shared runners, 5840 rows. It also records what the log cannot show: the fetch step took 395 s, 150 s of which is the configured 10 s spacing, so a 60 s rate-limit wait could have happened, and the script logs no retry that later succeeds.
+
+### Known Limitations
+- One successful run does not prove every later run is keyless-safe. Not yet in the last-checked freshness table.
+
+## 2026-12-26 (the European Overlay page is retired and its CISS result corrected, Refs #771, Refs #564)
+
+### Completed
+- `R/plan_european_overlay.R`: the CISS overlay no longer trades on the same day's reading. The signal is delayed by one named parameter, `eur_params$signal_delay_days` (6 trading days; the reason and the fact that the ECB release schedule itself was not verified are in `eur_params$signal_delay_note`). Cut-offs (33rd/67th percentile) come only from readings dated before `eur_params$oos_start` (`eur_ciss_cutoffs()`, aborts below 100 readings). Both overlays (`eur_results`, `eur_ciss_results`) now pay the US overlay's switching cost, read from `rsc_params$cost_per_trade` into `eur_params$switch_cost`. New target `eur_ciss_sensitivity` gives the CISS overlay's Sharpe ratio and buy and hold at delays 1, 2, 5, 6, 7, 10 and 15 for each fund, with a `below_buyhold` flag.
+- Result, 2020-01-02 to 2023-12-29, five funds: the corrected CISS overlay is below buy and hold in 35 of 35 fund-and-delay cases (published: above on 4 of 5). The VIX overlay is below buy and hold on 5 of 5 after the switching cost. The recomputation in the scratch script (`ciss_lag2`) and the new target agree to 3 decimals on all 35 values.
+- `docs/failures.qmd`: new tab "Retired experiments", every number derived from `eur_params`, `eur_ciss_sensitivity` and `eur_results`; plain-English definitions at first use; the delay assumption and the open VIX timing question for EXSA.DE (not measured) are stated.
+- `docs/european-overlay.qmd` is now a redirect stub to `failures.html` (the old address works). Removed from the site menu (`docs/vignette-shared.js`, 12 pages to 11), the landing-page card, `docs/DASHBOARDS.md`, `avoid-worst-days.qmd`, `macro-defense-rotation.qmd`, the link audit workflow and the `paths:` of `cross-geography-pervasiveness`; the stub is no longer in `HD_CAPTION_MIGRATED_QMDS`.
+- Removed targets `eur_ff_regression` and `eur_caption`: nothing read either (searched `R/`, `tests/`, `docs/`, `scripts/`, `data/`, `.github/`; only audit notes mention them). Kept `eur_results`, `eur_comparison`, `eur_ciss_results` (QA gates and three test files read them), plus `eur_params`, `eur_daily`, `eur_ciss_regime`.
+- Tests: new `tests/testthat/test-eur-ciss-delay.R` (a same-day signal and whole-sample cut-offs fail it; shown failing on the old code first). `test-research-basis-937c.R`, `test-bound-testing-windows.R`, `test-dashboard-caption-wellformedness.R` and `inner_join_allowlist.tsv` updated; line citations in `hd_return_basis.R` updated (comment text only).
+- `data/series_order_allow.tsv`: new exempt row for `eur_ciss_sensitivity` (window-metrics; without it `scripts/check_series_order.R` returned INDETERMINATE, exit 3, "several date columns, none named date", and `scripts/build.sh` would stop before its snapshot and render steps; with it, PASS on the scratch store). No stale rows existed for the two removed targets. `docs/failures.qmd` now builds its fund count from `n_funds` instead of typing "five".
+
+### Known Limitations
+- `docs/_targets_meta_snapshot.csv` still lists `eur_caption` and `eur_ff_regression`; it is regenerated by `scripts/build.sh` from the real store.
+- `docs/failures.html` was rendered from a private clone of the store built before the latest main commits; `index.html`, `avoid-worst-days.html` and `macro-defense-rotation.html` were edited surgically (link and card removal only) because a fresh render also changed unrelated figures (dataset counts and build info).
+
 ## 2026-12-25 (scripts/verify.sh runs its R program from a file and prints the message of every failing test, Fixes #1252)
 
 ### Completed
