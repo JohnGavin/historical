@@ -80,7 +80,9 @@ hx_test_study <- function(from = "2025-02-01", to = "2025-12-31", lookbacks = c(
     version = HX_TEST_SHA, primary = primary, benchmark = "equal_weight_reset",
     metric = "net Sharpe difference", expected_effect = 0.3,
     decision_rule = "test rule", half_spread_bps = list(crypto = 2), fee_tier = 0,
-    assumptions = c("a", "b")
+    assumptions = c("a", "b"),
+    # hx_read_study() copies the rule file's values into a liquid_crypto study
+    market_rule = hx_rule_canonical(hx_test_rule())
   )
 }
 
