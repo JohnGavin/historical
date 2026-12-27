@@ -241,6 +241,14 @@ test_that("C9: a coin whose bars end mid-month completes the run with one exit, 
   rep <- hx_report(st, tr, run, pan, code_version = HX_TEST_SHA)
   expect_equal(rep$facts$n_exits, nrow(tr))        # one per trial
   expect_equal(rep$facts$n_unfilled, nrow(tr))
+  # the primary trial's own counts come from that trial's run, not from the sums over all trials
+  p <- run$strategy[[hx_primary_id(st, tr)]]
+  expect_equal(rep$facts$primary_exits, nrow(p$exits)); expect_equal(rep$facts$primary_exits, 1L)
+  expect_equal(rep$facts$primary_unfilled, sum(p$daily$n_unfilled))
+  expect_equal(rep$facts$primary_unfilled, 1)
+  expect_equal(rep$facts$primary_skipped, sum(p$daily$n_skipped))
+  expect_lt(rep$facts$primary_exits, rep$facts$n_exits)
+  expect_lt(rep$facts$primary_unfilled, rep$facts$n_unfilled)
 })
 
 test_that("C9: a dataset whose bars all end before the window does fails the preflight, naming both dates", {
@@ -256,6 +264,9 @@ test_that("C9: a dataset whose bars all end before the window does fails the pre
   expect_match(txt, "2025-06-15", fixed = TRUE)
   expect_match(txt, "2025-12-31", fixed = TRUE)
   expect_match(txt, "FAILED", fixed = TRUE)
+  # when this is the only failure the closing line says so, not only "abort or faulty data"
+  expect_true(pf$n_cells == 0L && nrow(pf$faults) == 0L && length(pf$cost_problems) == 0L)
+  expect_match(txt, "cover days the data does not reach", fixed = TRUE)
   # one market stopping while another reaches the end of the window stays allowed
   ok <- hx_preflight(st, tr, hx_build_panel(delist_tables(), st, hx_test_rule()))
   expect_true(ok$ok); expect_false(ok$stops_early)

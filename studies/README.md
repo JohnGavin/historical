@@ -34,8 +34,8 @@ logs the admission row, one sealed hypothesis row and one implementation row per
 log back, and only then runs the engine. It then writes `studies/results/<name>/` and the results
 and status rows. A study already logged is not logged again: a rerun compares with the logged
 results first. It compares, per trial, the number of days, the HAC Sharpe, the annual growth rate
-(cagr), the largest fall (max drawdown), the yearly turnover, and the paired Sharpe difference
-with its interval. When any of them differs (or a trial is missing, or a value is NA against a
+(cagr), the largest fall (max drawdown), the yearly turnover, the net Sharpe, and the paired
+Sharpe difference with its interval, sign-flip p value and number of pairs. When any of them differs (or a trial is missing, or a value is NA against a
 number) it leaves the existing report alone and exits 1.
 
 A market whose bars end is cash in both arms after its last bar; the report counts the forced

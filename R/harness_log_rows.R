@@ -208,8 +208,8 @@ hx_status_row <- function(study, study_hash, hyp_uuid, status, reason) {
 #'
 #' Every trial lands in exactly one of match, differ or missing. A trial matches when the
 #' number of days, the HAC Sharpe, the annual growth rate (`cagr`), the largest fall
-#' (`max_dd`), the yearly turnover, and the paired Sharpe difference with its interval are
-#' equal within `tol`; NA equals NA, and NA against a number is a difference (a value that
+#' (`max_dd`), the yearly turnover, the net Sharpe, and the paired Sharpe difference with its
+#' interval, sign-flip p value and number of pairs are equal within `tol`; NA equals NA, and NA against a number is a difference (a value that
 #' turned into NA, or came back from NA, is not "the same"). A logged trial the fresh run
 #' does not have is counted as `n_extra`.
 #' @param metrics As for [hx_results_rows()] (the report's `log_metrics`).
@@ -230,7 +230,8 @@ hx_compare_logged <- function(study_hash, metrics, base_dir = NULL, tol = 1e-9) 
   for (f in intersect(c("cagr", "max_dd", "turnover_annual"), names(metrics))) {
     same <- same & eq(r[[f]][k], metrics[[f]])
   }
-  for (f in intersect(c("paired_diff", "paired_ci_lo", "paired_ci_hi"), names(metrics))) {
+  for (f in intersect(c("sharpe_net", "paired_diff", "paired_ci_lo", "paired_ci_hi",
+                        "paired_p_signflip", "paired_n"), names(metrics))) {
     logged <- as.numeric(.hx_json_field(r$extra_json, f))[k]
     same <- same & eq(logged, metrics[[f]])
   }

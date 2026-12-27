@@ -197,6 +197,24 @@ test_that("a missing close or volume in the selection window is named, not mista
   new <- bad
   new <- new[!(new$coin == "G" & new$date < as.Date("2025-05-01")), ]
   expect_equal(nrow(attr(hx_markets_asof(new, tabs$markets, d0, hx_test_rule()), "faults")), 0L)
+  # a crypto coin that could not reach the top crypto_top_n is not named, one that could is
+  rule <- hx_test_rule(); rule$crypto_top_n <- 3
+  top3 <- hx_markets_asof(tabs$daily, tabs$markets, d0, rule)
+  expect_equal(nrow(top3), 3L)
+  all_ranked <- hx_markets_asof(tabs$daily, tabs$markets, d0, modifyList(rule, list(crypto_top_n = 99)))
+  low <- all_ranked$coin[nrow(all_ranked)]
+  expect_false(low %in% top3$coin)
+  lowbad <- tabs$daily
+  lowbad$volume_base[lowbad$coin == low & lowbad$date == as.Date("2025-05-10")] <- NA
+  expect_equal(nrow(attr(hx_markets_asof(lowbad, tabs$markets, d0, rule), "faults")), 0L)
+  # the same fault with room in the top N is named
+  expect_equal(attr(hx_markets_asof(lowbad, tabs$markets, d0, modifyList(rule, list(crypto_top_n = 99))),
+                    "faults")$coin, low)
+  # and the top-ranked coin, with the rule at 3, is still named
+  hibad <- tabs$daily
+  hi <- top3$coin[1]
+  hibad$volume_base[hibad$coin == hi & hibad$date == as.Date("2025-05-10")] <- NA
+  expect_equal(attr(hx_markets_asof(hibad, tabs$markets, d0, rule), "faults")$coin, hi)
   # the panel and the preflight carry the fault
   st <- hx_test_study(); tr <- hx_expand(st)
   pan <- hx_build_panel(list(daily = bad, funding = tabs$funding, markets = tabs$markets,

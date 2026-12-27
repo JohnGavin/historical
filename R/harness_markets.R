@@ -60,10 +60,14 @@ hx_read_rule <- function(path = hx_rule_path()) {
 #' @param cut The data cut; asking about bars after it aborts.
 #' @return Tibble: coin, asset_class, median_traded_usd, n_bars_window, n_bars_history,
 #'   rank_in_class (rank among eligible of its class). Attribute `faults`: a tibble (coin,
-#'   date, field) of window bars with a missing close or volume for a coin that would pass
-#'   the liquidity floor without them. Such a coin is left out (its median is unknown), so
-#'   the fault is named instead of looking like an illiquid market; a coin that is below
-#'   the floor anyway is not named.
+#'   date, field) of window bars with a missing close or volume for a coin that would
+#'   otherwise be eligible: it passes the liquidity floor without them, has a bar on every
+#'   day of the window and at least `min_bars` bars before `date`, and, for crypto, could
+#'   reach the top `crypto_top_n` (ranked at the most favourable value its missing bars
+#'   could give, against the coins with no missing bar; this errs towards naming a coin, never
+#'   towards hiding one). Such a coin is left out (its median is unknown), so the fault is
+#'   named instead of looking like an illiquid market. A coin below the floor anyway, with
+#'   too few bars, or that could not be in the top N is not named.
 #' @noRd
 hx_markets_asof <- function(daily, markets, date, rule = hx_read_rule(),
                             cut = hx_cut_date()) {
@@ -109,11 +113,29 @@ hx_markets_asof <- function(daily, markets, date, rule = hx_read_rule(),
   out$n_bars_history <- as.integer(hist[out$coin])
   med_narm <- vapply(by_coin, stats::median, numeric(1), na.rm = TRUE, USE.NAMES = FALSE)
   bad_bar <- is.na(win$close) | is.na(win$volume_base)
+  cls <- markets$asset_class[match(out$coin, markets$coin)]
+  out$asset_class <- ifelse(is.na(cls), "unclassified", cls)
+  has_na <- vapply(by_coin, anyNA, logical(1), USE.NAMES = FALSE)
   # only a coin that would otherwise be eligible (enough bars in the window and in its history)
-  faulty <- names(by_coin)[!is.na(med_narm) & med_narm >= rule$min_median_traded_usd &
-                             out$n_bars_window >= rule$window_days &
-                             out$n_bars_history >= rule$min_bars &
-                             vapply(by_coin, anyNA, logical(1), USE.NAMES = FALSE)]
+  faulty_ok <- !is.na(med_narm) & med_narm >= rule$min_median_traded_usd &
+    out$n_bars_window >= rule$window_days & out$n_bars_history >= rule$min_bars & has_na
+  # a crypto coin is also named only if it could reach the top crypto_top_n. Most favourable
+  # value its missing bars could give: each missing traded value counted as infinite, so the
+  # coin is ranked as high as it could possibly be. Rivals are the coins with no missing bar
+  # (a coin with one has no median and is not selected), counted only when strictly higher;
+  # other faulty coins are ignored, which can only rank it higher. So no coin that could be
+  # in the top N is hidden; the cost is that some that finally would not be are still named.
+  best_med <- vapply(by_coin, function(x) {
+    x[is.na(x)] <- Inf
+    stats::median(x)
+  }, numeric(1), USE.NAMES = FALSE)
+  rival <- out$asset_class == "crypto" & !has_na & !is.na(out$median_traded_usd) &
+    out$median_traded_usd >= rule$min_median_traded_usd &
+    out$n_bars_window >= rule$window_days & out$n_bars_history >= rule$min_bars
+  n_above <- vapply(best_med, function(u) sum(out$median_traded_usd[rival] > u),
+                    numeric(1), USE.NAMES = FALSE)
+  could_rank <- out$asset_class != "crypto" | n_above < rule$crypto_top_n
+  faulty <- names(by_coin)[faulty_ok & could_rank]
   faults <- no_faults
   if (any(bad_bar & win$coin %in% faulty)) {
     sel <- bad_bar & win$coin %in% faulty
@@ -121,9 +143,7 @@ hx_markets_asof <- function(daily, markets, date, rule = hx_read_rule(),
                              field = ifelse(is.na(win$close[sel]), "close", "volume_base"))
     faults <- faults[order(faults$coin, faults$date), , drop = FALSE]
   }
-  cls <- markets$asset_class[match(out$coin, markets$coin)]
-  out$asset_class <- ifelse(is.na(cls), "unclassified", cls)
-  keep <- out$n_bars_window >= rule$window_days & !is.na(out$median_traded_usd) &
+  keep <-out$n_bars_window >= rule$window_days & !is.na(out$median_traded_usd) &
     out$median_traded_usd >= rule$min_median_traded_usd &
     out$n_bars_history >= rule$min_bars
   out <- out[keep, , drop = FALSE]

@@ -487,7 +487,9 @@ hx_preflight_lines <- function(pf, n_first = 6L) {
              nrow(pf$faults), ". First: ", paste(utils::head(paste0(
                pf$faults$coin, " ", format(pf$faults$date), " (", pf$faults$field, ")"), n_first),
                collapse = "; "))),
-    paste0("preflight: ", if (pf$ok) "OK" else "FAILED; the run would abort or choose its markets on faulty data")
+    paste0("preflight: ", if (pf$ok) "OK" else paste0(
+      "FAILED; the run would abort, choose its markets on faulty data, ",
+      "or cover days the data does not reach"))
   )
 }
 

@@ -177,7 +177,10 @@ test_that("C13: the comparison counts every trial once; NA against a number, a m
   c5 <- hx_compare_logged(x$hash, m[2:3, ], x$dir)
   expect_equal(c5$n_extra, nrow(m) - 2L); expect_false(c5$ok)
   # the paired difference and its interval are compared, not only the HAC Sharpe
-  for (f in c("paired_diff", "paired_ci_lo", "paired_ci_hi")) {
+  # (also the net Sharpe, the sign-flip p value and the number of pairs)
+  for (f in c("paired_diff", "paired_ci_lo", "paired_ci_hi", "sharpe_net", "paired_p_signflip",
+              "paired_n")) {
+    expect_true(f %in% names(m), info = f)
     m3 <- m; m3[[f]][1] <- m3[[f]][1] + 0.01
     expect_equal(hx_compare_logged(x$hash, m3, x$dir)$n_differ, 1L, info = f)
   }
