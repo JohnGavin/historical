@@ -8,7 +8,8 @@
 #' @return Tibble with 59 columns. Key columns:
 #'   - `iso`: 3-letter country code (AUS, BEL, ..., USA)
 #'   - `year`: 1870-2020
-#'   - `eq_tr`: Equity total return index
+#'   - `eq_tr`: Equity total return for the year (price plus dividends), stored
+#'     as a fraction: 0.06 means 6%
 #'   - `bond_tr`: Government bond total return
 #'   - `housing_tr`: Housing total return (unique to JST)
 #'   - `bill_rate`: Short-term bill rate

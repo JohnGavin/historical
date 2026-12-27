@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-26 (the 150-year trend backtest used returns 100 times too small; corrected, Fixes #1268)
+
+### Completed
+- `R/plan_jst_trend.R`: the seven `jt_*` targets divided `eq_tr` and `bill_rate` by 100, but the JST data holds fractions (0.06 = 6%). Every return was 100 times too small. All 16 divisions are gone. The new `jst_check_units()` (in `R/plan_jst.R`) stops the build with a `cli` error when the median absolute `eq_tr` or `bill_rate` is above 1 (real data: about 0.12 and 0.04) or when there are no values to check; `jst_premium_years()` (the Evidence page) calls it too.
+- One helper, `jst_trend_years()`, now holds the index, moving average, lag and signal for `jt_data` and `jt_sensitivity` (two copies before). A gap of missing years starts a new run, so no signal is carried across a gap (before, a 1943 signal was used in 1950 for Germany). The 50-year (`jt_data`) and 30-year (`jt_sensitivity`) minimums still apply per country, not per run.
+- Pooled result, 12-year look-back, full period (Sharpe = return per unit of risk): buy and hold 0.315, trend 0.281 (was 0.417 and 0.402); trend beats buy and hold in 1 of 16 countries (Spain; was 2). Growth 10.35% a year against 9.57%; from 1950, 0.386 against 0.344. 1,916 country-years, 138 pooled years. Without Germany 1922: 0.399 against 0.363. Costs are 0, which favours trend.
+- `jt_pooled` gains two rows with the period `Full, without Germany 1922` (label worked out from the data). `jt_caption` no longer says "passed" whatever the numbers are: it states the counts, both pooled Sharpe ratios and a computed clause ("trend is below buy and hold"), selects rows by exact strategy and period, and takes the span and country count from the data (was "200-Year", "17 economies").
+- Docs: both `hd_return_basis()` citation strings no longer quote `/ 100`; `hd_jst()` describes `eq_tr` as a yearly total return stored as a fraction. `docs/api-historicaldata.md` regenerated; `historicaldata` 0.7.0 to 0.7.1.
+- Tests: new `test-jst-trend-units-1268.R` (units, guard, gap, per-country minimum, caption, Germany rows; red on the old code first). `test-research-basis-937c.R` toy data moved to fractions.
+
+### Known Limitations
+- No page and no leaderboard row reads the `jt_*` targets; the restated result is in the pull request.
+- The Evidence targets (`jst_*`) are unchanged: identical values before and after.
+
 ## 2026-12-26 (the Evidence page shows percentages as percentages and is simpler; Germany is shown with and without 1922-23, Refs #792)
 
 ### Completed

@@ -124,9 +124,9 @@ hd_return_basis <- function() {
     "Research: ETF/cash overlay", "total",
     "R/plan_european_overlay.R:253 exposure * eu_ret + (1 - exposure) * rf_use - trade_cost (the CISS overlay: eur_ciss_net_returns() in the same file); R/plan_risk_state.R:209-210 exposure * spy_ret + (1 - exposure) * rf_daily - cost; R/plan_vix_macro_overlay.R:72 ifelse(in_market, ret, 0) (cash leg earns 0, not rf, so the full rf is still the benchmark)",
     "Research: JST equity total return", "total",
-    "R/plan_jst_trend.R:68 eq_idx = cumprod(1 + eq_tr / 100); eq_tr is the JST equity total return (dividends included)",
+    "R/plan_jst_trend.R:48 jst_trend_years(): eq_idx = cumprod(1 + eq_tr); eq_tr is the JST equity total return (dividends included), a fraction (0.06 = 6%)",
     "Research: JST equity/bills trend", "total",
-    "R/plan_jst_trend.R:83 tf_ret = if_else(trend_sig == 1, eq_tr / 100, bill_rate / 100) (equity or the bill rate)",
+    "R/plan_jst_trend.R:55 jst_trend_years(): tf_ret = if_else(trend_sig == 1, eq_tr, bill_rate) (equity or the bill rate; both fractions)",
     "Research: asset panel (adjusted-close returns)", "total",
     "R/plan_returns.R:61-76 monthly simple return on hd_ohlcv adjusted_close; R/plan_cov_diagnostic.R:75-82 same convention for the wide panel (no rf subtracted)",
     # --- #937 phase 2 group A (stock / portfolio / regime / risk-state sites) ---
