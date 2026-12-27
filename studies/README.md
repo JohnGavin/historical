@@ -12,14 +12,19 @@ counterparty and a kill criterion that is not about returns. Put every assumed n
 
 ## Dry run (reads data, writes nothing, prints no returns)
     nix develop . --command Rscript scripts/run_study.R studies/<name>.yaml --dry-run
-It prints the trial list, the markets eligible at each month start, data completeness and the
-preflight. The preflight looks, from the data alone, for every way the run could abort: a
-(market, date) cell that would be held or filled, for any horizon and delay of the study, with no
-close or no funding row (a coin that left the eligible set at a month start is still held until the
-next rebalance plus the delay); a signal with no close; fewer eligible markets than slots; a fee
-tier or half-spread class the study cannot cost; market-selection bars with a missing close or
-volume; and anything that would stop the log rows from being written. It exits 1 when it finds
-any, and a real run then logs nothing.
+It prints the trial count, the first three trial ids (shortened) and the primary trial's id, not
+the settings of each trial; then the markets eligible at each month start, data completeness and
+the preflight. The preflight looks, from the data alone, for the ways the run could abort on
+missing data, costs or logging: a (market, date) cell that would be held or filled, for any horizon
+and delay of the study, with no close or no funding row (a coin that left the eligible set at a
+month start is still held until the next rebalance plus the delay); a signal with no close; fewer
+eligible markets than slots; a fee tier or half-spread class the study cannot cost;
+market-selection bars with a missing close or volume; a dataset whose latest bar, in every market,
+is before the end of the study window (it names both dates; one market stopping while another
+reaches the end is allowed); and anything that would stop the log rows from being written. It
+exits 1 when it finds any, and a real run then logs nothing. It cannot see a wipe-out of the
+account (the engine stops when equity reaches zero), which depends on returns, so that can still
+stop a logged run.
 
 ## Run
     nix develop . --command Rscript scripts/run_study.R studies/<name>.yaml
@@ -28,8 +33,10 @@ results rows and shown in `report.md`, and is in no trial id or hash). It runs t
 logs the admission row, one sealed hypothesis row and one implementation row per trial, reads the
 log back, and only then runs the engine. It then writes `studies/results/<name>/` and the results
 and status rows. A study already logged is not logged again: a rerun compares with the logged
-results first, and when anything differs (or is missing, or is NA against a number) it leaves the
-existing report alone and exits 1.
+results first. It compares, per trial, the number of days, the HAC Sharpe, the annual growth rate
+(cagr), the largest fall (max drawdown), the yearly turnover, and the paired Sharpe difference
+with its interval. When any of them differs (or a trial is missing, or a value is NA against a
+number) it leaves the existing report alone and exits 1.
 
 A market whose bars end is cash in both arms after its last bar; the report counts the forced
 exits and the weights that could not be filled because the market had stopped trading. A gap in
