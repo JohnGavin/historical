@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-27 (research harness, part 1: daily bars, every trial logged first; Refs [#1270](https://github.com/JohnGavin/historical/issues/1270))
+
+### Completed
+- New files `R/harness_markets.R`, `R/harness_prices.R`, `R/harness_study.R`, `R/harness_engine.R`, `R/harness_log_rows.R`, `R/harness_report.R`, `scripts/harness_log_write.R`, `scripts/run_study.R`, `data/harness/market_rule.csv`, `studies/trend_crypto5.yaml`, `studies/README.md`. A study is one YAML file; its trials are the cross product of its grids, each with a fixed id; the study is logged (admission row, one sealed hypothesis row, one implementation row per trial) and read back BEFORE the engine runs.
+- No harness read of a bar, funding row or volume dated after the end of the Holdout partition (2026-04-30); the cut is applied inside the read, also for choosing which markets are liquid. A market is judged only from bars before the date asked about (no survivor bias).
+- The engine fills a weight decided at the close of bar t at the close of t + delay (delay 0 aborts), uses simple returns, lets weights drift, charges fee plus half spread on each change, charges funding (positive rate: longs pay), skips trades under the venue minimum, and aborts when a held market has no return or funding.
+- `R/plan_partitions.R` and `R/plan_inference_params.R`: the values moved into plain functions `bt_partition_dates()` and `inference_params_list()`; the targets return them unchanged (checked with `identical()` against the old expressions).
+- Tests: `test-harness-core.R`, `test-harness-engine.R`, `test-harness-log.R`, `test-harness-run-study.R` (synthetic data only). Each of the checks C1 to C7 of the plan was seen to fail once on purpose.
+
+### Known Limitations
+- The first study (`trend_crypto5`) has NOT been run: only its dry run, which prints counts and no returns. Its result will be a separate step.
+- Crypto markets only, daily bars only; 4-hour and shorter bars, joined fund histories and promotion to a leaderboard are not built.
+- The half spread (2 basis points), the block length (20 days), the account size (10000) and the expected effect (0.3 a year) are stated assumptions in the study file, not estimates.
+
 ## 2026-12-26 (the 150-year trend backtest used returns 100 times too small; corrected, Fixes #1268)
 
 ### Completed
