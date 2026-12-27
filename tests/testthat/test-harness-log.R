@@ -181,6 +181,11 @@ test_that("C13: the comparison counts every trial once; NA against a number, a m
     m3 <- m; m3[[f]][1] <- m3[[f]][1] + 0.01
     expect_equal(hx_compare_logged(x$hash, m3, x$dir)$n_differ, 1L, info = f)
   }
+  # the other logged numbers are compared too, so a rewritten report cannot disagree with the log
+  for (f in c("cagr", "max_dd", "turnover_annual")) {
+    m4 <- m; m4[[f]][1] <- m4[[f]][1] + 0.01
+    expect_equal(hx_compare_logged(x$hash, m4, x$dir)$n_differ, 1L, info = f)
+  }
   # nothing logged: not ok (and not "0 differ" by accident)
   none <- hx_compare_logged(x$hash, m, withr::local_tempdir())
   expect_false(none$ok); expect_equal(none$n_logged, 0L)

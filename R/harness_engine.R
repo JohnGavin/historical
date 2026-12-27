@@ -445,10 +445,16 @@ hx_preflight <- function(study, trials, panel) {
                        last = as.Date(rownames(close))[ifelse(lb[gone] == 0L, NA_integer_, lb[gone])],
                        stringsAsFactors = FALSE)
   faults <- panel$faults
+  # the data must reach the end of the window in at least one market, else the days after the
+  # last bar would be logged as cash
+  lbar <- hx_last_bar(panel$close)
+  data_end <- if (any(lbar > 0L)) max(panel$dates[lbar[lbar > 0L]]) else as.Date(NA)
+  stops_early <- is.na(data_end) || data_end < study$to
   ok <- n_cells == 0L && length(months_short) == 0L && length(cost_problems) == 0L &&
-    nrow(faults) == 0L
+    nrow(faults) == 0L && !stops_early
   list(ok = ok, cells = cells, n_cells = n_cells, months_short = months_short,
-       cost_problems = cost_problems, faults = faults, ending = ending)
+       cost_problems = cost_problems, faults = faults, ending = ending,
+       data_end = data_end, stops_early = stops_early, window_end = as.Date(study$to))
 }
 
 #' The preflight as lines of text (counts and cell names; no return)
@@ -466,6 +472,10 @@ hx_preflight_lines <- function(pf, n_first = 6L) {
     paste0("  markets whose bars end before the window does: ",
            if (nrow(pf$ending) == 0L) "none" else
              paste(paste0(pf$ending$market, " (last bar ", format(pf$ending$last), ")"), collapse = ", ")),
+    if (isTRUE(pf$stops_early)) paste0(
+      "  the data stops too early: the latest bar in any market is ",
+      if (is.na(pf$data_end)) "none" else format(pf$data_end),
+      ", before the end of the window, ", format(pf$window_end)),
     paste0("  held or filled (market, date) cells with a missing close or funding row, over every ",
            "horizon and delay of the study: ", pf$n_cells, ".", first),
     paste0("  month starts with fewer eligible markets than slots: ",

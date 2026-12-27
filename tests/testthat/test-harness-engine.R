@@ -243,6 +243,24 @@ test_that("C9: a coin whose bars end mid-month completes the run with one exit, 
   expect_equal(rep$facts$n_unfilled, nrow(tr))
 })
 
+test_that("C9: a dataset whose bars all end before the window does fails the preflight, naming both dates", {
+  st <- delist_study(); tr <- hx_expand(st)
+  tabs <- delist_tables()
+  tabs$daily <- tabs$daily[tabs$daily$date <= as.Date("2025-06-15"), ]
+  pan <- hx_build_panel(tabs, st, hx_test_rule())
+  pf <- hx_preflight(st, tr, pan)
+  expect_false(pf$ok)
+  expect_true(pf$stops_early)
+  expect_equal(pf$data_end, as.Date("2025-06-15"))
+  txt <- paste(hx_preflight_lines(pf), collapse = "\n")
+  expect_match(txt, "2025-06-15", fixed = TRUE)
+  expect_match(txt, "2025-12-31", fixed = TRUE)
+  expect_match(txt, "FAILED", fixed = TRUE)
+  # one market stopping while another reaches the end of the window stays allowed
+  ok <- hx_preflight(st, tr, hx_build_panel(delist_tables(), st, hx_test_rule()))
+  expect_true(ok$ok); expect_false(ok$stops_early)
+})
+
 test_that("C9: decisions up to a date do not change when the bars after it are removed", {
   st <- delist_study()
   full <- hx_build_panel(delist_tables("2025-06-15"), st, hx_test_rule())

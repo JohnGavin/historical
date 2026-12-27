@@ -129,13 +129,17 @@ test_that("C17: an explicit market list of another length than the rule's top-n 
   expect_equal(nrow(hd_rlog_query("results", base_dir = log)), 16L)
 })
 
+# The runner is a separate Rscript, so cli picks its bullet from the machine's locale (a
+# cross mark in UTF-8, "x" otherwise); the snapshot uses "x" in every locale.
+ascii_bullet <- function(x) gsub("\u2716", "x", x, fixed = TRUE)
+
 test_that("the main aborts of the runner read well", {
   fx <- fixture(); log <- withr::local_tempdir()
   r <- run_it(c(fx$yaml, "--source-dir", fx$dir))
-  expect_snapshot(cat(grep("run_study:", r$out, value = TRUE), sep = "\n"))
+  expect_snapshot(cat(grep("run_study:", r$out, value = TRUE), sep = "\n"), transform = ascii_bullet)
   y <- yaml::read_yaml(fx$yaml); y$delay <- list(1.5); yaml::write_yaml(y, fx$yaml)
   r2 <- run_it(c(fx$yaml, "--dry-run", "--log-dir", log, "--source-dir", fx$dir))
-  expect_snapshot(cat(grep("run_study:", r2$out, value = TRUE), sep = "\n"))
+  expect_snapshot(cat(grep("run_study:", r2$out, value = TRUE), sep = "\n"), transform = ascii_bullet)
   r3 <- run_it(character())
-  expect_snapshot(cat(grep("run_study:", r3$out, value = TRUE), sep = "\n"))
+  expect_snapshot(cat(grep("run_study:", r3$out, value = TRUE), sep = "\n"), transform = ascii_bullet)
 })
