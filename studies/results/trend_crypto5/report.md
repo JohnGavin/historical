@@ -2,7 +2,7 @@
 
 Claim: Holding a coin when its trailing L-day return is above zero and staying in cash otherwise, over the five most traded crypto coins as known at each month start, earns a higher net Sharpe ratio than holding the same coins equally and resetting to equal weights on the same schedule.
 
-Window 2024-02-01 to 2026-04-30 (820 days); 72 trials; dataset version `c5a914697292baca0b2cee076e11ec8e58927b91`; code version `b4add912e940fa92daca8d1928b4c5c3d0d364d9`.
+Window 2024-02-01 to 2026-04-30 (820 days); 72 trials; dataset version `c5a914697292baca0b2cee076e11ec8e58927b91`; code version `e506c3a881c95324d1f5f059fdf86dc2f72b38e1`.
 Testing rows: none. The whole window lies in the Holdout partition (observed, not sealed).
 
 ## Decision (primary trial only)
@@ -20,7 +20,7 @@ Reason: paired net Sharpe difference 0.179, 90% interval [-0.607, 0.830]; platea
 
 Net return and max drawdown are for the whole window; volatility, Sharpe and turnover are annual. HAC Sharpe is the Sharpe ratio adjusted for day-to-day correlation in the returns (HAC: heteroskedasticity and autocorrelation consistent).
 
-Paired Sharpe difference: 0.179, interval [-0.607, 0.830], sign-flip p 0.971.
+Paired Sharpe difference: 0.179, interval [-0.607, 0.830]. Separate test, of the average daily return and not of the Sharpe ratio: sign-flip p 0.971 for the mean daily return of the strategy minus that of the benchmark.
 
 ## Beside the decision (not in the rule)
 
