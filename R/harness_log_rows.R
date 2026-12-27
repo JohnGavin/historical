@@ -33,11 +33,15 @@ hx_admission_args <- function(study, trials, base_dir = NULL) {
   )
 }
 
-# One-line text of what a study covers, hashed with the seal.
+# One-line text of what a study covers, hashed with the seal. For "liquid_crypto" it holds
+# the values of the market rule, so the seal covers which coins that means.
 .hx_sample_spec <- function(study, study_hash) {
+  .hx_need_rule(study)
   paste0(
     "window ", format(study$from), " to ", format(study$to), "; markets ",
-    paste(study$markets, collapse = ","), "; bar ", study$bar, "; dataset version ",
+    paste(study$markets, collapse = ","),
+    if (!is.null(study$market_rule)) paste0("; market rule ", hx_canonical_json(study$market_rule)),
+    "; bar ", study$bar, "; dataset version ",
     study$version, "; study_hash ", study_hash, "; decision rule: ", study$decision_rule
   )
 }
@@ -66,8 +70,13 @@ hx_hypothesis_row <- function(study, study_hash, trials) {
 }
 
 #' One implementation row per trial
+#'
+#' The code version (the commit) goes in `extra_json` only: it is not in `params_json`, so it
+#' is not part of a trial id or the study hash.
+#' @param code_version 40-character commit hash, from [hx_code_version()].
 #' @noRd
-hx_impl_rows <- function(study, trials, hyp_uuid) {
+hx_impl_rows <- function(study, trials, hyp_uuid, code_version) {
+  .hx_check_code_version(code_version)
   tibble::tibble(
     uuid = vapply(seq_len(nrow(trials)), function(i) hd_rlog_uuid(), character(1)),
     parent_uuid = hyp_uuid,
@@ -77,7 +86,7 @@ hx_impl_rows <- function(study, trials, hyp_uuid) {
       hx_canonical_json(c(trials$settings[[i]], list(trial_id = trials$trial_id[i],
                                                        dataset_version = study$version)))
     }, character(1)),
-    extra_json = NA_character_
+    extra_json = hx_canonical_json(list(code_version = code_version))
   )
 }
 
@@ -149,8 +158,10 @@ hx_assert_logged <- function(study, trials, base_dir = NULL) {
 #'   turnover_annual, and any further columns (stored in extra_json).
 #' @param impl_uuid Named character: implementation uuid by trial id.
 #' @param run_date Date of the run.
+#' @param code_version 40-character commit hash the run was made at (kept in `extra_json`).
 #' @noRd
-hx_results_rows <- function(study, study_hash, metrics, impl_uuid, run_date) {
+hx_results_rows <- function(study, study_hash, metrics, impl_uuid, run_date, code_version) {
+  .hx_check_code_version(code_version)
   extra_cols <- setdiff(names(metrics), c("trial_id", "partition", "n_obs", "cagr",
                                           "sharpe_hac", "max_dd", "turnover_annual"))
   tibble::tibble(
@@ -162,7 +173,8 @@ hx_results_rows <- function(study, study_hash, metrics, impl_uuid, run_date) {
     turnover_annual = metrics$turnover_annual, n_obs = as.integer(metrics$n_obs),
     results_db_run_date = as.Date(run_date),
     extra_json = vapply(seq_len(nrow(metrics)), function(i) {
-      hx_canonical_json(c(list(trial_id = metrics$trial_id[i], study_hash = study_hash),
+      hx_canonical_json(c(list(trial_id = metrics$trial_id[i], study_hash = study_hash,
+                               code_version = code_version),
                           as.list(metrics[i, extra_cols, drop = FALSE])))
     }, character(1))
   )
@@ -193,8 +205,15 @@ hx_status_row <- function(study, study_hash, hyp_uuid, status, reason) {
 }
 
 #' Compare a fresh run with the results already in the log
-#' @param metrics As for [hx_results_rows()].
-#' @return List: n_logged, n_match, n_differ, n_missing.
+#'
+#' Every trial lands in exactly one of match, differ or missing. A trial matches when the
+#' number of days, the HAC Sharpe, and the paired Sharpe difference with its interval are
+#' equal within `tol`; NA equals NA, and NA against a number is a difference (a value that
+#' turned into NA, or came back from NA, is not "the same"). A logged trial the fresh run
+#' does not have is counted as `n_extra`.
+#' @param metrics As for [hx_results_rows()] (the report's `log_metrics`).
+#' @return List: n_logged, n_match, n_differ, n_missing, n_extra, ok (TRUE only when something
+#'   is logged and every trial matches and none is missing or extra).
 #' @noRd
 hx_compare_logged <- function(study_hash, metrics, base_dir = NULL, tol = 1e-9) {
   r <- .hx_log_rows("results", base_dir)
@@ -202,8 +221,20 @@ hx_compare_logged <- function(study_hash, metrics, base_dir = NULL, tol = 1e-9) 
   r <- r[!is.na(hash) & hash == study_hash, , drop = FALSE]
   id <- .hx_json_field(r$extra_json, "trial_id")
   k <- match(metrics$trial_id, id)
-  same <- !is.na(k) & abs(r$sharpe_hac[k] - metrics$sharpe_hac) <= tol &
-    r$n_obs[k] == metrics$n_obs
-  list(n_logged = nrow(r), n_match = sum(same, na.rm = TRUE),
-       n_differ = sum(!is.na(k) & !same, na.rm = TRUE), n_missing = sum(is.na(k)))
+  eq <- function(a, b) {
+    a <- as.numeric(a); b <- as.numeric(b)
+    (is.na(a) & is.na(b)) | (!is.na(a) & !is.na(b) & abs(a - b) <= tol * pmax(1, abs(a)))
+  }
+  same <- !is.na(k) & eq(r$sharpe_hac[k], metrics$sharpe_hac) & eq(r$n_obs[k], metrics$n_obs)
+  for (f in intersect(c("paired_diff", "paired_ci_lo", "paired_ci_hi"), names(metrics))) {
+    logged <- as.numeric(.hx_json_field(r$extra_json, f))[k]
+    same <- same & eq(logged, metrics[[f]])
+  }
+  same <- same %in% TRUE
+  n_extra <- sum(!id %in% metrics$trial_id)
+  n_match <- sum(same); n_differ <- sum(!is.na(k) & !same); n_missing <- sum(is.na(k))
+  list(n_logged = nrow(r), n_match = n_match, n_differ = n_differ, n_missing = n_missing,
+       n_extra = n_extra,
+       ok = nrow(r) > 0L && n_match == nrow(metrics) && n_differ == 0L && n_missing == 0L &&
+         n_extra == 0L)
 }

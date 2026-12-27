@@ -97,7 +97,7 @@ hx_read_tables <- function(version, source = hx_source_hf, cut = hx_cut_date()) 
 #' Daily bars of one market
 #'
 #' Checks that abort: a duplicate or unsorted date, a missing or non-positive close, a
-#' missing high or low, a high below the low. A gap in the dates is returned in the
+#' missing high or low, a high below the low, two funding rows for one date. A gap in the dates is returned in the
 #' `gaps` attribute and counted, never filled. A day with no funding row has funding NA
 #' and is named in `missing_funding`; a day with fewer than 24 hourly rows is named in
 #' `partial_funding` (its sum is kept). Funding is never filled with zero.
@@ -157,6 +157,13 @@ hx_prices <- function(market, bar = "1d", from, to, version, tables = NULL,
     cli::cli_abort(c("x" = "{.val {market}} has a missing high or low, or a high below its low."))
   }
   f <- tables$funding[tables$funding$coin == market, , drop = FALSE]
+  f_in <- f$date[f$date >= from & f$date <= to]
+  if (anyDuplicated(f_in) > 0L) {
+    cli::cli_abort(c(
+      "x" = "{.val {market}} has two funding rows for {.val {format(f_in[anyDuplicated(f_in)])}}.",
+      "i" = "Which one is right is not known, so none is taken."
+    ))
+  }
   fi <- match(d$date, f$date)
   funding <- f$funding_sum[fi]
   n_hours <- if ("n_hours" %in% names(f)) f$n_hours[fi] else rep(NA_integer_, nrow(d))

@@ -59,7 +59,11 @@ hx_read_rule <- function(path = hx_rule_path()) {
 #' @param rule From [hx_read_rule()].
 #' @param cut The data cut; asking about bars after it aborts.
 #' @return Tibble: coin, asset_class, median_traded_usd, n_bars_window, n_bars_history,
-#'   rank_in_class (rank among eligible of its class).
+#'   rank_in_class (rank among eligible of its class). Attribute `faults`: a tibble (coin,
+#'   date, field) of window bars with a missing close or volume for a coin that would pass
+#'   the liquidity floor without them. Such a coin is left out (its median is unknown), so
+#'   the fault is named instead of looking like an illiquid market; a coin that is below
+#'   the floor anyway is not named.
 #' @noRd
 hx_markets_asof <- function(daily, markets, date, rule = hx_read_rule(),
                             cut = hx_cut_date()) {
@@ -87,18 +91,33 @@ hx_markets_asof <- function(daily, markets, date, rule = hx_read_rule(),
   hist <- table(before$coin)
   win  <- before[in_win, , drop = FALSE]
   tv   <- traded[in_win]
+  no_faults <- tibble::tibble(coin = character(), date = as.Date(character()),
+                              field = character())
   if (nrow(win) == 0L) {
-    return(tibble::tibble(coin = character(), asset_class = character(),
-                          median_traded_usd = numeric(), n_bars_window = integer(),
-                          n_bars_history = integer(), rank_in_class = integer()))
+    out0 <- tibble::tibble(coin = character(), asset_class = character(),
+                           median_traded_usd = numeric(), n_bars_window = integer(),
+                           n_bars_history = integer(), rank_in_class = integer())
+    attr(out0, "faults") <- no_faults
+    return(out0)
   }
   by_coin <- split(tv, win$coin)
   out <- tibble::tibble(
     coin = names(by_coin),
     median_traded_usd = vapply(by_coin, stats::median, numeric(1), USE.NAMES = FALSE),
-    n_bars_window = vapply(by_coin, length, integer(1), USE.NAMES = FALSE)
+    n_bars_window = as.integer(unname(lengths(by_coin)))
   )
   out$n_bars_history <- as.integer(hist[out$coin])
+  med_narm <- vapply(by_coin, stats::median, numeric(1), na.rm = TRUE, USE.NAMES = FALSE)
+  bad_bar <- is.na(win$close) | is.na(win$volume_base)
+  faulty <- names(by_coin)[!is.na(med_narm) & med_narm >= rule$min_median_traded_usd &
+                             vapply(by_coin, anyNA, logical(1), USE.NAMES = FALSE)]
+  faults <- no_faults
+  if (any(bad_bar & win$coin %in% faulty)) {
+    sel <- bad_bar & win$coin %in% faulty
+    faults <- tibble::tibble(coin = win$coin[sel], date = win$date[sel],
+                             field = ifelse(is.na(win$close[sel]), "close", "volume_base"))
+    faults <- faults[order(faults$coin, faults$date), , drop = FALSE]
+  }
   cls <- markets$asset_class[match(out$coin, markets$coin)]
   out$asset_class <- ifelse(is.na(cls), "unclassified", cls)
   keep <- out$n_bars_window >= rule$window_days & !is.na(out$median_traded_usd) &
@@ -111,8 +130,10 @@ hx_markets_asof <- function(daily, markets, date, rule = hx_read_rule(),
     out$rank_in_class[out$asset_class == cl] <- seq_len(sum(out$asset_class == cl))
   }
   out <- out[out$asset_class != "crypto" | out$rank_in_class <= rule$crypto_top_n, , drop = FALSE]
-  out[, c("coin", "asset_class", "median_traded_usd", "n_bars_window",
-          "n_bars_history", "rank_in_class")]
+  out <- out[, c("coin", "asset_class", "median_traded_usd", "n_bars_window",
+                 "n_bars_history", "rank_in_class")]
+  attr(out, "faults") <- faults
+  out
 }
 
 #' Delisted markets that have no bars at all

@@ -86,10 +86,14 @@ hx_decide <- function(paired, plateau, level = inference_params_list()$ci_level)
 #' @param run From [hx_run_study()].
 #' @param panel From [hx_build_panel()].
 #' @param ip Inference parameters (interval level, draws, seed): [inference_params_list()].
+#' @param code_version 40-character commit hash of the code, from [hx_code_version()]; it is
+#'   shown in the report and kept in the log rows, and is not part of any trial id or hash.
 #' @return List: metrics (long), paired, years, plateau (table), plateau_check, power, dsr,
-#'   decision, log_metrics (one row per trial, whole window), facts, primary_id.
+#'   decision, log_metrics (one row per trial, whole window), facts, primary_id, code_version.
 #' @noRd
-hx_report <- function(study, trials, run, panel, ip = inference_params_list()) {
+hx_report <- function(study, trials, run, panel, ip = inference_params_list(),
+                      code_version = hx_code_version()) {
+  .hx_check_code_version(code_version)
   dates <- run$dates
   part <- hx_partition_label(dates)
   slices <- list(Testing = part == "Testing", Holdout = part == "Holdout",
@@ -168,11 +172,12 @@ hx_report <- function(study, trials, run, panel, ip = inference_params_list()) {
     gap_days = sum(panel$gaps),
     n_exits = sum(vapply(run$strategy, function(r) nrow(r$exits), integer(1))),
     n_skipped = sum(vapply(run$strategy, function(r) sum(r$daily$n_skipped), numeric(1))),
+    n_unfilled = sum(vapply(run$strategy, function(r) sum(r$daily$n_unfilled), numeric(1))),
     testing_days = sum(part == "Testing"), holdout_days = sum(part == "Holdout")
   )
   list(metrics = metrics, paired = paired, years = years, plateau = plateau,
        plateau_check = plateau_check, power = power, dsr = dsr, decision = decision,
-       log_metrics = log_metrics, facts = facts, primary_id = pid)
+       log_metrics = log_metrics, facts = facts, primary_id = pid, code_version = code_version)
 }
 
 # Fixed-width number for the markdown (deterministic text).
@@ -190,7 +195,8 @@ hx_report_markdown <- function(report, study) {
     paste0("Claim: ", study$claim),
     "",
     paste0("Window ", f$window[1], " to ", f$window[2], " (", f$n_days, " days); ",
-           f$n_trials, " trials; dataset version `", study$version, "`."),
+           f$n_trials, " trials; dataset version `", study$version, "`; code version `",
+           r$code_version, "`."),
     if (f$testing_days == 0L) {
       "Testing rows: none. The whole window lies in the Holdout partition (observed, not sealed)."
     } else paste0("Testing days: ", f$testing_days, "; Holdout days: ", f$holdout_days, "."),
@@ -230,8 +236,10 @@ hx_report_markdown <- function(report, study) {
            paste(names(f$n_eligible), f$n_eligible, sep = " = ", collapse = "; "), "."),
     paste0("- Month starts with fewer than 3 eligible: ", f$months_below_3, "."),
     paste0("- Days with no funding row: ", f$missing_funding_days, "; partial funding days: ",
-           f$partial_funding_days, "; gaps in bars: ", f$gap_days, "."),
+           f$partial_funding_days, "; gaps in bars: ", f$gap_days,
+           " (all counted over the study window only, summed over the markets ever eligible)."),
     paste0("- Forced exits (market stopped trading while held): ", f$n_exits,
+           "; weights not filled because the market had stopped trading: ", f$n_unfilled,
            "; trades skipped under the venue minimum: ", f$n_skipped, "."),
     "",
     "Assumptions (not estimates):",
