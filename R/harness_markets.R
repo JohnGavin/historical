@@ -143,7 +143,7 @@ hx_markets_asof <- function(daily, markets, date, rule = hx_read_rule(),
                              field = ifelse(is.na(win$close[sel]), "close", "volume_base"))
     faults <- faults[order(faults$coin, faults$date), , drop = FALSE]
   }
-  keep <-out$n_bars_window >= rule$window_days & !is.na(out$median_traded_usd) &
+  keep <- out$n_bars_window >= rule$window_days & !is.na(out$median_traded_usd) &
     out$median_traded_usd >= rule$min_median_traded_usd &
     out$n_bars_history >= rule$min_bars
   out <- out[keep, , drop = FALSE]
