@@ -13,26 +13,31 @@
 # not 0.05, so deriving `boot_params$ci_lo` from `ci_level` would shift the
 # published leaderboard quantiles by one ulp.
 
+# The values, as a plain function: the one home. The `inference_params` target
+# returns it unchanged, and the research harness (R/harness_*.R) reads its
+# interval level, draws and seed from here (#1270).
+inference_params_list <- function() {
+  list(
+    # Significance level for the deflated-Sharpe leg of PASS.
+    # Owner default 2026-12-22, #1230.
+    alpha = 0.10,
+    # Two-sided interval level for the Sharpe interval and the paired gap.
+    # Owner default 2026-12-22, #1230.
+    ci_level = 0.90,
+    # Probability that a true Sharpe of size `mde_sharpe` clears the interval
+    # test (used only to size the smallest detectable Sharpe). #1230.
+    target_power = 0.80,
+    # Bootstrap draws for every interval and sign-flip test. #1230.
+    n_draws = 2000L,
+    # Bootstrap seed: same seed, same interval. #1230.
+    seed = 1230L,
+    # Minimum paired observations before an interval is reported. #1230.
+    min_n = 20L
+  )
+}
+
 plan_inference_params <- function() {
   list(
-    targets::tar_target(inference_params, {
-      list(
-        # Significance level for the deflated-Sharpe leg of PASS.
-        # Owner default 2026-12-22, #1230.
-        alpha = 0.10,
-        # Two-sided interval level for the Sharpe interval and the paired gap.
-        # Owner default 2026-12-22, #1230.
-        ci_level = 0.90,
-        # Probability that a true Sharpe of size `mde_sharpe` clears the interval
-        # test (used only to size the smallest detectable Sharpe). #1230.
-        target_power = 0.80,
-        # Bootstrap draws for every interval and sign-flip test. #1230.
-        n_draws = 2000L,
-        # Bootstrap seed: same seed, same interval. #1230.
-        seed = 1230L,
-        # Minimum paired observations before an interval is reported. #1230.
-        min_n = 20L
-      )
-    })
+    targets::tar_target(inference_params, inference_params_list())
   )
 }
