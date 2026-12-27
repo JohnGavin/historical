@@ -193,6 +193,10 @@ test_that("a missing close or volume in the selection window is named, not mista
   thin$volume_base[thin$coin == "G"] <- 1e-9
   thin$volume_base[thin$coin == "G" & thin$date == as.Date("2025-05-10")] <- NA
   expect_equal(nrow(attr(hx_markets_asof(thin, tabs$markets, d0, hx_test_rule()), "faults")), 0L)
+  # a coin listed too recently to be selected (too few bars) is not named either
+  new <- bad
+  new <- new[!(new$coin == "G" & new$date < as.Date("2025-05-01")), ]
+  expect_equal(nrow(attr(hx_markets_asof(new, tabs$markets, d0, hx_test_rule()), "faults")), 0L)
   # the panel and the preflight carry the fault
   st <- hx_test_study(); tr <- hx_expand(st)
   pan <- hx_build_panel(list(daily = bad, funding = tabs$funding, markets = tabs$markets,

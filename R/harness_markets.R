@@ -109,7 +109,10 @@ hx_markets_asof <- function(daily, markets, date, rule = hx_read_rule(),
   out$n_bars_history <- as.integer(hist[out$coin])
   med_narm <- vapply(by_coin, stats::median, numeric(1), na.rm = TRUE, USE.NAMES = FALSE)
   bad_bar <- is.na(win$close) | is.na(win$volume_base)
+  # only a coin that would otherwise be eligible (enough bars in the window and in its history)
   faulty <- names(by_coin)[!is.na(med_narm) & med_narm >= rule$min_median_traded_usd &
+                             out$n_bars_window >= rule$window_days &
+                             out$n_bars_history >= rule$min_bars &
                              vapply(by_coin, anyNA, logical(1), USE.NAMES = FALSE)]
   faults <- no_faults
   if (any(bad_bar & win$coin %in% faulty)) {
