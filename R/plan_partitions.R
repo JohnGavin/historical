@@ -134,44 +134,50 @@
 # docs/_targets.R for exactly this reason -- see that file's module comment.
 PERIOD_LABELS_ALLOWED <- load_glossary()$period_label$values
 
+# The dates, as a plain function: the one home of every partition boundary. The
+# `bt_partitions` target returns it unchanged, and the research harness
+# (R/harness_*.R) reads its data cut (`equity$holdout_end`) from here, so the
+# cut can never drift from the partitions.
+bt_partition_dates <- function() {
+  list(
+    # Equity / stock-level strategies (data from ~2005)
+    equity = list(
+      train_start   = as.Date("2005-01-01"),
+      train_end     = as.Date("2019-12-31"),
+      test_start    = as.Date("2020-01-01"),
+      test_end      = as.Date("2023-12-31"),
+      holdout_start = as.Date("2024-01-01"),
+      holdout_end   = as.Date("2026-04-30"),
+      val_start     = as.Date("2026-05-01"),
+      val_end       = as.Date("2026-12-31")
+    ),
+    # Factor-level strategies (data from 1963)
+    factor = list(
+      train_start   = as.Date("1968-01-01"),  # 60-month min window from 1963
+      train_end     = as.Date("2019-12-31"),
+      test_start    = as.Date("2020-01-01"),
+      test_end      = as.Date("2023-12-31"),
+      holdout_start = as.Date("2024-01-01"),
+      holdout_end   = as.Date("2026-04-30"),
+      val_start     = as.Date("2026-05-01"),
+      val_end       = as.Date("2026-12-31")
+    ),
+    # Macro defense rotation (data from 2007)
+    macro = list(
+      train_start   = as.Date("2007-04-01"),
+      train_end     = as.Date("2019-12-31"),
+      test_start    = as.Date("2020-01-01"),
+      test_end      = as.Date("2023-12-31"),
+      holdout_start = as.Date("2024-01-01"),
+      holdout_end   = as.Date("2026-04-30"),
+      val_start     = as.Date("2026-05-01"),
+      val_end       = as.Date("2026-12-31")
+    )
+  )
+}
+
 plan_partitions <- function() {
   list(
-    targets::tar_target(bt_partitions, {
-      list(
-        # Equity / stock-level strategies (data from ~2005)
-        equity = list(
-          train_start   = as.Date("2005-01-01"),
-          train_end     = as.Date("2019-12-31"),
-          test_start    = as.Date("2020-01-01"),
-          test_end      = as.Date("2023-12-31"),
-          holdout_start = as.Date("2024-01-01"),
-          holdout_end   = as.Date("2026-04-30"),
-          val_start     = as.Date("2026-05-01"),
-          val_end       = as.Date("2026-12-31")
-        ),
-        # Factor-level strategies (data from 1963)
-        factor = list(
-          train_start   = as.Date("1968-01-01"),  # 60-month min window from 1963
-          train_end     = as.Date("2019-12-31"),
-          test_start    = as.Date("2020-01-01"),
-          test_end      = as.Date("2023-12-31"),
-          holdout_start = as.Date("2024-01-01"),
-          holdout_end   = as.Date("2026-04-30"),
-          val_start     = as.Date("2026-05-01"),
-          val_end       = as.Date("2026-12-31")
-        ),
-        # Macro defense rotation (data from 2007)
-        macro = list(
-          train_start   = as.Date("2007-04-01"),
-          train_end     = as.Date("2019-12-31"),
-          test_start    = as.Date("2020-01-01"),
-          test_end      = as.Date("2023-12-31"),
-          holdout_start = as.Date("2024-01-01"),
-          holdout_end   = as.Date("2026-04-30"),
-          val_start     = as.Date("2026-05-01"),
-          val_end       = as.Date("2026-12-31")
-        )
-      )
-    })
+    targets::tar_target(bt_partitions, bt_partition_dates())
   )
 }

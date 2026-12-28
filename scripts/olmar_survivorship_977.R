@@ -217,8 +217,17 @@
 #' Evaluate olmar_params and bt_partitions straight from the plan files.
 #' @noRd
 .osv_load_params <- function(root) {
-  bt <- eval(.osv_target_command(file.path(root, "R", "plan_partitions.R"),
-                                 "bt_partitions"), envir = baseenv())
+  # The target's command calls bt_partition_dates() (#1270): evaluate that function's
+  # definition from the same file (a plain list of dates), never the rest of the file.
+  pfile <- file.path(root, "R", "plan_partitions.R")
+  fenv <- new.env(parent = baseenv())
+  for (ex in as.list(parse(pfile))) {
+    if (is.call(ex) && identical(ex[[1L]], as.name("<-")) &&
+        identical(ex[[2L]], as.name("bt_partition_dates"))) {
+      eval(ex, fenv)
+    }
+  }
+  bt <- eval(.osv_target_command(pfile, "bt_partitions"), envir = fenv)
   env <- list2env(list(bt_partitions = bt), parent = baseenv())
   p <- eval(.osv_target_command(file.path(root, "R", "plan_olmar.R"),
                                 "olmar_params"), envir = env)

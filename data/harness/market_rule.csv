@@ -1,0 +1,8 @@
+# The rule for which markets a research study may use (#1270). Numbers only, no coin names.
+# One home: R/harness_markets.R reads this file. A study never spells these values itself.
+# The four values come from the owner-written issue 1270; they are choices, not estimates, and are not tuned to any return.
+key,value,reason
+min_median_traded_usd,5000000,liquidity floor of issue 1270: median daily traded value (volume times close) in US dollars
+window_days,90,issue 1270: the median is taken over the 90 days before the date asked about
+crypto_top_n,5,issue 1270: its 51 liquid markets are 5 crypto and 46 other; a fixed number of slots keeps a trend rule comparable over time
+min_bars,101,one more than the longest look-back of the first study (100 days) so every signal has its start price

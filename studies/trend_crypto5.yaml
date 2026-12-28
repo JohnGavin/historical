@@ -1,0 +1,73 @@
+# First study of the research harness (#1270). Written and reviewed BEFORE any return was
+# computed. Every number that is an assumption (not an estimate) is listed under `assumptions`
+# with its reason; none is tuned to a result. Run it with scripts/run_study.R (see README.md).
+name: trend_crypto5
+claim: >-
+  Holding a coin when its trailing L-day return is above zero and staying in cash otherwise, over
+  the five most traded crypto coins as known at each month start, earns a higher net Sharpe ratio
+  than holding the same coins equally and resetting to equal weights on the same schedule.
+"null": >-
+  The net Sharpe ratio of the trend rule minus that of the equal-weight benchmark is zero or negative.
+predictor: trailing L-day return above zero, one signal per coin, L from 20 to 100 days
+mechanism: >-
+  A market's own past return predicts its next return in the same direction, consistent with
+  initial under-reaction and delayed over-reaction (Moskowitz, Ooi and Pedersen 2012, shown on
+  futures; whether it holds for crypto perpetuals is the claim under test)
+  [doi:10.1016/j.jfineco.2011.11.003]
+counterparty: >-
+  Traders who sell into a rising market or buy into a falling one, and who pay funding to hold the
+  other side; why a small trader rather than a larger one earns this is not known, which is why
+  the claim is tested net of fees, spread and funding
+kill_criterion: >-
+  funding data for the traded markets stops being published, or fewer than three markets are
+  eligible at three consecutive month starts
+reviewer: JohnGavin
+block_length: 20
+markets: liquid_crypto
+bar: 1d
+from: "2024-02-01"
+to: "2026-04-30"
+horizons: [1, 5]
+strategy: trend_sign
+params:
+  lookback: [20, 30, 40, 50, 60, 70, 80, 90, 100]
+costs: [1, 2]
+delay: [1, 2]
+capital_usd: 10000
+version: c5a914697292baca0b2cee076e11ec8e58927b91
+primary:
+  lookback: 60
+  horizon: 1
+  cost: 1
+  delay: 1
+benchmark: equal_weight_reset
+metric: net Sharpe ratio of the strategy minus that of the benchmark, paired, annualised over 365 days
+expected_effect: 0.3
+decision_rule: >-
+  On the primary trial only, one quantity (the net Sharpe ratio of the strategy minus that of the
+  benchmark, paired, with the interval level, draws and seed of inference_params_list()): supported
+  if the interval's lower bound is above 0 and the plateau check over the look-backs says plateau
+  (indeterminate is not a plateau); refuted if its upper bound is below 0; otherwise
+  inconclusive-underpowered. If the interval cannot be computed the status stays testing.
+half_spread_bps:
+  crypto: 2
+fee_tier: 0
+assumptions:
+  - >-
+    expected_effect = 0.3 (annual Sharpe difference): chosen before any data was read; it only sets
+    how many years would be needed to see an effect of that size; it is not estimated from this data
+  - >-
+    half_spread_bps crypto = 2: a round figure for each side, not measured, because order-book data
+    exists only after the data cut; the 2x cost level doubles it; not tuned to returns
+  - >-
+    block_length = 20 days: about a month, longer than the usual rule of thumb (n to the power one
+    third, about 9 for this window) because positions persist for weeks; not tuned
+  - >-
+    capital_usd = 10000: used only to decide which trades fall under the venue's 10 US dollar
+    minimum order; not a statement about the size to trade
+  - >-
+    fee: the taker rate of fee tier 0 from data/hl_cob/fee_schedule_base_tier.csv, because every fill
+    is a market order at a close
+  - >-
+    primary trial = look-back 60, daily rebalance, 1x cost, 1-day delay: round figures near the middle
+    of the grid, fixed before any return was computed
