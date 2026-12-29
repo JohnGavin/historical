@@ -29,12 +29,14 @@ pkgload::load_all(
 cli_h1("LTR Feature Computation")
 
 ds <- hd_datasets()[["equity_daily"]]
-con <- hd_connect()
-all_data <- DBI::dbGetQuery(con, sprintf(
-  "SELECT date, ticker, adjusted, volume FROM read_parquet('%s') WHERE ticker NOT LIKE '%%.%%' ORDER BY ticker, date",
-  ds$url
-))
-DBI::dbDisconnect(con, shutdown = TRUE)
+# One lazy duckplyr read of the remote file; only the four columns and the
+# non-dotted tickers are transferred. "[.]" is a one-character regex class
+# (grepl(fixed = TRUE) is not translated by duckplyr).
+all_data <- duckplyr::read_parquet_duckdb(ds$url) |>
+  filter(!grepl("[.]", ticker)) |>
+  select(date, ticker, adjusted, volume) |>
+  arrange(ticker, date) |>
+  collect()
 
 cli_inform(c("v" = "{length(unique(all_data$ticker))} US tickers, {nrow(all_data)} rows"))
 
@@ -153,25 +155,16 @@ rm(daily_features, daily); gc(verbose = FALSE)
 
 # Next-month return: use adjusted prices at month-end to compute
 # forward return = adjusted[m+1] / adjusted[m] - 1
-# Fetch month-end adjusted prices via DuckDB (not loading full dataset)
-con2 <- hd_connect()
-adj_eom_prices <- DBI::dbGetQuery(con2, sprintf(
-  "WITH monthly AS (
-     SELECT ticker, date, adjusted,
-            date_trunc('month', date) AS month_start
-     FROM read_parquet('%s')
-     WHERE ticker NOT LIKE '%%.%%'
-   ),
-   eom AS (
-     SELECT ticker, MAX(date) AS date, month_start
-     FROM monthly GROUP BY ticker, month_start
-   )
-   SELECT m.ticker, m.date, m.adjusted
-   FROM monthly m INNER JOIN eom e
-   ON m.ticker = e.ticker AND m.date = e.date
-   ORDER BY m.ticker, m.date",
-  ds$url))
-DBI::dbDisconnect(con2, shutdown = TRUE)
+# Fetch month-end adjusted prices via DuckDB (not loading full dataset): the
+# last row of each ticker and calendar month, computed inside DuckDB.
+adj_eom_prices <- duckplyr::read_parquet_duckdb(ds$url) |>
+  filter(!grepl("[.]", ticker)) |>
+  mutate(ym = dd$strftime(date, "%Y-%m")) |>
+  mutate(last_in_month = max(date, na.rm = TRUE), .by = c(ticker, ym)) |>
+  filter(date == last_in_month) |>
+  select(ticker, date, adjusted) |>
+  arrange(ticker, date) |>
+  collect()
 
 adj_eom <- month_end_features |>
   left_join(

@@ -14,8 +14,11 @@ DBI connection object.
 }
 \description{
 Opens an in-memory DuckDB connection and registers each table that has
-parquet files as a VIEW named after the table.  Tables with no parquet
-files are silently skipped.
+parquet files as a view named after the table (an Arrow dataset handed to
+DuckDB, so no SQL text is built).  Tables with no parquet files are
+silently skipped.  Query a view by name, for example
+\code{DBI::dbReadTable(con, "hypotheses")}; \code{DBI::dbListTables()}
+does not list registered views.
 }
 \details{
 The caller is responsible for disconnecting with

@@ -87,7 +87,7 @@ test_that("hd_connect_local handles quoted parquet paths", {
   con <- hd_connect_local(cache_dir)
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE))
 
-  result <- DBI::dbGetQuery(con, "SELECT x FROM sample")
+  result <- DBI::dbReadTable(con, "sample")
   expect_equal(result$x, 1)
 })
 
@@ -146,23 +146,18 @@ test_that("hd_ohlcv: empty ticker vector errors", {
 
 test_that("date filter works against TIMESTAMP-typed parquet column (#453)", {
   skip_if_not_installed("duckdb")
+  skip_if_not_installed("arrow")
 
   # Write a tiny parquet whose 'date' column is TIMESTAMP (not DATE) —
   # replicating the HF equity_daily schema.
   tmp_parquet <- tempfile(fileext = ".parquet")
   on.exit(unlink(tmp_parquet), add = TRUE)
 
-  con <- DBI::dbConnect(duckdb::duckdb(), dbdir = ":memory:")
-  on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
-
-  DBI::dbExecute(con, paste0(
-    "COPY (SELECT ",
-    "  CAST(d AS TIMESTAMP) AS date, ",
-    "  'SPY' AS ticker, ",
-    "  100.0 + ROW_NUMBER() OVER () AS close ",
-    "FROM UNNEST(CAST(['1994-01-03','1994-02-01','1994-03-01','1994-04-01'] AS DATE[])) t(d)) ",
-    "TO '", tmp_parquet, "' (FORMAT PARQUET)"
-  ))
+  write_ts_parquet(tibble::tibble(
+    date   = as.POSIXct(c("1994-01-03", "1994-02-01", "1994-03-01", "1994-04-01"), tz = "UTC"),
+    ticker = "SPY",
+    close  = 100 + 1:4
+  ), tmp_parquet)
 
   # Probe the date column class — should be POSIXct for TIMESTAMP parquet
   schema0 <- duckplyr::read_parquet_duckdb(tmp_parquet) |> head(0) |> dplyr::collect()
@@ -187,21 +182,16 @@ test_that("date filter works against TIMESTAMP-typed parquet column (#453)", {
 
 test_that("date filter works with character from/to for TIMESTAMP column (#453)", {
   skip_if_not_installed("duckdb")
+  skip_if_not_installed("arrow")
 
   tmp_parquet <- tempfile(fileext = ".parquet")
   on.exit(unlink(tmp_parquet), add = TRUE)
 
-  con <- DBI::dbConnect(duckdb::duckdb(), dbdir = ":memory:")
-  on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
-
-  DBI::dbExecute(con, paste0(
-    "COPY (SELECT ",
-    "  CAST(d AS TIMESTAMP) AS date, ",
-    "  'SPY' AS ticker, ",
-    "  1.0 AS close ",
-    "FROM UNNEST(CAST(['1994-01-03','1994-02-01','1994-03-15'] AS DATE[])) t(d)) ",
-    "TO '", tmp_parquet, "' (FORMAT PARQUET)"
-  ))
+  write_ts_parquet(tibble::tibble(
+    date   = as.POSIXct(c("1994-01-03", "1994-02-01", "1994-03-15"), tz = "UTC"),
+    ticker = "SPY",
+    close  = 1
+  ), tmp_parquet)
 
   # Mimic what hd_ohlcv_single() does: probe type, then inject as.POSIXct
   from <- "1994-02-01"
@@ -222,21 +212,17 @@ test_that("date filter works with character from/to for TIMESTAMP column (#453)"
 
 test_that("date filter works against DATE-typed parquet column (#453)", {
   skip_if_not_installed("duckdb")
+  skip_if_not_installed("arrow")
 
   tmp_parquet <- tempfile(fileext = ".parquet")
   on.exit(unlink(tmp_parquet), add = TRUE)
 
-  con <- DBI::dbConnect(duckdb::duckdb(), dbdir = ":memory:")
-  on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
-
-  DBI::dbExecute(con, paste0(
-    "COPY (SELECT ",
-    "  CAST(d AS DATE) AS date, ",
-    "  'SP500' AS series_id, ",
-    "  100.0 AS value ",
-    "FROM UNNEST(CAST(['1994-01-03','1994-02-01','1994-04-01'] AS DATE[])) t(d)) ",
-    "TO '", tmp_parquet, "' (FORMAT PARQUET)"
-  ))
+  # An R Date column is stored by arrow as a DATE.
+  arrow::write_parquet(tibble::tibble(
+    date      = as.Date(c("1994-01-03", "1994-02-01", "1994-04-01")),
+    series_id = "SP500",
+    value     = 100
+  ), tmp_parquet)
 
   # Probe: DATE parquet should give Date class, not POSIXct
   schema0 <- duckplyr::read_parquet_duckdb(tmp_parquet) |> head(0) |> dplyr::collect()
@@ -259,15 +245,14 @@ test_that("hd_ohlcv: API stability snapshot (#453)", {
 # from the TIMESTAMP to Date coercion (only for frames over duckplyr thrifty 1e6-cell limit, hence 200k rows x 8 cols) in hd_ohlcv_single(). Both collect modes must return Date.
 test_that("hd_ohlcv coerces TIMESTAMP date to Date on a stingy frame", {
   skip_if_not_installed("duckdb")
+  skip_if_not_installed("arrow")
   cache_dir <- withr::local_tempdir()
   withr::local_envvar(HD_CACHE_DIR = cache_dir, HD_USE_SAMPLE_DATA = "")
-  con <- DBI::dbConnect(duckdb::duckdb(), dbdir = ":memory:")
-  on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
-  DBI::dbExecute(con, paste0(
-    "COPY (SELECT CAST(d AS TIMESTAMP) AS date, 'SPY' AS ticker, 100.0 AS open, 101.0 AS high, 99.0 AS low, ",
-    "100.5 AS close, 100.5 AS adjusted_close, 1000.0 AS volume ",
-    "FROM (SELECT TIMESTAMP '1990-01-01' + INTERVAL (i) MINUTE AS d FROM range(200000) r(i)) t) TO '", file.path(cache_dir, "equity_daily.parquet"), "' (FORMAT PARQUET)"
-  ))
+  write_ts_parquet(tibble::tibble(
+    date = as.POSIXct("1990-01-01", tz = "UTC") + 60 * (0:199999),
+    ticker = "SPY", open = 100, high = 101, low = 99, close = 100.5,
+    adjusted_close = 100.5, volume = 1000
+  ), file.path(cache_dir, "equity_daily.parquet"))
   res <- suppressWarnings(hd_ohlcv("SPY", local = TRUE, collect = TRUE))
   expect_s3_class(res$date, "Date")
   expect_equal(nrow(res), 200000L)

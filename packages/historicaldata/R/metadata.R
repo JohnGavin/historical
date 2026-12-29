@@ -1,3 +1,5 @@
+utils::globalVariables(c("dd", "ticker", "long_name", "dataset", "exchange", "full_exchange", "n_tickers"))
+
 #' Search tickers by pattern across all datasets
 #'
 #' Searches ticker symbols and long names using regex or glob patterns.
@@ -18,30 +20,22 @@ hd_search <- function(pattern, dataset = NULL, collect = TRUE) {
     pattern <- utils::glob2rx(pattern, trim.head = TRUE, trim.tail = TRUE)
   }
 
-  # hd_search needs regexp_matches which duckplyr doesn't support natively.
-  # Use DBI for this one function (legitimate exception: regex predicate pushdown).
-  con <- hd_connect()
-  on.exit(DBI::dbDisconnect(con, shutdown = TRUE))
-
-  ds <- hd_datasets()[["metadata"]]
-  # SQL-quote user inputs via DBI to defeat injection (`'; DROP TABLE x;--` etc.)
-  # Manual gsub("'", "''", x) is insufficient — fails on backslash, NUL, encoding edges.
-  qpattern <- DBI::dbQuoteString(con, pattern)
-  where <- sprintf(
-    "regexp_matches(ticker, %s) OR regexp_matches(LOWER(long_name), LOWER(%s))",
-    qpattern, qpattern
-  )
+  # regexp_matches and LOWER are DuckDB functions that duckplyr has no R
+  # translation for; dd$<fn>() calls them directly inside the lazy pipeline.
+  # The pattern travels as a value, never as SQL text.
+  lf <- duckplyr::read_parquet_duckdb(hd_dataset_source("metadata")) |>
+    dplyr::filter(
+      dd$regexp_matches(ticker, !!pattern) |
+        dd$regexp_matches(dd$lower(long_name), dd$lower(!!pattern))
+    )
   if (!is.null(dataset)) {
-    qdataset <- DBI::dbQuoteString(con, dataset)
-    where <- paste0("(", where, ") AND dataset = ", qdataset)
+    lf <- dplyr::filter(lf, dataset == !!dataset)
   }
 
-  sql <- sprintf(
-    "SELECT * FROM %s WHERE %s ORDER BY dataset, ticker",
-    hd_read_parquet_sql(con, ds$url), where
-  )
-
-  result <- DBI::dbGetQuery(con, sql) |> dplyr::as_tibble()
+  result <- lf |>
+    dplyr::arrange(dataset, ticker) |>
+    dplyr::collect() |>
+    dplyr::as_tibble()
 
   chr_cols <- names(result)[vapply(result, is.character, logical(1))]
   for (col in chr_cols) {
@@ -93,25 +87,29 @@ hd_summary <- function(collect = TRUE) {
 #' @family discovery
 #' @export
 hd_exchanges <- function(dataset = NULL) {
-  ds <- hd_datasets()[["metadata"]]
-
-  # STRING_AGG not available in duckplyr — use DBI for this one
-  con <- hd_connect()
-  on.exit(DBI::dbDisconnect(con, shutdown = TRUE))
-
-  # SQL-quote dataset via DBI to defeat injection (was sprintf with raw '%s').
-  where <- if (!is.null(dataset)) {
-    sprintf("WHERE dataset = %s", DBI::dbQuoteString(con, dataset))
-  } else {
-    ""
+  lf <- duckplyr::read_parquet_duckdb(hd_dataset_source("metadata"))
+  if (!is.null(dataset)) {
+    lf <- dplyr::filter(lf, dataset == !!dataset)
   }
-  DBI::dbGetQuery(con, sprintf(
-    "SELECT exchange, full_exchange, COUNT(*) as n_tickers,
-            STRING_AGG(DISTINCT dataset, ', ') as datasets
-     FROM %s %s
-     GROUP BY exchange, full_exchange ORDER BY n_tickers DESC",
-    hd_read_parquet_sql(con, ds$url), where
-  )) |> dplyr::as_tibble()
+
+  counts <- lf |>
+    dplyr::summarise(n_tickers = dplyr::n(), .by = c(exchange, full_exchange)) |>
+    dplyr::collect()
+
+  # Which datasets each exchange appears in: DuckDB returns the distinct
+  # (exchange, dataset) pairs, the text is pasted together here. Dataset
+  # names are sorted (the SQL STRING_AGG left their order unspecified).
+  datasets <- lf |>
+    dplyr::distinct(exchange, full_exchange, dataset) |>
+    dplyr::arrange(dataset) |>
+    dplyr::collect() |>
+    dplyr::summarise(datasets = paste(dataset, collapse = ", "), .by = c(exchange, full_exchange))
+
+  counts |>
+    dplyr::left_join(datasets, by = c("exchange", "full_exchange")) |>
+    dplyr::mutate(n_tickers = as.numeric(n_tickers)) |>   # a double before, keep it
+    dplyr::arrange(dplyr::desc(n_tickers)) |>
+    dplyr::as_tibble()
 }
 
 #' Compact metadata table for a vector of tickers

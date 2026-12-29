@@ -467,8 +467,11 @@ hd_rlog_query <- function(table, base_dir = NULL) {
 #' DuckDB connection with research-log tables registered as VIEWs
 #'
 #' Opens an in-memory DuckDB connection and registers each table that has
-#' parquet files as a VIEW named after the table.  Tables with no parquet
-#' files are silently skipped.
+#' parquet files as a view named after the table (an Arrow dataset handed to
+#' DuckDB, so no SQL text is built).  Tables with no parquet files are
+#' silently skipped.  Query a view by name, for example
+#' \code{DBI::dbReadTable(con, "hypotheses")}; \code{DBI::dbListTables()}
+#' does not list registered views.
 #'
 #' The caller is responsible for disconnecting with
 #' \code{DBI::dbDisconnect(con, shutdown = TRUE)}.
@@ -479,20 +482,18 @@ hd_rlog_query <- function(table, base_dir = NULL) {
 #' @export
 hd_rlog_connect <- function(base_dir = NULL) {
   base_dir <- hd_rlog_path(base_dir)
+  rlang::check_installed("arrow", reason = "to register the research-log tables.")
   con      <- DBI::dbConnect(duckdb::duckdb())
 
   for (tbl in hd_rlog_tables()) {
     table_dir <- file.path(base_dir, tbl)
-    glob_path <- file.path(table_dir, "*.parquet")
     # Only register if at least one parquet file exists
-    files <- list.files(table_dir, pattern = "\\.parquet$", full.names = FALSE)
+    files <- list.files(table_dir, pattern = "\\.parquet$", full.names = TRUE)
     if (length(files) == 0L) next
 
-    DBI::dbExecute(con, sprintf(
-      "CREATE VIEW %s AS SELECT * FROM read_parquet(%s)",
-      as.character(DBI::dbQuoteIdentifier(con, tbl)),
-      as.character(DBI::dbQuoteString(con, glob_path))
-    ))
+    # The files go to DuckDB as one Arrow dataset (the first file's columns
+    # win, as with read_parquet on a glob); no SQL text is built.
+    duckdb::duckdb_register_arrow(con, tbl, arrow::open_dataset(files))
   }
 
   con

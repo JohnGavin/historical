@@ -13,7 +13,10 @@ hd_connect_local(cache_dir = hd_cache_path())
 DBI connection with views registered
 }
 \description{
-Create a DuckDB connection over local cached Parquet files
+Each cached \verb{<name>.parquet} is registered on the connection as a view
+called \verb{<name>} (an Arrow dataset handed to DuckDB, so no SQL text is
+built). Query a view by name, for example \code{DBI::dbReadTable(con, "name")};
+\code{DBI::dbListTables()} does not list registered views.
 }
 \seealso{
 Other infrastructure: 

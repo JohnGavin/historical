@@ -386,3 +386,25 @@ test_that("asof_lookup handles POSIXct date column in y via defensive coercion",
   expect_equal(result$level[result$date == as.Date("2025-03-31")], 42.1)
   expect_equal(result$level[result$date == as.Date("2025-04-30")], 55.3)
 })
+
+# Test 13: row order matches x, as documented (@return), also for unsorted x and y
+test_that("asof_lookup keeps the row order of x when x and y are unsorted", {
+  x <- tibble::tibble(
+    date = as.Date(c("2025-03-31", "2025-01-31", "2025-02-28", "2025-01-31")),
+    id   = 1:4
+  )
+  y <- tibble::tibble(
+    date  = as.Date(c("2025-02-27", "2025-01-30", "2025-03-30")),
+    level = c(20, 10, 30)
+  )
+  result <- asof_lookup(x, y, "level")
+  expect_equal(result$id, 1:4)
+  expect_equal(result$level, c(30, 10, 20, 10))
+})
+
+# Test 14: an x that already has the value column is refused with a clear message
+test_that("asof_lookup aborts when x already has a column named value_col", {
+  x <- tibble::tibble(date = as.Date("2025-01-31"), level = 1)
+  y <- tibble::tibble(date = as.Date("2025-01-30"), level = 10)
+  expect_error(asof_lookup(x, y, "level"), "already has a column named")
+})

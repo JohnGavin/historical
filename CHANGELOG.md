@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-29 (raw SQL in R replaced by duckplyr, step C3; Refs [#1272](https://github.com/JohnGavin/historical/issues/1272))
+
+### Completed
+- Raw SQL removed from `packages/historicaldata/R/{quality,metadata,connect,research_log}.R`, `R/utils_align.R`, `scripts/compute_ltr_features.R`, `scripts/olmar_survivorship_977.R`, `explorations/osap_verification/run.R` and the three test files that built fixtures with SQL. The sql matcher counts 32 findings in these files before and 0 after. The registry files (PR for step C2) and the `exception` rows of the triage are untouched.
+- `hd_jumps()`, `hd_quality()`, `hd_search()`, `hd_exchanges()` read through `hd_dataset_source()` (so `HD_USE_SAMPLE_DATA` works for them) and run as one lazy duckplyr pipeline. `hd_connect_local()` and `hd_rlog_connect()` register an Arrow dataset per file instead of `CREATE VIEW`; `arrow` is checked with `rlang::check_installed()` there. The unused helper `hd_read_parquet_sql()` is deleted.
+- `asof_lookup()` uses `dplyr::join_by(closest())`; it now keeps the row order of `x` (the SQL gave no order) and aborts with a clear message when `x` already has the value column.
+- Tests: new `test-quality.R`, `test-metadata.R`, `test-no-duckplyr-fallback.R`, `helper-parquet.R`; the reader tests run with `DUCKPLYR_FORCE=TRUE` so a fall-back to plain R is an error (shown red once on purpose).
+- Old versus new, same inputs: 85 captured results; 56 identical, 17 identical after sorting (row order that the SQL left unspecified, or the new `asof_lookup` order), 5 error texts changed (zero close, bad regex, two `asof_lookup` clashes; the zero-close case still errors), 5 same error, and 2 where everything is identical except that `DBI::dbListTables()` no longer lists the registered views (they are still found by name: `dbExistsTable`, `dbReadTable`, `dbGetQuery`). Real public dataset: `hd_search`, `hd_exchanges`, `hd_jumps`, `hd_quality`, both reads of `compute_ltr_features.R` agree (4,517,800 and 215,867 rows), no fall-back.
+
+### Known Limitations
+- Package code changed: run `scripts/build.sh` in the main checkout after merging.
+- The live `equity_daily` file has `adjusted`, not `adjusted_close`, which the registry schema lists, so `hd_jumps()` and `hd_quality()` fail on it with a missing-column error. This is unchanged by this PR (the old code failed the same way).
+- `hd_jumps("equity_daily")` on the real file took 32 s with the new code and 4.5 s with the old one.
+
 ## 2026-12-27 (research harness, part 1: daily bars, every trial logged first; Refs [#1270](https://github.com/JohnGavin/historical/issues/1270))
 
 ### Completed

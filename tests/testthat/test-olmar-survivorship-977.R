@@ -213,6 +213,7 @@ test_that("main returns 3 (INDETERMINATE) when an input is missing", {
 
 .make_synthetic_world <- function(dir) {
   skip_if_not_installed("duckdb")
+  skip_if_not_installed("arrow")
   set.seed(7)
   p <- .osv_load_params(here::here())
   dates <- seq(as.Date("2009-06-01"), as.Date("2011-12-30"), by = "day")
@@ -232,17 +233,15 @@ test_that("main returns 3 (INDETERMINATE) when an input is missing", {
                ticker = tk, source = "synthetic", asset_class = "equity",
                updated_at = Sys.time())
   }))
-  con <- DBI::dbConnect(duckdb::duckdb())
-  on.exit(DBI::dbDisconnect(con, shutdown = TRUE))
-  DBI::dbWriteTable(con, "eq", rows)
+  # The equity date is a zone-less TIMESTAMP (the stored type of the real file),
+  # the factors date a DATE; see write_ts_parquet() in helper-parquet.R.
   eqp <- file.path(dir, "equity.parquet")
-  DBI::dbExecute(con, sprintf("COPY eq TO '%s' (FORMAT PARQUET)", eqp))
+  write_ts_parquet(rows, eqp)
   fa <- data.frame(date = dates, factor_name = "RF", value = 0.01,
                    dataset = "FF3", frequency = "daily", source = "synthetic",
                    updated_at = Sys.time())
-  DBI::dbWriteTable(con, "fa", fa)
   fap <- file.path(dir, "factors.parquet")
-  DBI::dbExecute(con, sprintf("COPY fa TO '%s' (FORMAT PARQUET)", fap))
+  arrow::write_parquet(fa, fap)
   mem <- data.frame(
     date = "2009-12-30",
     tickers = paste(c(members, cur_stocks, "GONE-201002"), collapse = ","))
@@ -251,6 +250,7 @@ test_that("main returns 3 (INDETERMINATE) when an input is missing", {
 }
 
 test_that("main end to end on a synthetic world returns 0 and writes the outputs", {
+  local_no_duckplyr_fallback()   # a fall-back to plain R would be an error, not a silent full read
   d <- withr::local_tempdir()
   w <- .make_synthetic_world(d)
   out <- file.path(d, "out")
@@ -271,6 +271,7 @@ test_that("main end to end on a synthetic world returns 0 and writes the outputs
 })
 
 test_that("main returns 3 on thin inputs (falsification of the thin-input guards)", {
+  local_no_duckplyr_fallback()   # a fall-back to plain R would be an error, not a silent full read
   d <- withr::local_tempdir()
   w <- .make_synthetic_world(d)
   args <- c(paste0("--equity=", w$equity), paste0("--factors=", w$factors),
@@ -287,6 +288,7 @@ test_that("main returns 3 on thin inputs (falsification of the thin-input guards
 })
 
 test_that("main returns 1 (none) when too few members are eligible to match the current list", {
+  local_no_duckplyr_fallback()   # a fall-back to plain R would be an error, not a silent full read
   d <- withr::local_tempdir()
   w <- .make_synthetic_world(d)
   half <- seq_len(length(w$cur_stocks) %/% 2L)
@@ -299,4 +301,34 @@ test_that("main returns 1 (none) when too few members are eligible to match the 
     cfg = list(min_equity_tickers = 10L, min_snapshot_tokens = 1L))))
   expect_equal(st, 1L)
   expect_true(any(grepl("^RESULT: NONE", txt)))
+})
+
+test_that("main also works when the equity date column is a DATE, not a TIMESTAMP", {
+  local_no_duckplyr_fallback()
+  d <- withr::local_tempdir()
+  w <- .make_synthetic_world(d)
+  # Same rows, date stored as DATE: the date bounds must follow the column type.
+  eq <- dplyr::collect(duckplyr::read_parquet_duckdb(w$equity))
+  eq$date <- as.Date(eq$date)
+  dated <- file.path(d, "equity_date.parquet")
+  arrow::write_parquet(eq, dated)
+  out_ts <- file.path(d, "out_ts"); out_date <- file.path(d, "out_date")
+  run <- function(eqp, out) {
+    capture.output(st <- suppressMessages(.osv_main(
+      c(paste0("--equity=", eqp), paste0("--factors=", w$factors),
+        paste0("--membership=", w$membership), "--draws=2", "--to=2011-12-30",
+        paste0("--out=", out)),
+      cfg = list(min_equity_tickers = 10L, min_snapshot_tokens = 10L))))
+    st
+  }
+  expect_equal(run(w$equity, out_ts), 0L)
+  expect_equal(run(dated, out_date), 0L)
+  # The type of the date column must not change a single number.
+  for (f in c("results.csv", "deltas.csv", "alt_stocks.csv", "draws.csv")) {
+    expect_identical(
+      unname(tools::md5sum(file.path(out_date, f))),
+      unname(tools::md5sum(file.path(out_ts, f))),
+      info = f
+    )
+  }
 })

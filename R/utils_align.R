@@ -280,26 +280,26 @@ e.g. last observation per date.",
     ))
   }
 
-  # ── ASOF JOIN via DuckDB ──────────────────────────────────────────────────────
-  # DuckDB ASOF LEFT JOIN is available from DuckDB >= 0.9.
-  # Semantics: for each row of x_tbl, pick the y_tbl row whose date is the
-  # largest value <= x_tbl.date (i.e., the most recent y observation that is
-  # not in the future relative to x).
-
-  con <- duckdb::dbConnect(duckdb::duckdb())
-  on.exit(duckdb::dbDisconnect(con, shutdown = TRUE), add = TRUE)
-
-  duckdb::duckdb_register(con, "x_tbl", x)
-  duckdb::duckdb_register(con, "y_tbl", y[, c("date", value_col), drop = FALSE])
-
-  sql <- paste0(
-    "SELECT x_tbl.*, y_tbl.", value_col, ", ",
-    "       y_tbl.date AS asof_y_date_ ",
-    "FROM x_tbl ",
-    "ASOF LEFT JOIN y_tbl ON x_tbl.date >= y_tbl.date"
+  # ── As-of join ────────────────────────────────────────────────────────────────
+  # Semantics: for each row of x, pick the y row whose date is the largest
+  # value <= x$date (the most recent y observation that is not in the future
+  # relative to x). dplyr's closest() join does exactly that, in memory, and
+  # keeps the row order of x (the DuckDB ASOF join this replaced returned its
+  # rows in no promised order). A y observation's own date is kept in the
+  # sentinel column asof_y_date_ so staleness can be computed below.
+  clash <- intersect(c(value_col, "asof_y_date_"), names(x))
+  if (length(clash) > 0L) {
+    cli::cli_abort(c(
+      "x" = "{.arg x} already has a column named {.val {clash}}.",
+      "i" = "Rename it, or drop it from {.arg x}, before calling {.fn asof_lookup}."
+    ))
+  }
+  y_keep <- y[, c("date", value_col), drop = FALSE]
+  names(y_keep)[1L] <- "asof_y_date_"
+  out <- dplyr::left_join(
+    x, y_keep,
+    by = dplyr::join_by(closest(date >= asof_y_date_))
   )
-
-  out <- DBI::dbGetQuery(con, sql)
 
   # ── tol_days post-filter ──────────────────────────────────────────────────────
   # If y_date is more than tol_days before x date, set value_col to NA.

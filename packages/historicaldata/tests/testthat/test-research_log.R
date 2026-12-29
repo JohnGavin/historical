@@ -315,8 +315,27 @@ test_that("hd_rlog_connect() returns a working connection and view matches appen
   con <- hd_rlog_connect(base_dir = tmp)
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
 
-  count_result <- DBI::dbGetQuery(con, "SELECT count(*) AS n FROM hypotheses")
-  expect_equal(count_result$n, 2L)
+  expect_equal(nrow(DBI::dbReadTable(con, "hypotheses")), 2L)
+})
+
+test_that("hd_rlog_connect() skips a table with no files and reads every file of one with several", {
+  skip_if_not_installed("arrow")
+
+  tmp <- tempfile("rlog-connect-multi-")
+  dir.create(file.path(tmp, "hypotheses"), recursive = TRUE)
+  dir.create(file.path(tmp, "results"))     # empty folder: no view
+  on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+  arrow::write_parquet(tibble::tibble(uuid = c("u1", "u2"), n = 1:2),
+                       file.path(tmp, "hypotheses", "a.parquet"))
+  arrow::write_parquet(tibble::tibble(uuid = "u3", n = 3L),
+                       file.path(tmp, "hypotheses", "b.parquet"))
+
+  con <- hd_rlog_connect(base_dir = tmp)
+  on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
+
+  expect_true(DBI::dbExistsTable(con, "hypotheses"))
+  expect_false(DBI::dbExistsTable(con, "results"))
+  expect_equal(sort(DBI::dbReadTable(con, "hypotheses")$uuid), c("u1", "u2", "u3"))
 })
 
 # ── Status vocabulary ────────────────────────────────────────────────────────
