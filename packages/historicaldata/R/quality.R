@@ -144,7 +144,11 @@ hd_quality <- function(dataset = "equity_daily", jump_threshold = 0.4) {
     dplyr::filter(!is.na(prev_close)) |>
     dplyr::mutate(
       log_ret = dd$ln(dplyr::if_else(close > 0 & prev_close > 0, close / prev_close, NA_real_)),
-      gap_days = dd$datediff("day", prev_date, date)
+      # Calendar-day boundaries crossed (datediff's meaning), as the difference
+      # of UTC day numbers. dd$datediff()/dd$epoch() on a TIMESTAMPTZ need
+      # DuckDB's optional icu extension (absent on a fresh machine or CI);
+      # dd$epoch_ms() does not, and works for DATE, TIMESTAMP and TIMESTAMPTZ.
+      gap_days = dd$floor(dd$epoch_ms(date) / 86400000) - dd$floor(dd$epoch_ms(prev_date) / 86400000)
     ) |>
     dplyr::summarise(
       n_obs = dplyr::n(),

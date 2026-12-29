@@ -327,3 +327,57 @@ test_that("hd_quality counts jumps and gaps over 5 days on hand-made rows, TIMES
   expect_equal(hd_quality(jump_threshold = 0.4),
                want(c("2024-01-02", "2024-01-02"), c("2024-01-13", "2024-01-03")))
 })
+
+test_that("hd_quality counts calendar-day boundaries crossed, on TIMESTAMPTZ, TIMESTAMP and DATE alike", {
+  skip_if_not_installed("arrow")
+  local_no_duckplyr_fallback()
+  # The gap is the number of calendar-day boundaries crossed (datediff's
+  # meaning), not elapsed 24-hour periods, and it needs no DuckDB extension.
+  # One pair of rows per ticker, constant price, so only the gap varies:
+  #   AAA: 1969-12-30 18:00 -> 1970-01-05 06:00 = 6 boundaries (5.5 days
+  #        elapsed, and before 1970: a day count that truncates instead of
+  #        flooring would give 5)                              => over 5 days
+  #   BBB: 2024-01-01 23:00 -> 2024-01-07 01:00 = 6 boundaries (5 days 2 hours
+  #        elapsed)                                            => over 5 days
+  #   CCC: 2024-02-01 00:30 -> 2024-02-06 23:30 = 5 boundaries (5 days 23 hours
+  #        elapsed)                                            => not over 5
+  # For the DATE column the same pairs lose their time of day: 6, 6 and 5.
+  tick <- rep(c("AAA", "BBB", "CCC"), each = 2)
+  px <- rep(100, 6)
+  stamps <- c("1969-12-30 18:00:00", "1970-01-05 06:00:00",
+              "2024-01-01 23:00:00", "2024-01-07 01:00:00",
+              "2024-02-01 00:30:00", "2024-02-06 23:30:00")
+  days <- c("1969-12-30", "1970-01-05", "2024-01-01", "2024-01-07",
+            "2024-02-01", "2024-02-06")
+  gaps <- function() {
+    res <- hd_quality()
+    res <- res[order(res$ticker), ]
+    stats::setNames(res$n_gaps_5d, res$ticker)
+  }
+  want <- c(AAA = 1, BBB = 1, CCC = 0)
+
+  # TIMESTAMP WITH TIME ZONE: what arrow writes for a UTC POSIXct, and the
+  # type of the bundled equity sample.
+  tz_path <- withr::local_tempfile(fileext = ".parquet")
+  arrow::write_parquet(tibble::tibble(
+    date = as.POSIXct(stamps, tz = "UTC"), ticker = tick, adjusted_close = px
+  ), tz_path)
+  local_equity_source(tz_path)
+  expect_equal(gaps(), want)
+
+  # Zone-less TIMESTAMP.
+  ts_path <- withr::local_tempfile(fileext = ".parquet")
+  write_ts_parquet(tibble::tibble(
+    date = as.POSIXct(stamps, tz = "UTC"), ticker = tick, adjusted_close = px
+  ), ts_path)
+  local_equity_source(ts_path)
+  expect_equal(gaps(), want)
+
+  # DATE.
+  date_path <- withr::local_tempfile(fileext = ".parquet")
+  arrow::write_parquet(tibble::tibble(
+    date = as.Date(days), ticker = tick, adjusted_close = px
+  ), date_path)
+  local_equity_source(date_path)
+  expect_equal(gaps(), want)
+})
