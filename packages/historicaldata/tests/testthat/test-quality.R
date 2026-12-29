@@ -94,7 +94,9 @@ test_that("hd_jumps finds a hand-made jump up and down, and ignores a zero previ
   ), path)
   local_equity_source(path)
 
-  got <- hd_jumps(threshold = 0.4)
+  # ZZZ's zero price is reported (one price, one ticker); AAA's jumps are not
+  # affected by it.
+  expect_warning(got <- hd_jumps(threshold = 0.4), class = "hd_nonpositive_prices")
   expect_equal(got, tibble::tibble(
     ticker = c("AAA", "AAA"),
     date = as.Date(c("2024-01-13", "2024-01-03")),
@@ -115,12 +117,65 @@ test_that("hd_jumps and hd_quality leave the return undefined at a non-positive 
     ticker = "NEG", adjusted_close = c(-1, -2, 4, 8)
   ), path)
   local_equity_source(path)
-  got <- hd_jumps(threshold = 0.4)
+  expect_warning(got <- hd_jumps(threshold = 0.4), class = "hd_nonpositive_prices")
   expect_equal(got$date, as.Date("2024-01-04"))
   expect_equal(got$log_ret, 0.6931)
   q <- hd_quality(jump_threshold = 0.4)
   expect_equal(q$n_jumps, 1)
   expect_equal(q$max_abs_log_ret, 0.693)
+})
+
+test_that("hd_quality counts every non-positive price per ticker, the first row included", {
+  skip_if_not_installed("arrow")
+  local_no_duckplyr_fallback()
+  # NEG: -1 (first row), -2, 4, 8 => 2 prices at or below zero. ZER: 0 (first
+  # row), 0, 5, 5 => 2. POS: all positive => 0. The pipeline drops each
+  # ticker's first row before summarising, so a count made after that drop
+  # would give NEG 1 and ZER 1.
+  path <- withr::local_tempfile(fileext = ".parquet")
+  d <- as.POSIXct(c("2024-01-01", "2024-01-02", "2024-01-03", "2024-01-04"), tz = "UTC")
+  write_ts_parquet(tibble::tibble(
+    date = rep(d, 3), ticker = rep(c("NEG", "ZER", "POS"), each = 4),
+    adjusted_close = c(-1, -2, 4, 8,  0, 0, 5, 5,  1, 2, 3, 4)
+  ), path)
+  local_equity_source(path)
+  q <- hd_quality(jump_threshold = 0.4)
+  expect_identical(names(q)[ncol(q)], "n_nonpositive")
+  expect_type(q$n_nonpositive, "double")
+  got <- stats::setNames(q$n_nonpositive, q$ticker)
+  expect_equal(got[c("NEG", "ZER", "POS")], c(NEG = 2, ZER = 2, POS = 0))
+})
+
+test_that("hd_jumps warns, with a class, when the file has non-positive prices", {
+  skip_if_not_installed("arrow")
+  local_no_duckplyr_fallback()
+  path <- withr::local_tempfile(fileext = ".parquet")
+  d <- as.POSIXct(c("2024-01-01", "2024-01-02", "2024-01-03", "2024-01-04"), tz = "UTC")
+  write_ts_parquet(tibble::tibble(
+    date = rep(d, 3), ticker = rep(c("NEG", "ZER", "POS"), each = 4),
+    adjusted_close = c(-1, -2, 4, 8,  0, 0, 5, 5,  1, 2, 3, 4)
+  ), path)
+  local_equity_source(path)
+  # 4 prices at or below zero, in 2 tickers.
+  cnd <- expect_warning(hd_jumps(threshold = 0.4), class = "hd_nonpositive_prices")
+  expect_match(conditionMessage(cnd), "4")
+  expect_match(conditionMessage(cnd), "2")
+  expect_match(conditionMessage(cnd), "hd_quality")
+  expect_snapshot(hd_jumps(threshold = 0.4))
+})
+
+test_that("hd_jumps and hd_quality are clean on a series with only positive prices", {
+  skip_if_not_installed("arrow")
+  local_no_duckplyr_fallback()
+  path <- withr::local_tempfile(fileext = ".parquet")
+  write_ts_parquet(tibble::tibble(
+    date = as.POSIXct(c("2024-01-01", "2024-01-02", "2024-01-03"), tz = "UTC"),
+    ticker = "AAA", adjusted_close = c(100, 200, 200)
+  ), path)
+  local_equity_source(path)
+  expect_no_warning(got <- hd_jumps(threshold = 0.4))
+  expect_equal(nrow(got), 1L)
+  expect_equal(hd_quality(jump_threshold = 0.4)$n_nonpositive, 0)
 })
 
 test_that("hd_jumps takes the threshold with six decimals, as the SQL version did", {
@@ -166,6 +221,8 @@ test_that("hd_jumps and hd_quality give a clear error when the price column is m
   expect_error(hd_jumps("equity_daily"), class = "hd_price_column_missing")
   expect_error(hd_quality("equity_daily"), "has no .adjusted_close. column",
                class = "hd_price_column_missing")
+  # The wording is part of the interface (snapshot policy: cli_abort messages).
+  expect_snapshot(error = TRUE, hd_quality("equity_daily"))
 })
 
 test_that("hd_jumps and hd_quality still read a file that already has adjusted_close", {
@@ -216,7 +273,9 @@ test_that("hd_quality matches a plain-R computation on the bundled sample rows",
       last_date = format(max(d$date), "%Y-%m-%d %H:%M:%S", tz = "UTC"),
       n_jumps = sum(abs(d$log_ret) > thr, na.rm = TRUE),
       max_abs_log_ret = round(max(abs(d$log_ret), na.rm = TRUE), 3),
-      n_gaps_5d = sum(d$gap > 5, na.rm = TRUE)
+      n_gaps_5d = sum(d$gap > 5, na.rm = TRUE),
+      # every row of the ticker, the first included
+      n_nonpositive = as.numeric(sum(eq$adjusted_close[eq$ticker == d$ticker[1]] <= 0, na.rm = TRUE))
     )
   }))
   expect_equal(res[order(res$ticker), ], want[order(want$ticker), ], ignore_attr = TRUE)
@@ -241,10 +300,12 @@ test_that("hd_quality counts jumps and gaps over 5 days on hand-made rows, TIMES
             "2024-01-01", "2024-01-02", "2024-01-03", "2024-01-01")
   tick <- c(rep("AAA", 5), rep("ZZZ", 3), "ONE")
   px <- c(100, 100, 200, 200, 50, 0, 10, 10, 5)
+  # ZZZ's first close is 0: one non-positive price, on its first row.
   want <- function(first, last) tibble::tibble(
     ticker = c("AAA", "ZZZ"), n_obs = c(4, 2),
     first_date = c(first[1], first[2]), last_date = c(last[1], last[2]),
-    n_jumps = c(2, 0), max_abs_log_ret = c(1.386, 0), n_gaps_5d = c(1, 0)
+    n_jumps = c(2, 0), max_abs_log_ret = c(1.386, 0), n_gaps_5d = c(1, 0),
+    n_nonpositive = c(0, 1)
   )
 
   ts_path <- withr::local_tempfile(fileext = ".parquet")

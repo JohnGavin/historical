@@ -21,6 +21,14 @@ Finds dates where the absolute log return exceeds a threshold.
 Large jumps may indicate: missing split adjustments, share consolidations,
 currency redenominations, or genuine market events.
 }
+\details{
+A return is undefined (and so never flagged) when either of its two prices is
+zero or negative: back-adjusting for dividends can push an old price to or
+below zero. Those rows are skipped, so the function warns, with class
+\code{hd_nonpositive_prices}, when the file holds any such price, naming the
+number of prices and of tickers; \code{\link[=hd_quality]{hd_quality()}} gives the count per ticker in
+its \code{n_nonpositive} column. A file with only positive prices gives no warning.
+}
 \examples{
 \dontshow{if (interactive()) withAutoprint(\{ # examplesIf}
 hd_jumps("equity_daily", threshold = 0.5, n = 20)
