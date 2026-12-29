@@ -155,15 +155,9 @@
 )
 
 .count_stability_rows <- function(con, run_uuid) {
-  DBI::dbGetQuery(
-    con,
-    sprintf(
-      "SELECT COUNT(*) AS n FROM bt.metric
-       WHERE run_uuid = ? AND metric_name IN (%s)",
-      paste(rep("?", length(.stability_metric_names)), collapse = ", ")
-    ),
-    params = c(list(run_uuid), as.list(.stability_metric_names))
-  )$n
+  metrics <- .hd_registry_read(con, "metric", "bt")
+  sum(metrics$run_uuid == run_uuid &
+        metrics$metric_name %in% .stability_metric_names)
 }
 
 # ─────────────────────────────────────────────────────────────────────────────

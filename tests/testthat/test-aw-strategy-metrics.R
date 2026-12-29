@@ -124,18 +124,15 @@ test_that(".avoid_worst_register_runs' Full Period row matches .aw_strategy_peri
     aw_daily_rf           = aw_daily_rf
   )
 
-  registered_cagr   <- DBI::dbGetQuery(
-    con,
-    "SELECT m.metric_value FROM bt.metric m
-     INNER JOIN bt.run r ON m.run_uuid = r.run_uuid
-     WHERE r.strategy_id = 'avoid_worst' AND m.metric_name = 'cagr'"
-  )$metric_value
-  registered_sharpe <- DBI::dbGetQuery(
-    con,
-    "SELECT m.metric_value FROM bt.metric m
-     INNER JOIN bt.run r ON m.run_uuid = r.run_uuid
-     WHERE r.strategy_id = 'avoid_worst' AND m.metric_name = 'sharpe'"
-  )$metric_value
+  run    <- DBI::dbReadTable(con, DBI::Id(schema = "bt", table = "run"))
+  metric <- DBI::dbReadTable(con, DBI::Id(schema = "bt", table = "metric"))
+  aw_runs <- run$run_uuid[run$strategy_id == "avoid_worst"]
+  registered_cagr <- metric$metric_value[
+    metric$run_uuid %in% aw_runs & metric$metric_name == "cagr"
+  ]
+  registered_sharpe <- metric$metric_value[
+    metric$run_uuid %in% aw_runs & metric$metric_name == "sharpe"
+  ]
 
   # Recompute independently via the shared helper -- same inputs, same
   # function the registry writer now delegates to internally.

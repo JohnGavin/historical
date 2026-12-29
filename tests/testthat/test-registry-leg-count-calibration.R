@@ -108,7 +108,13 @@ test_that(".run_qa_registry_leg_count_calibration migrates a pre-#839 registry i
   withr::defer(unlink(tmp))
   con <- DBI::dbConnect(duckdb::duckdb(), dbdir = tmp)
   DBI::dbExecute(con, "CREATE SCHEMA bt")
-  DBI::dbExecute(con, "CREATE TABLE bt.strategy (strategy_id VARCHAR PRIMARY KEY, short_name VARCHAR NOT NULL, long_name VARCHAR NOT NULL)")
+  # The constraints go in the column types: bt.run's foreign key (created by
+  # the migration under test) needs a primary key on bt.strategy.
+  DBI::dbCreateTable(
+    con, DBI::Id(schema = "bt", table = "strategy"),
+    c(strategy_id = "VARCHAR PRIMARY KEY", short_name = "VARCHAR NOT NULL",
+      long_name = "VARCHAR NOT NULL")
+  )
   DBI::dbDisconnect(con, shutdown = TRUE)
   withr::local_envvar(c(HD_REGISTRY_PATH = tmp))
   expect_true(.run_qa_registry_leg_count_calibration())
