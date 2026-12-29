@@ -16,6 +16,13 @@
 - Package code changed: run `scripts/build.sh` in the main checkout after merging.
 - Left for #1272: the remote-data reads, scripts and the exceptions list.
 
+## 2026-12-29 (retire PLAN.md as history; Refs [#1272](https://github.com/JohnGavin/historical/issues/1272))
+
+### Completed
+- `PLAN.md` moved to `docs/notes/PLAN-2026-04.md` (git mv; body unchanged except that another local project is no longer named; banner reworded to say: do not use its tool choices or table layout, see `README.md` and `registry.R`). Pointers fixed in `README.md` and `RECOVERY.md`; row added to `docs/notes/README.md`.
+- `README.md`: "sandbox" wording replaced (a pipeline step can run as a Nix build, which Nix may isolate depending on its settings; a `nix develop` session is not isolated).
+- Left for #1272: the raw SQL work.
+
 ## 2026-12-27 (research harness, part 1: daily bars, every trial logged first; Refs [#1270](https://github.com/JohnGavin/historical/issues/1270))
 
 ### Completed
