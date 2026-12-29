@@ -161,7 +161,9 @@ test_that("hd_jumps warns, with a class, when the file has non-positive prices",
   expect_match(conditionMessage(cnd), "4")
   expect_match(conditionMessage(cnd), "2")
   expect_match(conditionMessage(cnd), "hd_quality")
-  expect_snapshot(hd_jumps(threshold = 0.4))
+  # Snapshot the warning only: the printed tibble has an exact tie (NEG and POS
+  # both 0.693) whose row order is not fixed.
+  expect_snapshot(invisible(hd_jumps(threshold = 0.4)))
 })
 
 test_that("hd_jumps and hd_quality are clean on a series with only positive prices", {

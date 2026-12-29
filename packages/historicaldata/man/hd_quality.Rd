@@ -27,6 +27,10 @@ is zero or negative, the first row included, although the first row has no
 return and is not part of \code{n_obs}. Returns next to such a price are undefined
 and are skipped, so a ticker with a non-zero count may have jumps that no
 column here shows. \code{\link[=hd_jumps]{hd_jumps()}} warns when the file has any.
+
+A ticker with a single row has no return and is omitted from the result, so
+a non-positive price on such a ticker appears only in the total that
+\code{\link[=hd_jumps]{hd_jumps()}} reports.
 }
 \seealso{
 Other quality-audit: 

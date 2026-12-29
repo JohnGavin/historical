@@ -115,6 +115,10 @@ hd_jumps <- function(dataset = "equity_daily", threshold = 0.4, n = 100) {
 #' and are skipped, so a ticker with a non-zero count may have jumps that no
 #' column here shows. [hd_jumps()] warns when the file has any.
 #'
+#' A ticker with a single row has no return and is omitted from the result, so
+#' a non-positive price on such a ticker appears only in the total that
+#' [hd_jumps()] reports.
+#'
 #' @param dataset Dataset name (default "equity_daily")
 #' @param jump_threshold Log return threshold for counting jumps (default 0.4)
 #' @return Tibble with quality metrics per ticker: `ticker`, `n_obs`,
