@@ -172,7 +172,7 @@ Nothing in it needs the Mac. Its recovery copy is an artifact of the run (14 day
 | `ltr_features.parquet`, `ltr_portfolio.parquet`, `ltr_model_importance.parquet` | computed here | Rebuild (`compute_ltr_features.R`, `compute_ltr_model.R`); a model refit need not match bit for bit |
 | `metadata.parquet`, `metadata_amendments.parquet` | as in `data/dist` | as in `data/dist`; also on HF |
 | `kaggle_aapl.csv` | manual download from Kaggle | Download again by hand (account needed) |
-| `btc_backfill.parquet`, `btc_backfill.csv`, `geckor_btc.parquet` | a copy made from another local project, and an early CoinGecko pull (`PLAN.md`) | Provenance not recorded here: **treat as backup only** until the source is written down |
+| `btc_backfill.parquet`, `btc_backfill.csv`, `geckor_btc.parquet` | a copy made from another local project, and an early CoinGecko pull (`docs/notes/PLAN-2026-04.md`) | Provenance not recorded here: **treat as backup only** until the source is written down |
 | `kraken_ohlcvt.parquet` (when present) | built by `fetch_kraken_ohlcvt.R` from a Kraken archive zip that is itself held only on this Mac | **Backup only**; on HF (restore from there) |
 
 ## Where Backups Live

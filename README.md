@@ -48,9 +48,12 @@ There are two `_targets.R` files.
   `targets` functions, because the `_targets.yaml` that would otherwise select
   it is gitignored and absent in worktrees.
 - **`_targets.R` at the repository root is a separate, small validation
-  pipeline.** It runs inside the T-language "rn node" sandbox prototype (T is
-  a pipeline orchestrator that this project tried and did not adopt as planned;
-  see the banner in `PLAN.md`). It is not what the dashboards are built from.
+  pipeline.** It was written for a T-language "rn node" prototype (T is a
+  pipeline orchestrator that this project tried and did not adopt as planned;
+  see the banner in [`docs/notes/PLAN-2026-04.md`](docs/notes/PLAN-2026-04.md)).
+  A pipeline step can run as a Nix build, which Nix may isolate depending on
+  its settings; a `nix develop` session is not isolated. It is not what the
+  dashboards are built from.
 
 ## Data and credentials
 

@@ -9,6 +9,7 @@ may be stale. Re-verify against current targets before relying on any number.
 |------|------------|
 | [`unit-vocab-census-668.md`](unit-vocab-census-668.md) | Census of where metric units and vocabulary are normalised (issue #668, phase 1). |
 | [`415-summary.md`](415-summary.md) | Audit of Alpha Architect factor strategies against our strategies (issue #415). |
+| [`PLAN-2026-04.md`](PLAN-2026-04.md) | The April 2026 implementation plan, moved here from the repository root (issue #1272). History only: its tool choices and table layout are not current. |
 
 ## Elsewhere, left in place on purpose
 
