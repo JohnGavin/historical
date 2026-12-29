@@ -153,32 +153,23 @@ source(here::here("R/plan_risk_state.R"))
 
 # ── Helper: query bt.strategy + bt.run + bt.metric for one strategy_id ──────
 .query_registry <- function(con, sid) {
-  strat <- DBI::dbGetQuery(
-    con,
-    sprintf(
-      "SELECT strategy_id, short_name, asset_class, frequency, lifecycle
-       FROM bt.strategy WHERE strategy_id = '%s'",
-      sid
-    )
-  )
-  runs <- DBI::dbGetQuery(
-    con,
-    sprintf(
-      "SELECT strategy_id, partition, pipeline_version FROM bt.run
-       WHERE strategy_id = '%s'",
-      sid
-    )
-  )
-  metrics <- DBI::dbGetQuery(
-    con,
-    sprintf(
-      "SELECT COUNT(*) AS n_rows FROM bt.metric m
-       INNER JOIN bt.run r ON m.run_uuid = r.run_uuid
-       WHERE r.strategy_id = '%s'",
-      sid
-    )
-  )
-  list(strat = strat, runs = runs, n_metric_rows = metrics$n_rows)
+  read <- function(table) {
+    DBI::dbReadTable(con, DBI::Id(schema = "bt", table = table))
+  }
+  strategy <- read("strategy")
+  run      <- read("run")
+  metric   <- read("metric")
+  strat <- strategy[
+    strategy$strategy_id == sid,
+    c("strategy_id", "short_name", "asset_class", "frequency", "lifecycle")
+  ]
+  runs <- run[run$strategy_id == sid,
+              c("strategy_id", "partition", "pipeline_version")]
+  rownames(strat) <- NULL
+  rownames(runs)  <- NULL
+  # Metric rows that belong to this strategy's runs.
+  n_rows <- sum(metric$run_uuid %in% run$run_uuid[run$strategy_id == sid])
+  list(strat = strat, runs = runs, n_metric_rows = n_rows)
 }
 
 # ── Helper: build a mock strategy override (patches hd_registry_path) ────────
@@ -264,9 +255,10 @@ test_that(".drif_register_runs schema and row counts are stable", {
     drif_metrics   = drif_metrics,
     drif_portfolio = drif_portfolio
   )
-  n_strat <- DBI::dbGetQuery(
-    con, "SELECT COUNT(*) AS n FROM bt.strategy WHERE strategy_id = 'drif'"
-  )$n
+  n_strat <- sum(
+    DBI::dbReadTable(con, DBI::Id(schema = "bt", table = "strategy"))$strategy_id ==
+      "drif"
+  )
   expect_equal(n_strat, 1L)
 
   expect_snapshot({
@@ -486,15 +478,12 @@ test_that(".avoid_worst_register_runs schema and row counts are stable", {
 
 # -- Helper: read one metric_value for one strategy_id + metric_name -------
 .query_metric_value <- function(con, sid, metric_name) {
-  DBI::dbGetQuery(
-    con,
-    sprintf(
-      "SELECT m.metric_value FROM bt.metric m
-       INNER JOIN bt.run r ON m.run_uuid = r.run_uuid
-       WHERE r.strategy_id = '%s' AND m.metric_name = '%s'",
-      sid, metric_name
-    )
-  )$metric_value
+  run    <- DBI::dbReadTable(con, DBI::Id(schema = "bt", table = "run"))
+  metric <- DBI::dbReadTable(con, DBI::Id(schema = "bt", table = "metric"))
+  metric$metric_value[
+    metric$run_uuid %in% run$run_uuid[run$strategy_id == sid] &
+      metric$metric_name == metric_name
+  ]
 }
 
 # -- #813 regression -----------------------------------------------------

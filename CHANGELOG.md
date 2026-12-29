@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-29 (registry code and tests: raw SQL replaced by DBI table reads and appends; Refs [#1272](https://github.com/JohnGavin/historical/issues/1272))
+
+### Completed
+- `packages/historicaldata/R/registry_*.R`, `strategy_ledger.R`, `admission_preregister.R` and `R/plan_artefact_registry.R` no longer write SQL text for reads and inserts. Reads go through `DBI::dbReadTable()` and are filtered in R; inserts go through `DBI::dbAppendTable()`; a table's existence is checked with `DBI::dbExistsTable()` / `DBI::dbListFields()`. The registry holds tens to a few hundred rows, so reading a whole table costs nothing.
+- Three small internal helpers in `registry_db.R`: `.hd_registry_read()`, `.hd_registry_has_table()` and `.hd_registry_append()`. `.hd_registry_has_table()` passes the quoted identifier as an SQL object because `dbExistsTable()` with a `DBI::Id` makes R print a one-time "Note: method with signature ..." message for duckdb.
+- `hd_metric_record()` and `hd_diagnostic_record()` write all rows in one append instead of one insert per row.
+- The registry tests (`test-registry-*.R`, `test-register-runs-*.R`, `test-strategy-ledger.R`, `test-aw-strategy-metrics.R`) read tables with `DBI::dbReadTable()` and write fixtures with `DBI::dbAppendTable()` / `DBI::dbCreateTable()`; every expectation is kept.
+- Raw-SQL findings in these files: 95 before, 10 after. The 10 left are the listed exceptions: the schema file run by `hd_registry_init()`, the metric and diagnostic `DELETE`, the run `UPDATE`, the stored view in `hd_strategy_ledger_register()` (call and string), and three test `CREATE SCHEMA` lines. No `DELETE`, `UPDATE`, `CREATE SCHEMA` or view call was touched.
+- `hd_leaderboard_from_registry()` now joins strategy, run and metric in dplyr, so its two `inner_join(` calls are on `tests/testthat/inner_join_allowlist.tsv` (guard #657). Both sit behind NOT NULL foreign keys; measured on a copy of the real registry: 22 of 22 runs and 368 of 368 metric rows kept.
+- Checked old against new: 123 scenarios (every changed function, on temporary registries, including error paths) run on the old and new code and compared with `identical()`: 120 identical, 3 different (below). Changing the run lookup on purpose made the comparison fail, so it can fail.
+
+### Known Limitations
+- Behaviour that differs, all on a path that was already failing or is a deliberate removal: (1) `hd_strategy_ledger_register()` no longer runs `CREATE SCHEMA IF NOT EXISTS research`; `schema.sql` (run by `hd_registry_init()`) already creates it, so a registry file that never went through `hd_registry_init()` since that line was added now fails with a DuckDB "Schema with name research does not exist" error. (2) `hd_metric_record()` given the same metric name twice in one call still fails on the primary key, but now writes none of the rows (before, the rows before the duplicate stayed). (3) The text of that primary-key error is DuckDB's append wording, not its insert wording.
+- Package code changed: run `scripts/build.sh` in the main checkout after merging.
+- Left for #1272: the remote-data reads, scripts and the exceptions list.
+
 ## 2026-12-29 (non-US share index from 1871 on the Evidence page; JST licence notice, Refs [#1178](https://github.com/JohnGavin/historical/issues/1178))
 
 ### Completed

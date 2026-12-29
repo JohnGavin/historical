@@ -32,11 +32,9 @@ test_that("hd_metric_record writes wide-form metrics as long rows", {
   )
   expect_equal(n, 4L)
 
-  rows <- DBI::dbGetQuery(
-    s$con,
-    "SELECT metric_name, metric_value FROM bt.metric WHERE run_uuid = ?
-     ORDER BY metric_name", params = list(s$uuid)
-  )
+  rows <- .hd_registry_read(s$con, "metric", "bt")
+  rows <- rows[rows$run_uuid == s$uuid, c("metric_name", "metric_value")]
+  rows <- rows[order(rows$metric_name, method = "radix"), ]
   expect_setequal(rows$metric_name, c("cagr", "max_dd", "n_months", "sharpe"))
   expect_equal(
     rows$metric_value[rows$metric_name == "sharpe"],
@@ -57,10 +55,9 @@ test_that("hd_metric_record accepts long-form metrics directly", {
   n <- hd_metric_record(s$con, s$uuid, long)
   expect_equal(n, 2L)
 
-  rows <- DBI::dbGetQuery(s$con,
-    "SELECT metric_name, metric_unit FROM bt.metric WHERE run_uuid = ?
-     ORDER BY metric_name", params = list(s$uuid)
-  )
+  rows <- .hd_registry_read(s$con, "metric", "bt")
+  rows <- rows[rows$run_uuid == s$uuid, c("metric_name", "metric_unit")]
+  rows <- rows[order(rows$metric_name, method = "radix"), ]
   expect_equal(rows$metric_unit[rows$metric_name == "max_dd"], "percent")
 })
 
@@ -72,9 +69,9 @@ test_that("hd_metric_record is idempotent (re-record overwrites)", {
   hd_metric_record(s$con, s$uuid, tibble::tibble(sharpe = 0.5), units = c(sharpe = "ratio"))
   hd_metric_record(s$con, s$uuid, tibble::tibble(sharpe = 0.9), units = c(sharpe = "ratio"))
 
-  v <- DBI::dbGetQuery(s$con,
-    "SELECT metric_value FROM bt.metric WHERE run_uuid = ?
-       AND metric_name = 'sharpe'", params = list(s$uuid))$metric_value
+  metrics <- .hd_registry_read(s$con, "metric", "bt")
+  v <- metrics$metric_value[metrics$run_uuid == s$uuid &
+                              metrics$metric_name == "sharpe"]
   expect_equal(length(v), 1L)
   expect_equal(v, 0.9)
 })
@@ -100,9 +97,9 @@ test_that("hd_diagnostic_record writes wide-form numeric diagnostics", {
   )
   expect_equal(n, 3L)
 
-  rows <- DBI::dbGetQuery(s$con,
-    "SELECT diagnostic_name, value_num FROM bt.diagnostic
-     WHERE run_uuid = ? ORDER BY diagnostic_name", params = list(s$uuid))
+  rows <- .hd_registry_read(s$con, "diagnostic", "bt")
+  rows <- rows[rows$run_uuid == s$uuid, c("diagnostic_name", "value_num")]
+  rows <- rows[order(rows$diagnostic_name, method = "radix"), ]
   expect_setequal(rows$diagnostic_name,
                   c("deflated_sharpe", "k_eff_strat", "pbo"))
 })
@@ -265,11 +262,11 @@ test_that("hd_leaderboard_from_registry aborts on legacy NA-unit rows", {
   s <- .setup_registry_with_run()
   withr::defer({ DBI::dbDisconnect(s$con, shutdown = TRUE); unlink(s$tmp) })
 
-  DBI::dbExecute(
+  DBI::dbAppendTable(
     s$con,
-    "INSERT INTO bt.metric (run_uuid, metric_name, metric_value, metric_unit)
-     VALUES (?, 'legacy_cagr', 0.05, NULL)",
-    params = list(s$uuid)
+    DBI::Id(schema = "bt", table = "metric"),
+    data.frame(run_uuid = s$uuid, metric_name = "legacy_cagr",
+               metric_value = 0.05, metric_unit = NA_character_)
   )
   expect_snapshot(
     error = TRUE,
@@ -344,6 +341,9 @@ test_that("hd_registry_leg_count_status aborts clearly on a pre-#839 registry wi
   con <- DBI::dbConnect(duckdb::duckdb(), dbdir = tmp)
   withr::defer(DBI::dbDisconnect(con, shutdown = TRUE), priority = "first")
   DBI::dbExecute(con, "CREATE SCHEMA bt")
-  DBI::dbExecute(con, "CREATE TABLE bt.strategy (strategy_id VARCHAR PRIMARY KEY, short_name VARCHAR)")
+  DBI::dbCreateTable(
+    con, DBI::Id(schema = "bt", table = "strategy"),
+    c(strategy_id = "VARCHAR PRIMARY KEY", short_name = "VARCHAR")
+  )
   expect_snapshot(error = TRUE, hd_registry_leg_count_status(con))
 })

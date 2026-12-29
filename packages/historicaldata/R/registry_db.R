@@ -159,15 +159,53 @@ hd_registry_schema_version <- function(path = hd_registry_path()) {
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
 
   vers <- tryCatch(
-    DBI::dbGetQuery(
-      con,
-      "SELECT version FROM schema_version
-       ORDER BY applied_at DESC LIMIT 1"
-    ),
+    .hd_registry_read(con, "schema_version"),
     error = function(e) NULL
   )
   if (is.null(vers) || nrow(vers) == 0L) {
     return(NA_character_)
   }
+  # Newest first; a NULL applied_at sorts last. Stable on ties.
+  vers <- vers[order(vers$applied_at, decreasing = TRUE, method = "radix"), ,
+               drop = FALSE]
   vers$version[1]
+}
+
+# Read one whole registry table as a plain data frame. `schema` is "bt" or
+# "art"; leave it NULL for a table in the default schema (`schema_version`).
+# The registry tables hold tens to a few hundred rows, so reading a whole
+# table and filtering in R costs nothing and keeps raw SQL out of the package
+# (#1272). DBI::dbReadTable() returns the same rows, order and column types as
+# SELECT * on the same table.
+.hd_registry_read <- function(con, table, schema = NULL) {
+  id <- if (is.null(schema)) {
+    DBI::Id(table = table)
+  } else {
+    DBI::Id(schema = schema, table = table)
+  }
+  DBI::dbReadTable(con, id)
+}
+
+# TRUE when `schema`.`table` exists in the registry (a missing schema gives
+# FALSE). The quoted identifier is passed as an SQL object rather than as an
+# `Id`: with an `Id`, duckdb's S4 method set is ambiguous and R prints a "Note:
+# method with signature ..." message the first time it is called in a session.
+.hd_registry_has_table <- function(con, table, schema) {
+  DBI::dbExistsTable(
+    con,
+    DBI::dbQuoteIdentifier(con, DBI::Id(schema = schema, table = table))
+  )
+}
+
+# Insert ONE row built from the named list `row`, writing exactly the columns
+# in `cols` (NA where `row` has no entry), through DBI::dbAppendTable(). Columns
+# not in `cols` are omitted, so the table's own defaults apply to them.
+.hd_registry_append <- function(con, table, schema, row, cols) {
+  vals <- lapply(cols, function(col) if (is.null(row[[col]])) NA else row[[col]])
+  names(vals) <- cols
+  DBI::dbAppendTable(
+    con,
+    DBI::Id(schema = schema, table = table),
+    as.data.frame(vals, stringsAsFactors = FALSE)
+  )
 }

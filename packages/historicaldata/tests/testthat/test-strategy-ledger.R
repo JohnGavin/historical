@@ -248,17 +248,27 @@ test_that("a registry without the research schema still works", {
   reg <- tempfile(fileext = ".duckdb")
   con <- DBI::dbConnect(duckdb::duckdb(), dbdir = reg)
   DBI::dbExecute(con, "CREATE SCHEMA bt")
-  DBI::dbExecute(con, "CREATE TABLE bt.strategy (strategy_id VARCHAR,
-    short_name VARCHAR, lifecycle VARCHAR, created_at TIMESTAMP)")
-  DBI::dbExecute(con, "INSERT INTO bt.strategy VALUES
-    ('LIVE1','live_one','stable','2026-01-01'),
-    ('OLD1','old_one','deprecated','2026-01-01')")
+  DBI::dbCreateTable(
+    con, DBI::Id(schema = "bt", table = "strategy"),
+    c(strategy_id = "VARCHAR", short_name = "VARCHAR",
+      lifecycle = "VARCHAR", created_at = "TIMESTAMP")
+  )
+  DBI::dbAppendTable(
+    con, DBI::Id(schema = "bt", table = "strategy"),
+    data.frame(
+      strategy_id = c("LIVE1", "OLD1"),
+      short_name  = c("live_one", "old_one"),
+      lifecycle   = c("stable", "deprecated"),
+      created_at  = as.POSIXct("2026-01-01", tz = "UTC")
+    )
+  )
   DBI::dbDisconnect(con, shutdown = TRUE)
   has_research <- {
     ro <- DBI::dbConnect(duckdb::duckdb(), dbdir = reg, read_only = TRUE)
     on.exit(DBI::dbDisconnect(ro, shutdown = TRUE), add = TRUE)
-    DBI::dbGetQuery(ro, "SELECT count(*) n FROM information_schema.schemata
-                         WHERE schema_name = 'research'")$n
+    # The view is the only thing in `research` the ledger creates, and DBI
+    # cannot see an empty schema, so the view's absence is the precondition.
+    as.integer(.hd_registry_has_table(ro, "strategy_ledger", "research"))
   }
   expect_equal(has_research, 0L)
 
@@ -304,12 +314,16 @@ test_that("research.strategy_ledger view matches hd_strategy_ledger()", {
   reg <- tempfile(fileext = ".duckdb")
   hd_registry_init(reg)
   con <- hd_registry_open(reg, read_only = FALSE)
-  DBI::dbExecute(con, "INSERT INTO bt.strategy (strategy_id, short_name,
-    long_name, lifecycle) VALUES ('LIVE1','live_one','Live One','stable')")
+  DBI::dbAppendTable(
+    con, DBI::Id(schema = "bt", table = "strategy"),
+    data.frame(strategy_id = "LIVE1", short_name = "live_one",
+               long_name = "Live One", lifecycle = "stable")
+  )
   hd_strategy_ledger_register(con, base_dir = d)
-  v <- tibble::as_tibble(DBI::dbGetQuery(
-    con, "SELECT * FROM research.strategy_ledger ORDER BY ledger_id"
-  ))
+  v <- tibble::as_tibble(
+    DBI::dbReadTable(con, DBI::Id(schema = "research", table = "strategy_ledger"))
+  )
+  v <- v[order(v$ledger_id, method = "radix"), ]
   DBI::dbDisconnect(con, shutdown = TRUE)
 
   r <- hd_strategy_ledger(base_dir = d, registry_path = reg)
@@ -334,8 +348,12 @@ test_that("schema.sql creates the research schema; registering with no log abort
   hd_registry_init(reg)
   con <- hd_registry_open(reg, read_only = FALSE)
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
-  n <- DBI::dbGetQuery(con, "SELECT count(*) n FROM information_schema.schemata
-                             WHERE schema_name = 'research'")$n
+  # A table can be created in `research` only if the schema exists (a missing
+  # schema is a Catalog Error), and DBI has no call that lists schemas.
+  DBI::dbWriteTable(
+    con, DBI::Id(schema = "research", table = "probe"), data.frame(x = 1)
+  )
+  n <- nrow(.hd_registry_read(con, "probe", "research"))
   expect_equal(n, 1L)
   d <- .sl_tmp_dir()
   expect_error(hd_strategy_ledger_register(con, base_dir = d),

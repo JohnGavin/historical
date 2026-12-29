@@ -23,12 +23,10 @@ test_that("hd_art_vignette_upsert inserts and is idempotent", {
   hd_art_vignette_upsert(s$con, row)
   hd_art_vignette_upsert(s$con, row)
 
-  n <- DBI::dbGetQuery(s$con,
-    "SELECT COUNT(*) AS n FROM art.vignette")$n
+  n <- nrow(.hd_registry_read(s$con, "vignette", "art"))
   expect_equal(n, 1L)
 
-  got <- DBI::dbGetQuery(s$con,
-    "SELECT html_path, status FROM art.vignette")
+  got <- .hd_registry_read(s$con, "vignette", "art")[, c("html_path", "status")]
   expect_equal(got$html_path, "leaderboard.html")
   expect_equal(got$status, "published")
 })
@@ -61,8 +59,9 @@ test_that("hd_art_diagram_upsert inserts with FK to art.vignette", {
     purpose      = "Effective number of strategies (Vertox)"
   ))
 
-  got <- DBI::dbGetQuery(s$con,
-    "SELECT diagram_id, vignette_id, diagram_type FROM art.diagram")
+  got <- .hd_registry_read(s$con, "diagram", "art")[
+    , c("diagram_id", "vignette_id", "diagram_type")
+  ]
   expect_equal(nrow(got), 1L)
   expect_equal(got$diagram_type, "plotly")
 })
@@ -173,7 +172,7 @@ test_that("hd_art_diagram_upsert is idempotent on (diagram_id)", {
   hd_art_diagram_upsert(s$con, row)
   hd_art_diagram_upsert(s$con, row)  # second call — must be a no-op
 
-  n <- DBI::dbGetQuery(s$con, "SELECT COUNT(*) AS n FROM art.diagram")$n
+  n <- nrow(.hd_registry_read(s$con, "diagram", "art"))
   expect_equal(n, 1L)
 })
 
@@ -194,8 +193,8 @@ test_that("hd_art_diagram_upsert accepts NA target_name", {
     purpose      = "Causal-DAG project overview"
   ))
 
-  got <- DBI::dbGetQuery(s$con,
-    "SELECT target_name FROM art.diagram WHERE diagram_id = 'causal-dag-mermaid'")
+  got <- .hd_registry_read(s$con, "diagram", "art")
+  got <- got[got$diagram_id == "causal-dag-mermaid", "target_name", drop = FALSE]
   expect_equal(nrow(got), 1L)
   expect_true(is.na(got$target_name))
 })
@@ -212,8 +211,8 @@ test_that("hd_art_vignette_upsert handles qmd_path = NA", {
     status      = "published"
   ))
 
-  got <- DBI::dbGetQuery(s$con,
-    "SELECT qmd_path, html_path FROM art.vignette WHERE vignette_id = 'quiz-app'")
+  got <- .hd_registry_read(s$con, "vignette", "art")
+  got <- got[got$vignette_id == "quiz-app", c("qmd_path", "html_path")]
   expect_equal(nrow(got), 1L)
   expect_true(is.na(got$qmd_path))
   expect_equal(got$html_path, "quiz-app.html")

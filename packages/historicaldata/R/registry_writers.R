@@ -104,34 +104,20 @@ hd_strategy_upsert <- function(con, strategy_row, underlying_signals = NULL,
   }
   row$leg_count <- as.integer(resolved_leg_count)
 
-  existing <- DBI::dbGetQuery(
-    con,
-    "SELECT 1 FROM bt.strategy WHERE strategy_id = ?",
-    params = list(sid)
-  )
-  if (nrow(existing) > 0L) {
+  if (sid %in% .hd_registry_read(con, "strategy", "bt")$strategy_id) {
     return(invisible(sid))
   }
 
+  # Every column is written, with NA (a NULL in the table) where the caller
+  # gave none; `lifecycle`, `superseded_by` and `created_at` are left out so
+  # the table defaults apply.
   cols <- c(
     "strategy_id", "short_name", "long_name", "asset_class",
     "frequency", "ann_factor", "directionality", "liquidity_tier",
     "time_horizon_days", "trades_per_year", "turnover_pct",
     "tags", "research_paper_doi", "leg_count"
   )
-  vals <- lapply(cols, function(col) if (is.null(row[[col]])) NA else row[[col]])
-
-  placeholders <- paste(rep("?", length(cols)), collapse = ", ")
-  col_list     <- paste(cols, collapse = ", ")
-
-  DBI::dbExecute(
-    con,
-    sprintf(
-      "INSERT INTO bt.strategy (%s) VALUES (%s)",
-      col_list, placeholders
-    ),
-    params = vals
-  )
+  .hd_registry_append(con, "strategy", "bt", row, cols)
   invisible(sid)
 }
 
@@ -184,17 +170,20 @@ hd_run_record <- function(con,
     difftime(finished_at, started_at, units = "secs")
   )
 
-  DBI::dbExecute(
-    con,
-    "INSERT INTO bt.run (
-       run_uuid, strategy_id, parent_uuid, git_sha, git_dirty,
-       pipeline_version, partition, universe_id, cost_model_id,
-       started_at, finished_at, duration_sec, status, notes
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    params = list(
-      run_uuid, strategy_id, parent_uuid, git_sha, isTRUE(git_dirty),
-      pipeline_version, partition, universe_id, cost_model_id,
-      started_at, finished_at, duration_sec, status, notes
+  .hd_registry_append(
+    con, "run", "bt",
+    row = list(
+      run_uuid = run_uuid, strategy_id = strategy_id, parent_uuid = parent_uuid,
+      git_sha = git_sha, git_dirty = isTRUE(git_dirty),
+      pipeline_version = pipeline_version, partition = partition,
+      universe_id = universe_id, cost_model_id = cost_model_id,
+      started_at = started_at, finished_at = finished_at,
+      duration_sec = duration_sec, status = status, notes = notes
+    ),
+    cols = c(
+      "run_uuid", "strategy_id", "parent_uuid", "git_sha", "git_dirty",
+      "pipeline_version", "partition", "universe_id", "cost_model_id",
+      "started_at", "finished_at", "duration_sec", "status", "notes"
     )
   )
 
@@ -251,18 +240,19 @@ hd_run_upsert <- function(con,
                           notes           = NA_character_) {
   rlang::check_installed("DBI")
 
-  existing <- DBI::dbGetQuery(
-    con,
-    "SELECT run_uuid FROM bt.run
-     WHERE strategy_id = ?
-       AND COALESCE(partition, '') = COALESCE(?, '')
-       AND COALESCE(pipeline_version, '') = COALESCE(?, '')
-     LIMIT 1",
-    params = list(strategy_id, partition, pipeline_version)
+  # An existing run is the first stored row with the same strategy, partition
+  # and pipeline_version, where a missing (NA) partition or pipeline_version
+  # matches an empty one.
+  runs <- .hd_registry_read(con, "run", "bt")
+  blank_na <- function(x) ifelse(is.na(x), "", x)
+  hit <- which(
+    runs$strategy_id == strategy_id &
+      blank_na(runs$partition) == blank_na(partition) &
+      blank_na(runs$pipeline_version) == blank_na(pipeline_version)
   )
 
-  if (nrow(existing) > 0L) {
-    run_uuid     <- existing$run_uuid[[1L]]
+  if (length(hit) > 0L) {
+    run_uuid     <- runs$run_uuid[[hit[[1L]]]]
     duration_sec <- as.numeric(difftime(finished_at, started_at, units = "secs"))
     DBI::dbExecute(
       con,

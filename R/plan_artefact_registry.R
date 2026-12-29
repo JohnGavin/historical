@@ -243,9 +243,9 @@ plan_artefact_registry <- function() {
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
 
   registry_names <- tryCatch(
-    DBI::dbGetQuery(
+    DBI::dbReadTable(
       con,
-      "SELECT short_name FROM bt.strategy"
+      DBI::Id(schema = "bt", table = "strategy")
     )$short_name,
     error = function(e) character()
   )

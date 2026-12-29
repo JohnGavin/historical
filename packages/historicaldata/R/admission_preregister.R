@@ -97,27 +97,24 @@
 .ADM_MECH_TOKEN_RE <- "\\[(?:doi:[^\\]\\s]+|#[0-9]+|wiki:[^\\]\\s]+)\\]\\s*$"
 
 # Look up one falsification run in bt.run (NULL when it cannot be resolved).
-# Parameterised SELECT (no string pasting), the convention of registry_*.R:
-# dbplyr is not a dependency of this package.
+# Read through DBI::dbReadTable() and filter in R, the convention of
+# registry_*.R: no SQL text, and dbplyr is not a dependency of this package.
 .adm_resolve_run <- function(con, run_id) {
   if (is.null(con) || !.adm_nonempty_string(run_id)) return(NULL)
-  has_table <- DBI::dbGetQuery(
-    con,
-    paste0("SELECT COUNT(*) AS n FROM information_schema.tables ",
-           "WHERE table_schema = ? AND table_name = ?"),
-    params = list("bt", "run")
-  )$n
-  if (!isTRUE(has_table > 0)) {
+  if (!.hd_registry_has_table(con, "run", "bt")) {
     cli::cli_abort(c(
       "x" = "The registry connection {.arg con} has no {.code bt.run} table.",
       "i" = "{.arg falsification_run_id} cannot be resolved; pass a registry opened with {.fn hd_registry_open}."
     ))
   }
-  DBI::dbGetQuery(
-    con,
-    "SELECT run_uuid, strategy_id, pipeline_version FROM bt.run WHERE run_uuid = ?",
-    params = list(run_id)
-  )
+  runs <- .hd_registry_read(con, "run", "bt")
+  runs <- runs[
+    which(runs$run_uuid == run_id),
+    c("run_uuid", "strategy_id", "pipeline_version"),
+    drop = FALSE
+  ]
+  rownames(runs) <- NULL
+  runs
 }
 
 #' Admission-gate validators (mechanism, kill criterion, C1)

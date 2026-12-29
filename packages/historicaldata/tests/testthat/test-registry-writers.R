@@ -27,10 +27,9 @@ test_that("hd_strategy_upsert inserts a strategy row", {
     liquidity_tier = "med"
   ))
 
-  got <- DBI::dbGetQuery(
-    con,
-    "SELECT strategy_id, short_name, asset_class FROM bt.strategy"
-  )
+  got <- .hd_registry_read(con, "strategy", "bt")[
+    , c("strategy_id", "short_name", "asset_class")
+  ]
   expect_equal(nrow(got), 1L)
   expect_equal(got$strategy_id, "cmr")
   expect_equal(got$asset_class, "commodities")
@@ -51,7 +50,7 @@ test_that("hd_strategy_upsert is idempotent (second call is a no-op)", {
   hd_strategy_upsert(con, row)
   hd_strategy_upsert(con, row)
 
-  n <- DBI::dbGetQuery(con, "SELECT COUNT(*) AS n FROM bt.strategy")$n
+  n <- nrow(.hd_registry_read(con, "strategy", "bt"))
   expect_equal(n, 1L)
 })
 
@@ -85,7 +84,7 @@ test_that("hd_run_record returns a UUID-shaped string and inserts a row", {
   uuid <- hd_run_record(con, strategy_id = "cmr", partition = "1m")
   expect_match(uuid, "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 
-  got <- DBI::dbGetQuery(con, "SELECT * FROM bt.run")
+  got <- .hd_registry_read(con, "run", "bt")
   expect_equal(nrow(got), 1L)
   expect_equal(got$strategy_id, "cmr")
   expect_equal(got$partition, "1m")
@@ -122,7 +121,7 @@ test_that("HD_GIT_SHA env var populates git_sha column", {
     hd_run_record(con, strategy_id = "cmr")
   })
 
-  sha <- DBI::dbGetQuery(con, "SELECT git_sha FROM bt.run LIMIT 1")$git_sha
+  sha <- .hd_registry_read(con, "run", "bt")$git_sha[1]
   expect_equal(sha, "abc123def456")
 })
 
@@ -141,7 +140,8 @@ test_that("hd_strategy_upsert defaults leg_count to 1 for single-signal callers"
     strategy_id = "cmr", short_name = "MR", long_name = "MR"
   ))
 
-  got <- DBI::dbGetQuery(con, "SELECT leg_count FROM bt.strategy WHERE strategy_id = 'cmr'")
+  got <- .hd_registry_read(con, "strategy", "bt")
+  got <- got[got$strategy_id == "cmr", "leg_count", drop = FALSE]
   expect_equal(got$leg_count, 1L)
 })
 
@@ -161,7 +161,8 @@ test_that("hd_strategy_upsert records an explicit leg_count", {
     leg_count = 3L
   )
 
-  got <- DBI::dbGetQuery(con, "SELECT leg_count FROM bt.strategy WHERE strategy_id = 'ensemble1'")
+  got <- .hd_registry_read(con, "strategy", "bt")
+  got <- got[got$strategy_id == "ensemble1", "leg_count", drop = FALSE]
   expect_equal(got$leg_count, 3L)
 })
 
@@ -219,7 +220,8 @@ test_that("hd_strategy_upsert does not require leg_count when underlying_signals
     underlying_signals = "sig_a"
   )
 
-  got <- DBI::dbGetQuery(con, "SELECT leg_count FROM bt.strategy WHERE strategy_id = 'single1'")
+  got <- .hd_registry_read(con, "strategy", "bt")
+  got <- got[got$strategy_id == "single1", "leg_count", drop = FALSE]
   expect_equal(got$leg_count, 1L)
 })
 

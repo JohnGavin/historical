@@ -137,32 +137,23 @@ source(here::here("R/plan_portfolio_opt.R"))
 
 # ── Helper: query bt.strategy + bt.run + bt.metric for one strategy_id ──────
 .query_registry_t3 <- function(con, sid) {
-  strat <- DBI::dbGetQuery(
-    con,
-    sprintf(
-      "SELECT strategy_id, short_name, asset_class, frequency, lifecycle
-       FROM bt.strategy WHERE strategy_id = '%s'",
-      sid
-    )
-  )
-  runs <- DBI::dbGetQuery(
-    con,
-    sprintf(
-      "SELECT strategy_id, partition, pipeline_version FROM bt.run
-       WHERE strategy_id = '%s'",
-      sid
-    )
-  )
-  metrics <- DBI::dbGetQuery(
-    con,
-    sprintf(
-      "SELECT COUNT(*) AS n_rows FROM bt.metric m
-       INNER JOIN bt.run r ON m.run_uuid = r.run_uuid
-       WHERE r.strategy_id = '%s'",
-      sid
-    )
-  )
-  list(strat = strat, runs = runs, n_metric_rows = metrics$n_rows)
+  read <- function(table) {
+    DBI::dbReadTable(con, DBI::Id(schema = "bt", table = table))
+  }
+  strategy <- read("strategy")
+  run      <- read("run")
+  metric   <- read("metric")
+  strat <- strategy[
+    strategy$strategy_id == sid,
+    c("strategy_id", "short_name", "asset_class", "frequency", "lifecycle")
+  ]
+  runs <- run[run$strategy_id == sid,
+              c("strategy_id", "partition", "pipeline_version")]
+  rownames(strat) <- NULL
+  rownames(runs)  <- NULL
+  # Metric rows that belong to this strategy's runs.
+  n_rows <- sum(metric$run_uuid %in% run$run_uuid[run$strategy_id == sid])
+  list(strat = strat, runs = runs, n_metric_rows = n_rows)
 }
 
 
@@ -260,9 +251,10 @@ test_that(".cmr_register_runs schema and row counts are stable", {
       `6m` = make_port()
     )
   )
-  n_strat <- DBI::dbGetQuery(
-    con, "SELECT COUNT(*) AS n FROM bt.strategy WHERE strategy_id = 'cmr'"
-  )$n
+  n_strat <- sum(
+    DBI::dbReadTable(con, DBI::Id(schema = "bt", table = "strategy"))$strategy_id ==
+      "cmr"
+  )
   expect_equal(n_strat, 1L)
 
   expect_snapshot({
@@ -370,9 +362,10 @@ test_that(".tom_register_runs schema and row counts are stable", {
     tom_metrics    = tom_metrics,
     tom_portfolio  = tom_portfolio
   )
-  n_strat <- DBI::dbGetQuery(
-    con, "SELECT COUNT(*) AS n FROM bt.strategy WHERE strategy_id = 'tom'"
-  )$n
+  n_strat <- sum(
+    DBI::dbReadTable(con, DBI::Id(schema = "bt", table = "strategy"))$strategy_id ==
+      "tom"
+  )
   expect_equal(n_strat, 1L)
 
   expect_snapshot({
@@ -475,9 +468,10 @@ test_that(".pso_optimal_register_runs schema and row counts are stable", {
     port_metrics   = port_metrics,
     port_combined  = port_combined
   )
-  n_strat <- DBI::dbGetQuery(
-    con, "SELECT COUNT(*) AS n FROM bt.strategy WHERE strategy_id = 'pso_optimal'"
-  )$n
+  n_strat <- sum(
+    DBI::dbReadTable(con, DBI::Id(schema = "bt", table = "strategy"))$strategy_id ==
+      "pso_optimal"
+  )
   expect_equal(n_strat, 1L)
 
   expect_snapshot({

@@ -30,28 +30,14 @@ hd_art_vignette_upsert <- function(con, vignette_row) {
     cli::cli_abort("{.field vignette_id} is required and non-empty.")
   }
 
-  existing <- DBI::dbGetQuery(
-    con,
-    "SELECT 1 FROM art.vignette WHERE vignette_id = ?",
-    params = list(vid)
-  )
-  if (nrow(existing) > 0L) return(invisible(vid))
+  if (vid %in% .hd_registry_read(con, "vignette", "art")$vignette_id) {
+    return(invisible(vid))
+  }
 
   cols <- c("vignette_id", "qmd_path", "html_path", "url", "status",
             "last_rendered_at", "last_render_sha",
             "render_warnings_n", "owner_note")
-  row <- as.list(vignette_row)
-  vals <- lapply(cols, function(col) if (is.null(row[[col]])) NA else row[[col]])
-
-  DBI::dbExecute(
-    con,
-    sprintf(
-      "INSERT INTO art.vignette (%s) VALUES (%s)",
-      paste(cols, collapse = ", "),
-      paste(rep("?", length(cols)), collapse = ", ")
-    ),
-    params = vals
-  )
+  .hd_registry_append(con, "vignette", "art", as.list(vignette_row), cols)
   invisible(vid)
 }
 
@@ -83,27 +69,13 @@ hd_art_diagram_upsert <- function(con, diagram_row) {
     cli::cli_abort("{.field vignette_id} is required.")
   }
 
-  existing <- DBI::dbGetQuery(
-    con,
-    "SELECT 1 FROM art.diagram WHERE diagram_id = ?",
-    params = list(did)
-  )
-  if (nrow(existing) > 0L) return(invisible(did))
+  if (did %in% .hd_registry_read(con, "diagram", "art")$diagram_id) {
+    return(invisible(did))
+  }
 
   cols <- c("diagram_id", "vignette_id", "section",
             "diagram_type", "target_name", "purpose")
-  row <- as.list(diagram_row)
-  vals <- lapply(cols, function(col) if (is.null(row[[col]])) NA else row[[col]])
-
-  DBI::dbExecute(
-    con,
-    sprintf(
-      "INSERT INTO art.diagram (%s) VALUES (%s)",
-      paste(cols, collapse = ", "),
-      paste(rep("?", length(cols)), collapse = ", ")
-    ),
-    params = vals
-  )
+  .hd_registry_append(con, "diagram", "art", as.list(diagram_row), cols)
   invisible(did)
 }
 
@@ -133,12 +105,11 @@ check_artefact_registry <- function(con, docs_dir, strict = TRUE) {
     cli::cli_abort("docs_dir {.path {docs_dir}} does not exist.")
   }
 
-  rows <- DBI::dbGetQuery(
-    con,
-    "SELECT vignette_id, html_path, status FROM art.vignette
-     WHERE html_path IS NOT NULL
-       AND COALESCE(status, 'published') <> 'draft'"
-  )
+  rows <- .hd_registry_read(con, "vignette", "art")
+  rows <- rows[!is.na(rows$html_path) &
+                 ifelse(is.na(rows$status), "published", rows$status) != "draft",
+               c("vignette_id", "html_path", "status"), drop = FALSE]
+  rownames(rows) <- NULL
 
   if (nrow(rows) == 0L) {
     return(invisible(tibble::tibble(

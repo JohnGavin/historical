@@ -24,19 +24,14 @@
 }
 
 .count_metric_rows <- function(con, uuid) {
-  DBI::dbGetQuery(
-    con,
-    "SELECT COUNT(*) AS n FROM bt.metric WHERE run_uuid = ?",
-    params = list(uuid)
-  )$n
+  metrics <- .hd_registry_read(con, "metric", "bt")
+  sum(metrics$run_uuid == uuid)
 }
 
 .get_metric_names <- function(con, uuid) {
-  DBI::dbGetQuery(
-    con,
-    "SELECT metric_name FROM bt.metric WHERE run_uuid = ? ORDER BY metric_name",
-    params = list(uuid)
-  )$metric_name
+  metrics <- .hd_registry_read(con, "metric", "bt")
+  # C-locale order, as the database sorted it.
+  sort(metrics$metric_name[metrics$run_uuid == uuid], method = "radix")
 }
 
 # ── test 1: end-to-end — 8 rows written ──────────────────────────────────
