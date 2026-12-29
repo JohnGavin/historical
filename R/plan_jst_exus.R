@@ -21,6 +21,10 @@
 # the index and of the country count in its unknown years. Dropping Japan over
 # 1946-47 and letting it back in 1948 would hide a loss of nearly everything in
 # dollars (6.9 yen to the dollar in 1945, 238 in 1947), so the loss is booked.
+# A country's first known year has a return too when the year before it has an
+# exchange rate: the share return of year t covers the end of t-1 to the end of
+# t, so one year is booked, weighted by the GDP of t-1. Without that rate (or
+# for the first row of the data) it has none.
 #
 # Weights: equal, or the PRIOR year's real GDP (rgdpmad * pop, real GDP per head
 # times population, one unit in every country). No look-ahead.
@@ -47,10 +51,12 @@ JST_EXUS_NAMED_UNKNOWN <- data.frame(
   stringsAsFactors = FALSE
 )
 
-# The three versions of the series. `rule` is the main one.
+# The three versions of the series. `rule` is the main one. The labels are shown
+# as they are in the chart, the tables and the captions; the page defines each
+# once in plain words.
 JST_EXUS_VERSIONS <- c(
-  rule     = "with the rule",
-  booked   = "gaps booked, no named years",
+  rule     = "Main version",
+  booked   = "Germany's reform years not adjusted",
   left_out = "Japan left out over the gap"
 )
 JST_EXUS_MAIN_VERSION <- JST_EXUS_VERSIONS[["rule"]]
@@ -117,10 +123,12 @@ jst_exus_check_input <- function(jst_raw) {
 
 # One row per country-year from the country's first known year on. Columns:
 #   usd_return      dollar return (fraction), booked in the year it is known;
-#                   NA in an unknown year and in the first known year
+#                   NA in an unknown year, and in the first known year only when
+#                   the year before has no exchange rate
 #   n_years_booked  years the return covers (1 normally, more after a gap)
 #   gdp_prior       real GDP (rgdpmad * pop) of the year before, the weight
-#   gdp_start       real GDP of the last known year, the alternative weight
+#   gdp_start       real GDP of the last known year, the alternative weight (in
+#                   the first known year, the year before it)
 #   interpolated    TRUE when the database interpolated a share return inside
 #                   the window the return covers
 # `left_out` countries book only the last year's local return and the previous
@@ -163,17 +171,27 @@ jst_exus_dollar_returns <- function(jst_raw,
       gdp_prior = dplyr::last(.data$gdp_prior),
       gdp_end = dplyr::last(.data$gdp),
       interpolated = any(.data$interp),
+      interp_last = dplyr::last(.data$interp),
       .by = c("iso", "window")
     ) |>
     dplyr::arrange(.data$iso, .data$window) |>
     dplyr::mutate(
-      xrusd_start = dplyr::lag(.data$xrusd_end),
-      gdp_start = dplyr::lag(.data$gdp_end),
+      # The first window of a country is the years up to and including its
+      # first known year. The share return of that year covers the end of the
+      # year before to its own end, so it is a valid dollar return when the
+      # year before has an exchange rate: one year, weighted by that year's GDP.
+      # Without a rate the year before, it has none. The years before it are
+      # not a gap (nothing is known to begin with) and are never booked.
+      first_window = .data$window == min(.data$window),
+      n_years_booked = dplyr::if_else(.data$first_window, 1L, .data$n_years_booked),
+      growth = dplyr::if_else(.data$first_window, .data$growth_last, .data$growth),
+      interpolated = dplyr::if_else(.data$first_window, .data$interp_last, .data$interpolated),
+      xrusd_start = dplyr::if_else(.data$first_window, .data$xrusd_prior_end, dplyr::lag(.data$xrusd_end)),
+      gdp_start = dplyr::if_else(.data$first_window, .data$gdp_prior, dplyr::lag(.data$gdp_end)),
       .by = "iso"
     ) |>
     dplyr::mutate(
-      # Only over a real gap: the first window of a country (years before its
-      # first known year) has no start and so no return in any version.
+      # Only over a real gap, never in the first window (one year already).
       one_step = .data$iso %in% left_out & .data$n_years_booked > 1L &
         !is.na(.data$xrusd_start),
       usd_return = dplyr::if_else(

@@ -29,6 +29,12 @@ format:
           table.dataTable td, table.dataTable th { white-space: normal; padding: 4px 8px; }
           table.dataTable td:last-child { min-width: 7em; text-align: left; }
           table.dataTable { width: 100% !important; }
+          /* on a phone the small tables must fit the box, not scroll sideways */
+          @media (max-width: 500px) {
+            .tab-pane table.table th, .tab-pane table.table td {
+              padding: 2px 3px; font-size: 0.82em; white-space: normal;
+            }
+          }
           </style>
 execute:
   echo: false
@@ -283,13 +289,15 @@ ggplot(heat, aes(x = decade, y = country, fill = mean_premium)) +
 
 ## Non-US Share Index
 
-A research series, not a strategy: a yearly index of shares in `r ex$n_countries` countries outside the United States, in US dollars, from `r ex$year_range[1]` to `r ex$year_range[2]`, built from the same database (the countries are listed in the Notes tab). An *index* is a number that starts at `r JST_EXUS_BASE_LEVEL` at the end of `r ex$base_year` and moves with the average yearly return of the shares in it. It is built two ways. *Equal-weighted* counts every country the same. *GDP-weighted* counts each country by the size of its economy in the year before (real GDP, gross domestic product: the value of what the country produces, with price rises removed), so the index never uses information from the year it measures.
+**From `r ex$year_range[1]` to `r ex$year_range[2]`, shares outside the United States grew by `r pct1(cagr(V[["rule"]], "equal", "whole"))` a year in US dollars when every country counts the same, and by `r pct1(cagr(V[["rule"]], "gdp", "whole"))` a year when each counts by the size of its economy.** These are yearly rates, compounded, before inflation and costs. This is a research series, not a strategy: nothing here is a trading rule.
+
+The series is a yearly *index* of shares in `r ex$n_countries` countries outside the United States, built from the same database (the countries are listed in the Notes tab). An index is a number that starts at `r JST_EXUS_BASE_LEVEL` at the end of `r ex$base_year` and moves with the average yearly return of the shares in it. It is built two ways. *Equal-weighted* counts every country the same. *GDP-weighted* counts each country by the size of its economy in the year before (real GDP, gross domestic product: the value of what the country produces, with price rises removed), so the index never uses information from the year it measures. The figures above and the chart are the "`r V[["rule"]]`"; two variants that treat gaps differently are compared further down.
 
 Each yearly return is the local-currency return of the shares, with dividends, converted into dollars with the database's exchange rates: a currency that loses value against the dollar lowers the dollar return. Few countries have data at the start: `r ex$n_first_year` in `r ex$year_range[1]`, `r ex$n_by_milestone` by `r ex$milestone_year` and `r ex$n_countries` at the end (lower panel), so the early index rests on a handful of markets.
 
 ```{r exus-chart}
 #| label: exus-chart
-#| fig-cap: !expr 'paste0("Non-US share index in US dollars, yearly, ", ex$year_range[1], "-", ex$year_range[2], ". Top: index level on a log scale (each equal step up is the same percentage rise), end of ", ex$base_year, " = ", JST_EXUS_BASE_LEVEL, ", main version (", V[["rule"]], "); GDP-weighted solid, equal-weighted dashed. Bottom: number of countries in the index each year. Yearly data only; markets that closed (", ex$lost_market, ") are missing; early history is not investable. Data source: JST Macrohistory Database.")'
+#| fig-cap: !expr 'paste0("Non-US share index in US dollars, yearly, ", ex$year_range[1], "-", ex$year_range[2], ". Top: index level on a log scale (each equal step up is the same percentage rise), end of ", ex$base_year, " = ", JST_EXUS_BASE_LEVEL, ", ", V[["rule"]], "; GDP-weighted solid, equal-weighted dashed. Bottom: number of countries in the index each year. Yearly data only; markets that closed (", ex$lost_market, ") are missing; early history is not investable. Data source: JST Macrohistory Database.")'
 #| fig-alt: !expr 'paste0("Two panels. Top: line chart on a log scale of the US-dollar index of shares outside the United States, equal-weighted and GDP-weighted, ", ex$year_range[1], " to ", ex$year_range[2], ", starting at ", JST_EXUS_BASE_LEVEL, ". Bottom: step chart of the number of countries in the index, from ", ex$n_first_year, " in ", ex$year_range[1], " to ", ex$n_countries, " at the end.")'
 #| fig-width: 7
 #| fig-height: 7
@@ -342,27 +350,31 @@ p_count <- ggplot(exus_count, aes(year, n_countries)) +
 p_level / p_count + plot_layout(heights = c(3, 1))
 ```
 
-**Gaps and doubtful years.** A country is left out of the index, and out of the country count, in a year when the database has no share return or no exchange rate for it, and in the years on the list below. Its return from its last year with data to its next year with data is counted once, in that next year, and a missing share return counts as zero. `r if (!is.null(lg)) paste0(lg$country, " has no share return for ", jst_year_list(lg$gap_years), ", and its currency went from ", signif(lg$rate_start, 3), " to ", signif(lg$rate_end, 3), " per dollar between ", lg$start_year, " and ", lg$end_year, ". The main version books the whole move in ", lg$end_year, ": ", sgn_pct(lg$booked_pct), " in dollars, a lower bound for the series. Leaving ", lg$country, " out and letting it back in without the gap would book ", sgn_pct(lg$left_out_pct), " instead, which hides the loss; that version is shown as the upper bound.") else ""`
+**Gaps and doubtful years.** A country is left out of the index, and out of the country count, in a year when the database has no share return or no exchange rate for it, and in the years on the list below. Its return from its last year with data to its next year with data is counted once, in that next year, and a missing share return counts as zero. A country enters the index in its first year with a share return when the database has an exchange rate for the year before; without one it enters later. `r if (!is.null(lg)) paste0(lg$country, " has no share return for ", jst_year_list(lg$gap_years), ", and its currency went from ", signif(lg$rate_start, 3), " to ", signif(lg$rate_end, 3), " per dollar between ", lg$start_year, " and ", lg$end_year, ". The ", V[["rule"]], " books the whole move in ", lg$end_year, ": ", sgn_pct(lg$booked_pct), " in dollars, a lower bound for the series. Leaving ", lg$country, " out and letting it back in without the gap would book ", sgn_pct(lg$left_out_pct), " instead, which hides the loss; that variant is shown as the upper bound.") else ""`
 
 ```{r exus-named}
 #| label: exus-named
-#| tbl-cap: !expr 'paste0("Country-years treated as unknown although the database has numbers for them. Their return is booked in the next year with data. Data source: JST Macrohistory Database.")'
+#| tbl-cap: !expr 'paste0("Country-years that the ", V[["rule"]], " treats as unknown on purpose, with the reason for each. Where the database has no exchange rate the year is unknown anyway; for the other years the database has numbers, but the exchange rate is out of step with share prices, so they are not used. The return is booked in the next year with data. Data source: JST Macrohistory Database.")'
 
 ex$named |>
   transmute(Country = country, Year = year, Why = reason) |>
   knitr::kable(format = "html", align = "lll", table.attr = 'class="table table-sm"')
 ```
 
-**How much the treatment matters.** The table gives the compound yearly return (the single yearly rate that would give the same total growth) in percent, by version and period. The versions differ only in how gaps are treated: "`r V[["booked"]]`" differs from the main version only in the named years, and "`r V[["left_out"]]`" only in the gap of that one country.
+**How much the treatment matters.** The table gives the compound yearly return (the single yearly rate that would give the same total growth) in percent, by version and period. There are three versions, and they differ only in how gaps are treated:
+
+- **`r V[["rule"]]`**: the treatment described above, with the German years on the list counted as unknown.
+- **`r V[["booked"]]`**: the same, except that the German years on the list are used as the database gives them.
+- **`r V[["left_out"]]`**: the same as the `r V[["rule"]]`, except that the one country with a long gap is left out through its gap and counted again afterwards with only the last year's move, which hides the loss. It is an upper bound for that gap; the `r V[["rule"]]` is the lower bound.
 
 ```{r exus-versions}
 #| label: exus-versions
-#| tbl-cap: !expr 'paste0("Compound yearly return of the non-US share index in US dollars, in percent a year, by version and period. ", V[["rule"]], " is the main version. ", V[["left_out"]], " is an upper bound for that gap; the main version is the lower bound. Data source: JST Macrohistory Database.")'
+#| tbl-cap: !expr 'paste0("Compound yearly return of the non-US share index in US dollars, in percent a year, by version and period. Each version is named once, on its first row. Data source: JST Macrohistory Database.")'
 
 exus_periods <- c("whole", "before", "since")
 exus_tab <- do.call(rbind, lapply(unname(V), function(v) {
   data.frame(
-    Version = v,
+    Version = c(v, rep("", length(exus_periods) - 1L)),
     Period = vapply(exus_periods, period_lbl, character(1)),
     `Equal-weighted` = vapply(exus_periods, function(p) cagr(v, "equal", p), numeric(1)),
     `GDP-weighted` = vapply(exus_periods, function(p) cagr(v, "gdp", p), numeric(1)),
@@ -373,13 +385,13 @@ knitr::kable(exus_tab, format = "html", digits = 2, row.names = FALSE,
              align = "llrr", table.attr = 'class="table table-sm"')
 ```
 
-The main version with weights of the last year with data instead of the year before gives `r pct1(ex$gdp_start_cagr_pct)` a year over the whole period, against `r pct1(cagr(V[["rule"]], "gdp", "whole"))` for the GDP-weighted main version.
+The `r V[["rule"]]` with weights of the last year with data instead of the year before gives `r pct1(ex$gdp_start_cagr_pct)` a year over the whole period, against `r pct1(cagr(V[["rule"]], "gdp", "whole"))` for the GDP-weighted `r V[["rule"]]`.
 
 **Overlap with a fund.** EFA (the iShares MSCI EAFE exchange-traded fund) holds large and medium-size shares in developed markets outside the United States and Canada. The table compares yearly returns of the index and of the fund, dividends included, over the `r chk_gdp$n_years` years from `r chk_gdp$first_year` to `r chk_gdp$last_year` that both cover. *Correlation* is how closely they move together (the nearer the top of its scale, the more in step). *Tracking error* is how much the yearly gap between them varies (its standard deviation). This describes the overlap; it is not a pass or fail test, because the index had been seen when the comparison was planned.
 
 ```{r exus-check}
 #| label: exus-check
-#| tbl-cap: !expr 'paste0("Non-US share index (main version) against EFA, yearly, ", chk_gdp$first_year, "-", chk_gdp$last_year, " (", chk_gdp$n_years, " years), dividends included, US dollars. Data source: JST Macrohistory Database; EFA adjusted closes held in this project.")'
+#| tbl-cap: !expr 'paste0("Non-US share index (", V[["rule"]], ") against EFA, yearly, ", chk_gdp$first_year, "-", chk_gdp$last_year, " (", chk_gdp$n_years, " years), dividends included, US dollars. Data source: JST Macrohistory Database; EFA adjusted closes held in this project.")'
 
 ce <- chk_row("equal")
 cg <- chk_row("gdp")
@@ -396,11 +408,11 @@ data.frame(
 
 The rule for what comes next: if the GDP-weighted index were more than `r ex$gap_threshold_points` points a year from the fund, weights by stock market size would be built next; otherwise a second dataset is not worth it. The gap is `r t2(abs(ex$gdp_gap_points))` points, so market-size weights are `r if (ex$market_size_proposed) "proposed next" else "not proposed"`. The comparison covers only `r chk_gdp$first_year` to `r chk_gdp$last_year`, so it supports nothing about the index before `r ex$split_year`.
 
-**Years to read with care.** Every country-year of the main version with a dollar return above `r sgn_pct(ex$extreme_limits_pct[["high"]])` or below `r sgn_pct(ex$extreme_limits_pct[["low"]])`. They are listed for the reader to judge; none is removed from the index. "Years covered" is more than one where a gap's return was booked in one year.
+**Years to read with care.** Every country-year of the `r V[["rule"]]` with a dollar return above `r sgn_pct(ex$extreme_limits_pct[["high"]])` or below `r sgn_pct(ex$extreme_limits_pct[["low"]])`. They are listed for the reader to judge; none is removed from the index. "Years covered" is more than one where a gap's return was booked in one year.
 
 ```{r exus-extreme}
 #| label: exus-extreme
-#| tbl-cap: !expr 'paste0("Country-years of the main version above ", sgn_pct(ex$extreme_limits_pct[["high"]]), " or below ", sgn_pct(ex$extreme_limits_pct[["low"]]), " in US dollars. Data source: JST Macrohistory Database.")'
+#| tbl-cap: !expr 'paste0("Country-years of the ", V[["rule"]], " above ", sgn_pct(ex$extreme_limits_pct[["high"]]), " or below ", sgn_pct(ex$extreme_limits_pct[["low"]]), " in US dollars. Data source: JST Macrohistory Database.")'
 
 ex$extreme |>
   transmute(Country = country, Year = year,

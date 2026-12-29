@@ -176,3 +176,43 @@ testthat::test_that("the Notes link the non-US code by a derived line number", {
   src <- paste(.src(), collapse = "\n")
   testthat::expect_true(grepl("R/plan_jst_exus.R#L`r plan_jst_exus_line`", src, fixed = TRUE))
 })
+
+testthat::test_that("the Non-US tab opens with the result, from the targets, before any explanation", {
+  tab <- .exus_tab()
+  first <- tab[nzchar(trimws(tab))][2]  # the line after the "## " heading
+  testthat::expect_true(grepl('cagr(V[["rule"]], "equal", "whole")', first, fixed = TRUE))
+  testthat::expect_true(grepl('cagr(V[["rule"]], "gdp", "whole")', first, fixed = TRUE))
+  testthat::expect_true(grepl("before inflation and costs", first, fixed = TRUE))
+  testthat::expect_true(grepl("research series, not a strategy", first, fixed = TRUE))
+})
+
+testthat::test_that("the version labels are plain words, defined once, and the table names each once", {
+  src <- paste(.src(), collapse = "\n")
+  tab <- paste(.exus_tab(), collapse = "\n")
+  # the old jargon label is gone from the page and from the code that makes it
+  testthat::expect_false(grepl("with the rule", src, fixed = TRUE))
+  testthat::expect_false(grepl("main version", tab, fixed = TRUE))
+  plan <- paste(readLines(here::here("R", "plan_jst_exus.R"), warn = FALSE), collapse = "\n")
+  testthat::expect_false(grepl("with the rule", plan, fixed = TRUE))
+  # each version label is defined once, as a bold list item
+  for (key in c("rule", "booked", "left_out")) {
+    pat <- paste0('- **`r V[["', key, '"]]`**', collapse = "")
+    testthat::expect_equal(sum(grepl(pat, .exus_tab(), fixed = TRUE)), 1L, info = key)
+  }
+  # the versions table shows a version's name on its first row only
+  testthat::expect_true(grepl('Version = c(v, rep("", length(exus_periods) - 1L))', tab, fixed = TRUE))
+})
+
+testthat::test_that("the named-years caption agrees with the reasons (no exchange rate in 1945)", {
+  tab <- paste(.exus_tab(), collapse = "\n")
+  testthat::expect_false(grepl("although the database has numbers", tab, fixed = TRUE))
+  testthat::expect_true(grepl("Where the database has no exchange rate the year is unknown anyway", tab, fixed = TRUE))
+})
+
+testthat::test_that("every caption in the Non-US tab starts with a capital letter", {
+  tab <- .exus_tab()
+  caps <- tab[grepl("^#\\| (fig|tbl)-cap:", tab)]
+  testthat::expect_gte(length(caps), 5L)
+  first_char <- sub("^#\\| (fig|tbl)-cap: !expr 'paste0\\(\"(.).*$", "\\2", caps)
+  testthat::expect_true(all(grepl("^[A-Z]$", first_char)), info = paste(caps, collapse = "\n"))
+})

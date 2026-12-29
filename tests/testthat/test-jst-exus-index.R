@@ -123,12 +123,42 @@ testthat::test_that("leaving a country out over a named year drops that year's l
   testthat::expect_equal(.at(r, "CCC", 2002), 1.2 * 0.1 / 0.5 - 1)
 })
 
-testthat::test_that("leaving a country out over its gap never creates a return before its first known year", {
-  # Share returns start in 2002; the years before are not a gap but a missing start.
-  raw <- .cty("KKK", 2000:2004, eq_tr = c(NA, NA, 0.1, 0.1, 0.1), xrusd = 1)
-  r <- jst_exus_dollar_returns(raw, named_unknown = .none, left_out = "KKK")
-  testthat::expect_true(is.na(.at(r, "KKK", 2002)))
-  testthat::expect_equal(.at(r, "KKK", 2003), 0.1)
+testthat::test_that("the first known year has a dollar return when the year before has a rate", {
+  # Share returns start in 2002 but the rate exists from 2000. The return of
+  # 2002 covers the end of 2001 to the end of 2002 and the rate of 2001 is known:
+  # 1.2 * 2 / 4 - 1 = -0.4, one year booked (never the unknown years before it).
+  raw <- .cty("LLL", 2000:2004, eq_tr = c(NA, NA, 0.2, 0.1, 0.1), xrusd = c(1, 2, 4, 4, 4),
+              rgdp = 1, pop = c(10, 20, 40, 80, 160), interp = c(1, NA, NA, NA, NA))
+  for (lo in list(character(), "LLL")) {
+    r <- jst_exus_dollar_returns(raw, named_unknown = .none, left_out = lo)
+    testthat::expect_equal(.at(r, "LLL", 2002), 1.2 * 2 / 4 - 1)
+    testthat::expect_equal(.at(r, "LLL", 2002, "n_years_booked"), 1L)
+    # weighted by the previous year's GDP (2001), which is also its "start" weight
+    testthat::expect_equal(.at(r, "LLL", 2002, "gdp_prior"), 20)
+    testthat::expect_equal(.at(r, "LLL", 2002, "gdp_start"), 20)
+    # only the booked year can be flagged: the 2000 interpolation is outside it
+    testthat::expect_false(.at(r, "LLL", 2002, "interpolated"))
+    testthat::expect_equal(.at(r, "LLL", 2003), 1.1 * 4 / 4 - 1)
+  }
+  # the country enters the index in 2002, not in 2003
+  r <- jst_exus_dollar_returns(raw, named_unknown = .none)
+  r$version <- "v"
+  ix <- jst_exus_index_from(r, "equal")
+  testthat::expect_equal(ix$year, 2002:2004)
+  testthat::expect_equal(ix$n_countries, c(1L, 1L, 1L))
+})
+
+testthat::test_that("the first known year has no dollar return when the year before has no rate or does not exist", {
+  # no rate in 2001: the starting rate is unknown, so no return in 2002
+  gap <- .cty("MMM", 2000:2003, eq_tr = c(NA, NA, 0.2, 0.1), xrusd = c(1, NA, 4, 4))
+  r <- jst_exus_dollar_returns(gap, named_unknown = .none)
+  testthat::expect_true(is.na(.at(r, "MMM", 2002)))
+  testthat::expect_equal(.at(r, "MMM", 2003), 0.1)
+  # the first row of the data has no year before it
+  first <- .cty("NNN", 2000:2002, eq_tr = c(0.3, 0.1, 0.1), xrusd = c(2, 4, 4))
+  r2 <- jst_exus_dollar_returns(first, named_unknown = .none)
+  testthat::expect_true(is.na(.at(r2, "NNN", 2000)))
+  testthat::expect_equal(.at(r2, "NNN", 2001), 1.1 * 2 / 4 - 1)
 })
 
 testthat::test_that("the default named list is Germany 1923, 1945, 1946 and 1948, each with a reason", {
