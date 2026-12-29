@@ -114,3 +114,124 @@ testthat::test_that("vignette-shared.js waits for a toggle that Quarto adds afte
   testthat::expect_true(grepl("obs.disconnect()", js, fixed = TRUE))
   testthat::expect_true(grepl("setTimeout", js, fixed = TRUE))
 })
+
+# ---- Non-US Share Index tab (Refs #1178) ------------------------------------
+
+.exus_tab <- function() {
+  src <- .src()
+  start <- grep("^## Non-US Share Index", src)
+  end <- grep("^## Notes", src)
+  testthat::expect_length(start, 1L)
+  src[start:(end - 1L)]
+}
+
+testthat::test_that("the Non-US Share Index tab sits between the heatmap and the notes", {
+  tabs <- grep("^## ", .src(), value = TRUE)[1:4]
+  testthat::expect_equal(
+    tabs, c("## Key finding", "## Equity Premium Heatmap", "## Non-US Share Index", "## Notes")
+  )
+})
+
+testthat::test_that("the tab reads its numbers from the jst_exus targets", {
+  src <- paste(.src(), collapse = "\n")
+  for (nm in c("jst_exus_index", "jst_exus_check", "jst_exus_summary")) {
+    testthat::expect_true(grepl(paste0('safe_tar_read("', nm, '")'), src, fixed = TRUE), info = nm)
+  }
+})
+
+testthat::test_that("the tab's prose types no number: every figure is inline R from a target", {
+  tab <- .exus_tab()
+  # drop code chunks, then inline R, then look for digits
+  in_chunk <- cumsum(grepl("^```\\{r", tab)) - cumsum(grepl("^```$", tab)) > 0
+  prose <- tab[!in_chunk & !grepl("^```", tab)]
+  prose <- gsub("`r [^`]*`", "", prose)
+  testthat::expect_false(any(grepl("[0-9]", prose)), info = paste(prose[grepl("[0-9]", prose)], collapse = " | "))
+})
+
+testthat::test_that("the tab names countries, not codes, draws no pie and has a caption and alt text", {
+  tab <- paste(.exus_tab(), collapse = "\n")
+  testthat::expect_false(grepl("coord_polar|geom_bar|geom_col", tab))
+  testthat::expect_true(grepl("fig-cap:", tab, fixed = TRUE))
+  testthat::expect_true(grepl("fig-alt:", tab, fixed = TRUE))
+  testthat::expect_true(grepl("Country = country", tab, fixed = TRUE))
+  testthat::expect_false(grepl("Country = iso", tab, fixed = TRUE))
+  testthat::expect_true(grepl("scale_y_log10", tab, fixed = TRUE))
+  # same dark panel as the heatmap, so the chart reads in light and dark mode
+  testthat::expect_true(grepl("#1a1a1a", tab, fixed = TRUE))
+})
+
+testthat::test_that("the licence notice and both citations are on the page, the data sources file and the hd_jst help", {
+  page <- paste(.src(), collapse = "\n")
+  ds <- paste(readLines(here::here("docs", "DATA_SOURCES.md"), warn = FALSE), collapse = "\n")
+  help <- paste(readLines(here::here("packages", "historicaldata", "R", "jst.R"), warn = FALSE), collapse = "\n")
+  rd <- paste(readLines(here::here("packages", "historicaldata", "man", "hd_jst.Rd"), warn = FALSE), collapse = "\n")
+  for (txt in list(page, ds, help, rd)) {
+    testthat::expect_true(grepl("CC BY-NC-SA 4.0", txt, fixed = TRUE))
+    testthat::expect_true(grepl("Rate of Return on Everything", txt, fixed = TRUE))
+    testthat::expect_true(grepl("Macrofinancial History and the New Business Cycle Facts", txt, fixed = TRUE))
+  }
+})
+
+testthat::test_that("the Notes link the non-US code by a derived line number", {
+  src <- paste(.src(), collapse = "\n")
+  testthat::expect_true(grepl("R/plan_jst_exus.R#L`r plan_jst_exus_line`", src, fixed = TRUE))
+})
+
+testthat::test_that("the Non-US tab opens with the result, from the targets, before any explanation", {
+  tab <- .exus_tab()
+  first <- tab[nzchar(trimws(tab))][2]  # the line after the "## " heading
+  testthat::expect_true(grepl('cagr(V[["rule"]], "equal", "whole")', first, fixed = TRUE))
+  testthat::expect_true(grepl('cagr(V[["rule"]], "gdp", "whole")', first, fixed = TRUE))
+  testthat::expect_true(grepl("before inflation and costs", first, fixed = TRUE))
+  testthat::expect_true(grepl("research series, not a strategy", first, fixed = TRUE))
+})
+
+testthat::test_that("the version labels are plain words, defined once, and the table names each once", {
+  src <- paste(.src(), collapse = "\n")
+  tab <- paste(.exus_tab(), collapse = "\n")
+  # the old jargon label is gone from the page and from the code that makes it
+  testthat::expect_false(grepl("with the rule", src, fixed = TRUE))
+  testthat::expect_false(grepl("main version", tab, fixed = TRUE))
+  plan <- paste(readLines(here::here("R", "plan_jst_exus.R"), warn = FALSE), collapse = "\n")
+  testthat::expect_false(grepl("with the rule", plan, fixed = TRUE))
+  # each version label is defined once, as a bold list item
+  for (key in c("rule", "booked", "left_out")) {
+    pat <- paste0('- **`r V[["', key, '"]]`**', collapse = "")
+    testthat::expect_equal(sum(grepl(pat, .exus_tab(), fixed = TRUE)), 1L, info = key)
+  }
+  # the versions table shows a version's name on its first row only
+  testthat::expect_true(grepl('Version = c(v, rep("", length(exus_periods) - 1L))', tab, fixed = TRUE))
+})
+
+testthat::test_that("the named-years caption agrees with the reasons (no exchange rate in 1945)", {
+  tab <- paste(.exus_tab(), collapse = "\n")
+  testthat::expect_false(grepl("although the database has numbers", tab, fixed = TRUE))
+  testthat::expect_true(grepl("Where the database has no exchange rate the year is unknown anyway", tab, fixed = TRUE))
+})
+
+testthat::test_that("every caption in the Non-US tab starts with a capital letter", {
+  tab <- .exus_tab()
+  caps <- tab[grepl("^#\\| (fig|tbl)-cap:", tab)]
+  testthat::expect_gte(length(caps), 5L)
+  first_char <- sub("^#\\| (fig|tbl)-cap: !expr 'paste0\\(\"(.).*$", "\\2", caps)
+  testthat::expect_true(all(grepl("^[A-Z]$", first_char)), info = paste(caps, collapse = "\n"))
+})
+
+testthat::test_that("the licence note claims no consultation date, only the release and the build date", {
+  src <- paste(.src(), collapse = "\n")
+  testthat::expect_false(grepl("Consulted", src, fixed = TRUE))
+  testthat::expect_true(grepl("Release 6 of the database and was built on", src, fixed = TRUE))
+})
+
+testthat::test_that("the country-count sentence does not repeat itself when the milestone count equals the final count", {
+  tab <- paste(.exus_tab(), collapse = "\n")
+  testthat::expect_true(grepl('ex$n_by_milestone == ex$n_countries', tab, fixed = TRUE))
+  testthat::expect_true(grepl('paste0("all ", ex$n_countries, " by ", ex$milestone_year)', tab, fixed = TRUE))
+  testthat::expect_true(grepl("the earliest decades rest on a handful of markets", tab, fixed = TRUE))
+})
+
+testthat::test_that("the chart subtitle starts with the version name, without a 'Version:' prefix", {
+  tab <- paste(.exus_tab(), collapse = "\n")
+  testthat::expect_false(grepl('paste0("Version: "', tab, fixed = TRUE))
+  testthat::expect_true(grepl('subtitle = paste0(V[["rule"]], "; end of "', tab, fixed = TRUE))
+})
