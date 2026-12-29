@@ -114,19 +114,17 @@ hd_metric_record <- function(con, run_uuid, metrics, units = NULL) {
     params = c(list(run_uuid), as.list(long$metric_name))
   )
 
-  for (i in seq_len(nrow(long))) {
-    DBI::dbExecute(
-      con,
-      "INSERT INTO bt.metric (run_uuid, metric_name, metric_value, metric_unit)
-       VALUES (?, ?, ?, ?)",
-      params = list(
-        run_uuid,
-        long$metric_name[i],
-        long$metric_value[i],
-        long$metric_unit[i]
-      )
+  DBI::dbAppendTable(
+    con,
+    DBI::Id(schema = "bt", table = "metric"),
+    data.frame(
+      run_uuid     = run_uuid,
+      metric_name  = long$metric_name,
+      metric_value = long$metric_value,
+      metric_unit  = long$metric_unit,
+      stringsAsFactors = FALSE
     )
-  }
+  )
   invisible(nrow(long))
 }
 
@@ -162,20 +160,17 @@ hd_diagnostic_record <- function(con, run_uuid, diagnostics) {
     params = c(list(run_uuid), as.list(long$diagnostic_name))
   )
 
-  for (i in seq_len(nrow(long))) {
-    DBI::dbExecute(
-      con,
-      "INSERT INTO bt.diagnostic
-         (run_uuid, diagnostic_name, value_num, value_text)
-       VALUES (?, ?, ?, ?)",
-      params = list(
-        run_uuid,
-        long$diagnostic_name[i],
-        long$value_num[i],
-        long$value_text[i]
-      )
+  DBI::dbAppendTable(
+    con,
+    DBI::Id(schema = "bt", table = "diagnostic"),
+    data.frame(
+      run_uuid        = run_uuid,
+      diagnostic_name = long$diagnostic_name,
+      value_num       = long$value_num,
+      value_text      = long$value_text,
+      stringsAsFactors = FALSE
     )
-  }
+  )
   invisible(nrow(long))
 }
 
@@ -230,29 +225,34 @@ hd_leaderboard_from_registry <- function(con,
                                          latest_per_partition = TRUE) {
   rlang::check_installed("DBI")
 
-  sql <- "
-    SELECT
-      s.strategy_id,
-      s.short_name,
-      s.long_name,
-      s.asset_class,
-      s.frequency,
-      s.directionality,
-      r.run_uuid,
-      r.partition,
-      r.git_sha,
-      r.pipeline_version,
-      r.started_at,
-      m.metric_value AS value,
-      m.metric_unit  AS unit
-    FROM bt.strategy s
-      JOIN bt.run    r ON r.strategy_id = s.strategy_id
-      JOIN bt.metric m ON m.run_uuid     = r.run_uuid
-    WHERE m.metric_name = ?
-    ORDER BY s.strategy_id, r.partition, r.started_at DESC
-  "
+  # strategy x run x metric, one row per (strategy, run) that recorded the
+  # metric; newest run first within a (strategy_id, partition).
+  strategy <- dplyr::select(
+    .hd_registry_read(con, "strategy", "bt"),
+    "strategy_id", "short_name", "long_name", "asset_class", "frequency",
+    "directionality"
+  )
+  run <- dplyr::select(
+    .hd_registry_read(con, "run", "bt"),
+    "run_uuid", "strategy_id", "partition", "git_sha", "pipeline_version",
+    "started_at"
+  )
+  metric <- .hd_registry_read(con, "metric", "bt")
+  metric <- dplyr::filter(metric, .data$metric_name == !!metric_name)
+  metric <- dplyr::select(
+    metric, "run_uuid", value = "metric_value", unit = "metric_unit"
+  )
 
-  out <- DBI::dbGetQuery(con, sql, params = list(metric_name))
+  out <- dplyr::inner_join(strategy, run, by = "strategy_id")
+  out <- dplyr::inner_join(out, metric, by = "run_uuid")
+  out <- dplyr::arrange(
+    out, .data$strategy_id, .data$partition, dplyr::desc(.data$started_at)
+  )
+  out <- dplyr::select(
+    out, "strategy_id", "short_name", "long_name", "asset_class", "frequency",
+    "directionality", "run_uuid", "partition", "git_sha", "pipeline_version",
+    "started_at", "value", "unit"
+  )
   out <- tibble::as_tibble(out)
 
   if (isTRUE(latest_per_partition) && nrow(out) > 0L) {
@@ -400,11 +400,11 @@ hd_registry_leg_count_status <- function(con) {
   # added by hd_registry_init()'s idempotent migration, which a read-only
   # connection cannot apply. Abort with an actionable message rather than
   # surfacing a DuckDB Binder Error.
-  strategy_cols <- DBI::dbGetQuery(
-    con,
-    "SELECT column_name FROM information_schema.columns
-     WHERE table_schema = 'bt' AND table_name = 'strategy'"
-  )$column_name
+  strategy_cols <- if (.hd_registry_has_table(con, "strategy", "bt")) {
+    DBI::dbListFields(con, DBI::Id(schema = "bt", table = "strategy"))
+  } else {
+    character(0)
+  }
   if (!"leg_count" %in% strategy_cols) {
     cli::cli_abort(c(
       "x" = "{.field bt.strategy} has no {.field leg_count} column.",
@@ -413,31 +413,30 @@ hd_registry_leg_count_status <- function(con) {
       "i" = "Run {.code hd_registry_init()} (idempotent) to add it."
     ))
   }
-  sql <- "
-    SELECT
-      s.strategy_id,
-      s.leg_count,
-      EXISTS (
-        SELECT 1
-        FROM bt.run r
-        JOIN bt.diagnostic d ON d.run_uuid = r.run_uuid
-        WHERE r.strategy_id = s.strategy_id
-          AND d.diagnostic_name = 'leg_blend_manufactured_sharpe'
-      ) AS has_leg_calibration
-    FROM bt.strategy s
-    WHERE s.leg_count > 1
-    ORDER BY s.strategy_id
-  "
-  out <- DBI::dbGetQuery(con, sql)
-  out <- tibble::as_tibble(out)
+  strategy <- .hd_registry_read(con, "strategy", "bt")
+  run <- .hd_registry_read(con, "run", "bt")
+  diagnostic <- .hd_registry_read(con, "diagnostic", "bt")
+
+  # Strategies with at least one run that carries the calibration diagnostic.
+  calibrated_runs <- diagnostic$run_uuid[
+    diagnostic$diagnostic_name == "leg_blend_manufactured_sharpe"
+  ]
+  calibrated <- unique(run$strategy_id[run$run_uuid %in% calibrated_runs])
+
+  composite <- strategy[which(strategy$leg_count > 1L), , drop = FALSE]
+  composite <- composite[order(composite$strategy_id, method = "radix"), ,
+                         drop = FALSE]
+  out <- tibble::tibble(
+    strategy_id = composite$strategy_id,
+    leg_count = composite$leg_count,
+    has_leg_calibration = composite$strategy_id %in% calibrated
+  )
   if (nrow(out) == 0L) {
     out <- tibble::tibble(
       strategy_id = character(0),
       leg_count = integer(0),
       has_leg_calibration = logical(0)
     )
-  } else {
-    out$has_leg_calibration <- as.logical(out$has_leg_calibration)
   }
   out
 }
