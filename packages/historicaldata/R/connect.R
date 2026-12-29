@@ -36,6 +36,10 @@ hd_connect <- function() {
 #' built). Query a view by name, for example `DBI::dbReadTable(con, "name")`;
 #' `DBI::dbListTables()` does not list registered views.
 #'
+#' The views are a snapshot: the list of cached files is fixed when this
+#' function runs, so a file downloaded afterwards has no view on an open
+#' connection. Reconnect after downloading.
+#'
 #' @param cache_dir Path to local cache directory
 #' @return DBI connection with views registered
 #' @family infrastructure

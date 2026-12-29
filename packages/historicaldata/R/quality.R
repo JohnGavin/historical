@@ -3,6 +3,27 @@ utils::globalVariables(c(
   "gap_days", "pct_change", "n_jumps", "max_abs_log_ret"
 ))
 
+# Lazy frame over the dataset file with a `close` column holding the price the
+# audit uses: adjusted_close where the registry schema has it (the legacy
+# `adjusted` column is aliased at read time, as hd_ohlcv() does), else close.
+# Stops with a clear error when the file has neither the expected column.
+.hd_priced_lazy <- function(dataset, ds, call = rlang::caller_env()) {
+  price_col <- if ("adjusted_close" %in% ds$schema) "adjusted_close" else "close"
+  lf <- duckplyr::read_parquet_duckdb(hd_dataset_source(dataset))
+  aliased <- .hd_alias_adjusted_close(lf, lf |> utils::head(0) |> dplyr::collect() |> names())
+  if (!price_col %in% aliased$col_names) {
+    cli::cli_abort(
+      c(
+        "x" = "{.val {dataset}} has no {.val {price_col}} column to audit.",
+        "i" = "Columns present: {.val {aliased$col_names}}."
+      ),
+      class = "hd_price_column_missing",
+      call = call
+    )
+  }
+  aliased$lf |> dplyr::mutate(close = !!rlang::sym(price_col))
+}
+
 #' Detect price jumps across all tickers in a dataset
 #'
 #' Finds dates where the absolute log return exceeds a threshold.
@@ -21,21 +42,23 @@ hd_jumps <- function(dataset = "equity_daily", threshold = 0.4, n = 100) {
   ds <- hd_datasets()[[dataset]]
   if (is.null(ds)) cli::cli_abort("Unknown dataset: {dataset}")
 
-  price_col <- if ("adjusted_close" %in% ds$schema) "adjusted_close" else "close"
   # The SQL this replaced printed the threshold with six decimals and the
   # limit as an integer; keep exactly that.
   threshold <- as.numeric(sprintf("%f", threshold))
   n <- as.integer(n)
 
-  # dd$ln() is DuckDB's own LN, which (as the SQL did) stops with an error on a
-  # zero or negative price rather than returning -Inf or NaN.
+  # dd$ln() is DuckDB's own LN, which stops with an error on a zero or negative
+  # argument. The real equity_daily file holds non-positive back-adjusted prices
+  # (dividend adjustment can push an old price below zero), so the return is
+  # left undefined (NA) when either price is not positive, as it already was
+  # for a zero previous close; such a row is never flagged.
+  #
   # One lazy duckplyr pipeline over the parquet file; nothing but the (at most
   # n) flagged rows leaves DuckDB. The log return and the sort use the
   # unrounded value, the output the rounded one, as before.
-  out <- duckplyr::read_parquet_duckdb(hd_dataset_source(dataset)) |>
-    dplyr::mutate(close = !!rlang::sym(price_col)) |>
+  out <- .hd_priced_lazy(dataset, ds) |>
     dplyr::mutate(prev_close = dplyr::lag(close, order_by = date), .by = ticker) |>
-    dplyr::mutate(log_ret = dd$ln(close / dplyr::if_else(prev_close == 0, NA_real_, prev_close))) |>
+    dplyr::mutate(log_ret = dd$ln(dplyr::if_else(close > 0 & prev_close > 0, close / prev_close, NA_real_))) |>
     dplyr::filter(abs(log_ret) > !!threshold) |>
     dplyr::arrange(dplyr::desc(abs(log_ret))) |>
     utils::head(n) |>
@@ -65,11 +88,9 @@ hd_quality <- function(dataset = "equity_daily", jump_threshold = 0.4) {
   ds <- hd_datasets()[[dataset]]
   if (is.null(ds)) cli::cli_abort("Unknown dataset: {dataset}")
 
-  price_col <- if ("adjusted_close" %in% ds$schema) "adjusted_close" else "close"
   jump_threshold <- as.numeric(sprintf("%f", jump_threshold))   # six decimals, as the SQL did
 
-  out <- duckplyr::read_parquet_duckdb(hd_dataset_source(dataset)) |>
-    dplyr::mutate(close = !!rlang::sym(price_col)) |>
+  out <- .hd_priced_lazy(dataset, ds) |>
     dplyr::mutate(
       prev_close = dplyr::lag(close, order_by = date),
       prev_date = dplyr::lag(date, order_by = date),
@@ -77,7 +98,7 @@ hd_quality <- function(dataset = "equity_daily", jump_threshold = 0.4) {
     ) |>
     dplyr::filter(!is.na(prev_close)) |>
     dplyr::mutate(
-      log_ret = dd$ln(close / dplyr::if_else(prev_close == 0, NA_real_, prev_close)),
+      log_ret = dd$ln(dplyr::if_else(close > 0 & prev_close > 0, close / prev_close, NA_real_)),
       gap_days = dd$datediff("day", prev_date, date)
     ) |>
     dplyr::summarise(

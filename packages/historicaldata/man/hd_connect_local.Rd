@@ -18,6 +18,11 @@ called \verb{<name>} (an Arrow dataset handed to DuckDB, so no SQL text is
 built). Query a view by name, for example \code{DBI::dbReadTable(con, "name")};
 \code{DBI::dbListTables()} does not list registered views.
 }
+\details{
+The views are a snapshot: the list of cached files is fixed when this
+function runs, so a file downloaded afterwards has no view on an open
+connection. Reconnect after downloading.
+}
 \seealso{
 Other infrastructure: 
 \code{\link{hd_cache_clear}()},

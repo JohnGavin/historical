@@ -2,9 +2,10 @@
 #
 # Both read the dataset through hd_dataset_source(), so they run offline here.
 # The bundled equity sample carries the legacy column `adjusted`, while the
-# registry (and so the two functions) asks for `adjusted_close`; the fixtures
-# below are therefore the sample rows with that one column renamed, or a few
-# hand-made rows whose answer is worked out in the comment above them.
+# registry asks for `adjusted_close`; both functions alias it at read time
+# (the same alias hd_ohlcv() and hd_lazy() apply), so the sample is used
+# unmodified. The other fixtures are a few hand-made rows whose answer is
+# worked out in the comment above them.
 #
 # Every test forbids a silent fall-back from duckplyr to plain R
 # (local_no_duckplyr_fallback()): on the remote file a fall-back would download
@@ -20,13 +21,13 @@ local_equity_source <- function(path, env = parent.frame()) {
   invisible(path)
 }
 
-# The bundled equity sample with the registry's column name.
+# The bundled equity sample, unmodified (column `adjusted`), through the
+# HD_USE_SAMPLE_DATA seam. Returns the rows with the column the oracle uses.
 local_sample_equity <- function(env = parent.frame()) {
+  local_sample_data(env)
   eq <- arrow::read_parquet(historicaldata:::hd_sample_path("equity_daily"))
+  stopifnot("adjusted" %in% names(eq), !("adjusted_close" %in% names(eq)))
   names(eq)[names(eq) == "adjusted"] <- "adjusted_close"
-  path <- withr::local_tempfile(fileext = ".parquet", .local_envir = env)
-  write_ts_parquet(eq, path)
-  local_equity_source(path, env)
   eq
 }
 
@@ -102,6 +103,26 @@ test_that("hd_jumps finds a hand-made jump up and down, and ignores a zero previ
   ))
 })
 
+test_that("hd_jumps and hd_quality leave the return undefined at a non-positive price instead of erroring", {
+  skip_if_not_installed("arrow")
+  local_no_duckplyr_fallback()
+  # The real equity_daily file holds negative back-adjusted prices. NEG: -1, -2
+  # (no return is defined at or after a non-positive price), 4 (previous -2),
+  # then 8 (+log 2, a real jump). Only that last return is defined.
+  path <- withr::local_tempfile(fileext = ".parquet")
+  write_ts_parquet(tibble::tibble(
+    date = as.POSIXct(c("2024-01-01", "2024-01-02", "2024-01-03", "2024-01-04"), tz = "UTC"),
+    ticker = "NEG", adjusted_close = c(-1, -2, 4, 8)
+  ), path)
+  local_equity_source(path)
+  got <- hd_jumps(threshold = 0.4)
+  expect_equal(got$date, as.Date("2024-01-04"))
+  expect_equal(got$log_ret, 0.6931)
+  q <- hd_quality(jump_threshold = 0.4)
+  expect_equal(q$n_jumps, 1)
+  expect_equal(q$max_abs_log_ret, 0.693)
+})
+
 test_that("hd_jumps takes the threshold with six decimals, as the SQL version did", {
   skip_if_not_installed("arrow")
   local_no_duckplyr_fallback()
@@ -121,6 +142,59 @@ test_that("hd_jumps takes the threshold with six decimals, as the SQL version di
 test_that("hd_jumps and hd_quality reject an unknown dataset", {
   expect_error(hd_jumps("no_such_dataset"), "Unknown dataset")
   expect_error(hd_quality("no_such_dataset"), "Unknown dataset")
+})
+
+test_that("hd_jumps and hd_quality run on the unmodified bundled sample (adjusted aliased at read time)", {
+  skip_if_not_installed("arrow")
+  local_no_duckplyr_fallback()
+  local_sample_data()
+  expect_s3_class(hd_jumps("equity_daily", threshold = 0.02, n = 5), "tbl_df")
+  q <- hd_quality("equity_daily", jump_threshold = 0.02)
+  expect_s3_class(q, "tbl_df")
+  expect_gt(nrow(q), 0L)
+})
+
+test_that("hd_jumps and hd_quality give a clear error when the price column is missing", {
+  skip_if_not_installed("arrow")
+  local_no_duckplyr_fallback()
+  path <- withr::local_tempfile(fileext = ".parquet")
+  write_ts_parquet(tibble::tibble(
+    date = as.POSIXct(c("2024-01-01", "2024-01-02"), tz = "UTC"),
+    ticker = "AAA", price = c(1, 2)
+  ), path)
+  local_equity_source(path)
+  expect_error(hd_jumps("equity_daily"), class = "hd_price_column_missing")
+  expect_error(hd_quality("equity_daily"), "has no .adjusted_close. column",
+               class = "hd_price_column_missing")
+})
+
+test_that("hd_jumps and hd_quality still read a file that already has adjusted_close", {
+  skip_if_not_installed("arrow")
+  local_no_duckplyr_fallback()
+  path <- withr::local_tempfile(fileext = ".parquet")
+  write_ts_parquet(tibble::tibble(
+    date = as.POSIXct(c("2024-01-01", "2024-01-02"), tz = "UTC"),
+    ticker = "AAA", adjusted_close = c(100, 200)
+  ), path)
+  local_equity_source(path)
+  expect_equal(nrow(hd_jumps(threshold = 0.4)), 1L)
+  expect_equal(hd_quality(jump_threshold = 0.4)$n_jumps, 1)
+})
+
+test_that("hd_jumps and hd_quality use close for a dataset without adjusted_close", {
+  skip_if_not_installed("arrow")
+  local_no_duckplyr_fallback()
+  path <- withr::local_tempfile(fileext = ".parquet")
+  write_ts_parquet(tibble::tibble(
+    date = as.POSIXct(c("2024-01-01", "2024-01-02"), tz = "UTC"),
+    ticker = "BTC", close = c(100, 200)
+  ), path)
+  local_equity_source(path)
+  ds <- names(Filter(function(d) !("adjusted_close" %in% d$schema) && "close" %in% d$schema,
+                     hd_datasets()))[1]
+  skip_if(is.na(ds), "no close-only dataset in the registry")
+  expect_equal(nrow(hd_jumps(ds, threshold = 0.4)), 1L)
+  expect_equal(hd_quality(ds, jump_threshold = 0.4)$n_jumps, 1)
 })
 
 # --- hd_quality -------------------------------------------------------------
