@@ -633,9 +633,10 @@ hd_strategy_spec_trial_count <- function(base_dir = NULL) {
 
 #' Register the strategy ledger as a DuckDB view
 #'
-#' Creates \code{CREATE SCHEMA IF NOT EXISTS research} and the view
-#' \code{research.strategy_ledger} on a read-write registry connection. The
-#' view reads the research-log parquet files directly
+#' Creates only the view \code{research.strategy_ledger} on a read-write
+#' registry connection. It does not create the \code{research} schema: the
+#' schema (and \code{bt.strategy}) must already exist from
+#' \code{hd_registry_init()}. The view reads the research-log parquet files directly
 #' (\code{read_parquet(<glob>)}, as \code{hd_rlog_connect()} does) and unions
 #' \code{bt.strategy} rows with \code{lifecycle = 'stable'}. It stores no
 #' data: \code{registry.duckdb} is gitignored and rebuilt, so the view is only
@@ -643,8 +644,9 @@ hd_strategy_spec_trial_count <- function(base_dir = NULL) {
 #' of \code{hd_strategy_ledger()}.
 #'
 #' @param con Read-write DBI connection to the registry (see
-#'   \code{hd_registry_open(read_only = FALSE)}); must already contain
-#'   \code{bt.strategy} (\code{hd_registry_init()}).
+#'   \code{hd_registry_open(read_only = FALSE)}); must already contain the
+#'   \code{research} schema and \code{bt.strategy}, both created by
+#'   \code{hd_registry_init()}.
 #' @param base_dir Override research-log base directory (see
 #'   \code{hd_rlog_path()}).
 #' @return Invisibly, \code{"research.strategy_ledger"}.

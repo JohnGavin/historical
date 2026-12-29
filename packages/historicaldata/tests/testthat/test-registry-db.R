@@ -44,9 +44,11 @@ test_that("hd_registry_init creates a DuckDB file with all bt and art tables", {
 
   # Nothing extra: across every schema the registry holds exactly these tables
   # plus schema_version.
-  expect_setequal(
-    DBI::dbListTables(con),
-    c(bt_expected, art_expected, "schema_version")
+  # Compared as sorted vectors (multisets): expect_setequal() would ignore a
+  # stray table that reuses an expected name in another schema.
+  expect_equal(
+    sort(DBI::dbListTables(con)),
+    sort(c(bt_expected, art_expected, "schema_version"))
   )
 
   # schema_version rows inserted by the bootstrap (1.1.0 added by #839's
