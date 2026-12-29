@@ -216,3 +216,22 @@ testthat::test_that("every caption in the Non-US tab starts with a capital lette
   first_char <- sub("^#\\| (fig|tbl)-cap: !expr 'paste0\\(\"(.).*$", "\\2", caps)
   testthat::expect_true(all(grepl("^[A-Z]$", first_char)), info = paste(caps, collapse = "\n"))
 })
+
+testthat::test_that("the licence note claims no consultation date, only the release and the build date", {
+  src <- paste(.src(), collapse = "\n")
+  testthat::expect_false(grepl("Consulted", src, fixed = TRUE))
+  testthat::expect_true(grepl("Release 6 of the database and was built on", src, fixed = TRUE))
+})
+
+testthat::test_that("the country-count sentence does not repeat itself when the milestone count equals the final count", {
+  tab <- paste(.exus_tab(), collapse = "\n")
+  testthat::expect_true(grepl('ex$n_by_milestone == ex$n_countries', tab, fixed = TRUE))
+  testthat::expect_true(grepl('paste0("all ", ex$n_countries, " by ", ex$milestone_year)', tab, fixed = TRUE))
+  testthat::expect_true(grepl("the earliest decades rest on a handful of markets", tab, fixed = TRUE))
+})
+
+testthat::test_that("the chart subtitle starts with the version name, without a 'Version:' prefix", {
+  tab <- paste(.exus_tab(), collapse = "\n")
+  testthat::expect_false(grepl('paste0("Version: "', tab, fixed = TRUE))
+  testthat::expect_true(grepl('subtitle = paste0(V[["rule"]], "; end of "', tab, fixed = TRUE))
+})
