@@ -8,6 +8,7 @@
 - `hd_metric_record()` and `hd_diagnostic_record()` write all rows in one append instead of one insert per row.
 - The registry tests (`test-registry-*.R`, `test-register-runs-*.R`, `test-strategy-ledger.R`, `test-aw-strategy-metrics.R`) read tables with `DBI::dbReadTable()` and write fixtures with `DBI::dbAppendTable()` / `DBI::dbCreateTable()`; every expectation is kept.
 - Raw-SQL findings in these files: 95 before, 10 after. The 10 left are the listed exceptions: the schema file run by `hd_registry_init()`, the metric and diagnostic `DELETE`, the run `UPDATE`, the stored view in `hd_strategy_ledger_register()` (call and string), and three test `CREATE SCHEMA` lines. No `DELETE`, `UPDATE`, `CREATE SCHEMA` or view call was touched.
+- `hd_leaderboard_from_registry()` now joins strategy, run and metric in dplyr, so its two `inner_join(` calls are on `tests/testthat/inner_join_allowlist.tsv` (guard #657). Both sit behind NOT NULL foreign keys; measured on a copy of the real registry: 22 of 22 runs and 368 of 368 metric rows kept.
 - Checked old against new: 123 scenarios (every changed function, on temporary registries, including error paths) run on the old and new code and compared with `identical()`: 120 identical, 3 different (below). Changing the run lookup on purpose made the comparison fail, so it can fail.
 
 ### Known Limitations
