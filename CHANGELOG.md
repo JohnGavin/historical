@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-29 (non-US share index from 1871 on the Evidence page; JST licence notice, Refs [#1178](https://github.com/JohnGavin/historical/issues/1178))
+
+### Completed
+- New `R/plan_jst_exus.R` with four targets, registered in `docs/_targets.R`: `jst_exus_returns` (dollar return of every country-year, three versions), `jst_exus_index` (year, version, weighting, return in percent, index level, number of countries, number interpolated), `jst_exus_check` (overlap with EFA) and `jst_exus_summary` (every figure the page quotes). Research series only: no strategy, no leaderboard row, no signal.
+- Dollar return = (1 + local return) x rate of the year before / rate of the year - 1 (rate = local currency per dollar). Weights: equal, or real GDP per head x population of the YEAR BEFORE (no look-ahead). A country-year is unknown when the share return or the rate is missing, or for Germany 1923, 1945, 1946, 1948 (named, each with a reason); the return from the last known year to the next is booked once, in the next year, and the country is out of the index and of the count in between. Missing local returns inside a gap count as 0%. Versions: "with the rule" (main), "gaps booked, no named years", "Japan left out over the gap" (upper bound; the main version is the lower bound).
+- Result, compound yearly return in dollars, 1871-2020: with the rule 8.42% equal-weighted, 8.00% GDP-weighted (7.86% with the weights of the last known year); gaps booked, no named years 8.89% and 8.78%; Japan left out over the gap 8.48% and 8.09%. From 1970 all versions give 11.31% and 10.28%. These match the independent probe to two decimals.
+- EFA overlap, 2002-2020 (19 years), dividends included: correlation 0.98 (equal) and 0.97 (GDP); tracking error 5.56% and 4.43%; index 8.45% and 7.45% a year against 6.00% for EFA, a gap of 2.46 and 1.46 points. The GDP-weighted gap is within the 2-point limit set beforehand, so market-size weights are not proposed. The comparison supports nothing before 1970.
+- Evidence page: new tab "Non-US Share Index" (log-scale chart with the number of countries beneath, the named years with reasons, compound returns by version and period, the EFA table, every country-year above +150% or below -60%, limits). Every figure in its text comes from a target. Notes tab: licence (CC BY-NC-SA 4.0), the rates-of-return citation, build date as consulted date, link to the new code.
+- Licence notice and both citations the site asks for (the bank-ratio one is not used) added to `docs/DATA_SOURCES.md`, the `hd_jst()` help (`man/hd_jst.Rd`, `docs/api-historicaldata.md` regenerated; `historicaldata` 0.7.1 to 0.7.2) and the Evidence page. `docs/DASHBOARDS.md` row updated.
+- Tests: `test-jst-exus-index.R` (made-up data; each check seen to fail on a deliberately broken version) and new cases in `test-evidence-page-structure.R`.
+
+### Known Limitations
+- The counts at the start are 5 countries in 1871 and 12 by 1900 (the plan said 8 and 15: those are countries with a local share return; a dollar return also needs a rate and a known year before it). A country's first dollar return could use the rate of the year before its first share return; not done, so the figures match the probe.
+- Yearly only; markets that closed (Russia after 1917) are missing; early history is not investable. Market-size weights (Big Bang dataset) are not built (left for #1178).
+- `jst_exus_check` reads `hd_ohlcv("EFA")`, so it carries the known nanosecond-to-date warning of that accessor.
+
 ## 2026-12-27 (research harness, part 1: daily bars, every trial logged first; Refs [#1270](https://github.com/JohnGavin/historical/issues/1270))
 
 ### Completed

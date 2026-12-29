@@ -114,3 +114,65 @@ testthat::test_that("vignette-shared.js waits for a toggle that Quarto adds afte
   testthat::expect_true(grepl("obs.disconnect()", js, fixed = TRUE))
   testthat::expect_true(grepl("setTimeout", js, fixed = TRUE))
 })
+
+# ---- Non-US Share Index tab (Refs #1178) ------------------------------------
+
+.exus_tab <- function() {
+  src <- .src()
+  start <- grep("^## Non-US Share Index", src)
+  end <- grep("^## Notes", src)
+  testthat::expect_length(start, 1L)
+  src[start:(end - 1L)]
+}
+
+testthat::test_that("the Non-US Share Index tab sits between the heatmap and the notes", {
+  tabs <- grep("^## ", .src(), value = TRUE)[1:4]
+  testthat::expect_equal(
+    tabs, c("## Key finding", "## Equity Premium Heatmap", "## Non-US Share Index", "## Notes")
+  )
+})
+
+testthat::test_that("the tab reads its numbers from the jst_exus targets", {
+  src <- paste(.src(), collapse = "\n")
+  for (nm in c("jst_exus_index", "jst_exus_check", "jst_exus_summary")) {
+    testthat::expect_true(grepl(paste0('safe_tar_read("', nm, '")'), src, fixed = TRUE), info = nm)
+  }
+})
+
+testthat::test_that("the tab's prose types no number: every figure is inline R from a target", {
+  tab <- .exus_tab()
+  # drop code chunks, then inline R, then look for digits
+  in_chunk <- cumsum(grepl("^```\\{r", tab)) - cumsum(grepl("^```$", tab)) > 0
+  prose <- tab[!in_chunk & !grepl("^```", tab)]
+  prose <- gsub("`r [^`]*`", "", prose)
+  testthat::expect_false(any(grepl("[0-9]", prose)), info = paste(prose[grepl("[0-9]", prose)], collapse = " | "))
+})
+
+testthat::test_that("the tab names countries, not codes, draws no pie and has a caption and alt text", {
+  tab <- paste(.exus_tab(), collapse = "\n")
+  testthat::expect_false(grepl("coord_polar|geom_bar|geom_col", tab))
+  testthat::expect_true(grepl("fig-cap:", tab, fixed = TRUE))
+  testthat::expect_true(grepl("fig-alt:", tab, fixed = TRUE))
+  testthat::expect_true(grepl("Country = country", tab, fixed = TRUE))
+  testthat::expect_false(grepl("Country = iso", tab, fixed = TRUE))
+  testthat::expect_true(grepl("scale_y_log10", tab, fixed = TRUE))
+  # same dark panel as the heatmap, so the chart reads in light and dark mode
+  testthat::expect_true(grepl("#1a1a1a", tab, fixed = TRUE))
+})
+
+testthat::test_that("the licence notice and both citations are on the page, the data sources file and the hd_jst help", {
+  page <- paste(.src(), collapse = "\n")
+  ds <- paste(readLines(here::here("docs", "DATA_SOURCES.md"), warn = FALSE), collapse = "\n")
+  help <- paste(readLines(here::here("packages", "historicaldata", "R", "jst.R"), warn = FALSE), collapse = "\n")
+  rd <- paste(readLines(here::here("packages", "historicaldata", "man", "hd_jst.Rd"), warn = FALSE), collapse = "\n")
+  for (txt in list(page, ds, help, rd)) {
+    testthat::expect_true(grepl("CC BY-NC-SA 4.0", txt, fixed = TRUE))
+    testthat::expect_true(grepl("Rate of Return on Everything", txt, fixed = TRUE))
+    testthat::expect_true(grepl("Macrofinancial History and the New Business Cycle Facts", txt, fixed = TRUE))
+  }
+})
+
+testthat::test_that("the Notes link the non-US code by a derived line number", {
+  src <- paste(.src(), collapse = "\n")
+  testthat::expect_true(grepl("R/plan_jst_exus.R#L`r plan_jst_exus_line`", src, fixed = TRUE))
+})
