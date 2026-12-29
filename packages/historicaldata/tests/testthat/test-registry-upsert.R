@@ -43,13 +43,10 @@ test_that("hd_run_upsert first call inserts 1 bt.run row and returns UUID", {
     "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
   )
 
-  n <- DBI::dbGetQuery(s$con, "SELECT COUNT(*) AS n FROM bt.run")$n
+  n <- nrow(.hd_registry_read(s$con, "run", "bt"))
   expect_equal(n, 1L)
 
-  row <- DBI::dbGetQuery(
-    s$con,
-    "SELECT run_uuid, strategy_id FROM bt.run LIMIT 1"
-  )
+  row <- .hd_registry_read(s$con, "run", "bt")[1, c("run_uuid", "strategy_id")]
   expect_equal(row$run_uuid, uuid)
   expect_equal(row$strategy_id, "test_strat")
 })
@@ -89,14 +86,11 @@ test_that("hd_run_upsert second call returns same UUID and refreshes finished_at
 
   expect_equal(uuid1, uuid2)
 
-  n <- DBI::dbGetQuery(s$con, "SELECT COUNT(*) AS n FROM bt.run")$n
+  n <- nrow(.hd_registry_read(s$con, "run", "bt"))
   expect_equal(n, 1L)
 
-  row <- DBI::dbGetQuery(
-    s$con,
-    "SELECT finished_at FROM bt.run WHERE run_uuid = ?",
-    params = list(uuid2)
-  )
+  runs <- .hd_registry_read(s$con, "run", "bt")
+  row <- runs[runs$run_uuid == uuid2, "finished_at", drop = FALSE]
   # finished_at should have been updated to t2
   stored_ts <- as.POSIXct(row$finished_at, tz = "UTC")
   expect_true(as.numeric(stored_ts - t1, units = "secs") > 0)
@@ -124,11 +118,8 @@ test_that("hd_run_upsert deletes old bt.metric rows when run already exists", {
   # Insert a metric row for the first run.
   hd_metric_record(s$con, uuid, tibble::tibble(sharpe = 0.5), units = c(sharpe = "ratio"))
 
-  n_before <- DBI::dbGetQuery(
-    s$con,
-    "SELECT COUNT(*) AS n FROM bt.metric WHERE run_uuid = ?",
-    params = list(uuid)
-  )$n
+  metrics <- .hd_registry_read(s$con, "metric", "bt")
+  n_before <- sum(metrics$run_uuid == uuid)
   expect_equal(n_before, 1L)
 
   # Re-upsert the same run.
@@ -141,11 +132,8 @@ test_that("hd_run_upsert deletes old bt.metric rows when run already exists", {
   expect_equal(uuid, uuid2)
 
   # Old metric rows for this UUID must be gone (caller re-inserts fresh ones).
-  n_after <- DBI::dbGetQuery(
-    s$con,
-    "SELECT COUNT(*) AS n FROM bt.metric WHERE run_uuid = ?",
-    params = list(uuid)
-  )$n
+  metrics <- .hd_registry_read(s$con, "metric", "bt")
+  n_after <- sum(metrics$run_uuid == uuid)
   expect_equal(n_after, 0L)
 })
 
@@ -177,6 +165,6 @@ test_that("hd_run_upsert with different partition creates 2 bt.run rows", {
 
   expect_false(uuid_a == uuid_b)
 
-  n <- DBI::dbGetQuery(s$con, "SELECT COUNT(*) AS n FROM bt.run")$n
+  n <- nrow(.hd_registry_read(s$con, "run", "bt"))
   expect_equal(n, 2L)
 })

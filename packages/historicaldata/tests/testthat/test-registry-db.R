@@ -26,37 +26,34 @@ test_that("hd_registry_init creates a DuckDB file with all bt and art tables", {
   con <- hd_registry_open(tmp, read_only = TRUE)
   withr::defer(DBI::dbDisconnect(con, shutdown = TRUE))
 
-  schemas <- DBI::dbGetQuery(
-    con,
-    "SELECT schema_name FROM information_schema.schemata
-     WHERE schema_name IN ('bt', 'art') ORDER BY schema_name"
-  )
-  expect_setequal(schemas$schema_name, c("art", "bt"))
+  # Both schemas exist: a known table is reachable in each. (DBI has no call
+  # that lists schemas, so this is checked through their tables.)
+  expect_true(.hd_registry_has_table(con, "strategy", "bt"))
+  expect_true(.hd_registry_has_table(con, "vignette", "art"))
 
-  bt_tables <- DBI::dbGetQuery(
-    con,
-    "SELECT table_name FROM information_schema.tables
-     WHERE table_schema = 'bt' ORDER BY table_name"
-  )
-  expect_setequal(
-    bt_tables$table_name,
-    c("cost_model", "diagnostic", "metric", "output",
-      "params", "run", "strategy", "universe")
-  )
+  bt_expected <- c("cost_model", "diagnostic", "metric", "output",
+                   "params", "run", "strategy", "universe")
+  expect_true(all(vapply(
+    bt_expected, .hd_registry_has_table, logical(1), con = con, schema = "bt"
+  )))
 
-  art_tables <- DBI::dbGetQuery(
-    con,
-    "SELECT table_name FROM information_schema.tables
-     WHERE table_schema = 'art' ORDER BY table_name"
-  )
-  expect_setequal(
-    art_tables$table_name,
-    c("dependency", "deploy", "diagram", "vignette")
+  art_expected <- c("dependency", "deploy", "diagram", "vignette")
+  expect_true(all(vapply(
+    art_expected, .hd_registry_has_table, logical(1), con = con, schema = "art"
+  )))
+
+  # Nothing extra: across every schema the registry holds exactly these tables
+  # plus schema_version.
+  # Compared as sorted vectors (multisets): expect_setequal() would ignore a
+  # stray table that reuses an expected name in another schema.
+  expect_equal(
+    sort(DBI::dbListTables(con)),
+    sort(c(bt_expected, art_expected, "schema_version"))
   )
 
   # schema_version rows inserted by the bootstrap (1.1.0 added by #839's
   # leg_count migration; see schema.sql's "Schema version metadata" section)
-  sv <- DBI::dbGetQuery(con, "SELECT version FROM schema_version")
+  sv <- .hd_registry_read(con, "schema_version")
   expect_setequal(sv$version, c("1.0.0", "1.1.0"))
 })
 
@@ -74,7 +71,7 @@ test_that("hd_registry_init is idempotent (second call is a no-op)", {
   # 1.0.0 + 1.1.0's leg_count migration)
   con <- hd_registry_open(tmp, read_only = TRUE)
   withr::defer(DBI::dbDisconnect(con, shutdown = TRUE))
-  n <- DBI::dbGetQuery(con, "SELECT COUNT(*) AS n FROM schema_version")$n
+  n <- nrow(.hd_registry_read(con, "schema_version"))
   expect_equal(n, 2L)
 })
 
@@ -115,10 +112,10 @@ test_that("foreign keys on bt.run reject orphan strategy_id", {
   withr::defer(DBI::dbDisconnect(con, shutdown = TRUE))
 
   expect_error(
-    DBI::dbExecute(
+    DBI::dbAppendTable(
       con,
-      "INSERT INTO bt.run (run_uuid, strategy_id)
-       VALUES ('test-uuid', 'nonexistent_strategy')"
+      DBI::Id(schema = "bt", table = "run"),
+      data.frame(run_uuid = "test-uuid", strategy_id = "nonexistent_strategy")
     ),
     regexp = "Constraint|FOREIGN KEY|Violates|foreign|not present"
   )

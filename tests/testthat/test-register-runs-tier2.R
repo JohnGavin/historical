@@ -171,44 +171,33 @@ if (!exists(".make_strategy_names")) {
 
 # ── Helper: query bt.strategy + bt.run + bt.metric + bt.diagnostic ───────────
 .query_registry_t2 <- function(con, sid) {
-  strat <- DBI::dbGetQuery(
-    con,
-    sprintf(
-      "SELECT strategy_id, short_name, asset_class, frequency, lifecycle
-       FROM bt.strategy WHERE strategy_id = '%s'",
-      sid
-    )
-  )
-  runs <- DBI::dbGetQuery(
-    con,
-    sprintf(
-      "SELECT strategy_id, partition, pipeline_version FROM bt.run
-       WHERE strategy_id = '%s'",
-      sid
-    )
-  )
-  metrics <- DBI::dbGetQuery(
-    con,
-    sprintf(
-      "SELECT COUNT(*) AS n_rows FROM bt.metric m
-       INNER JOIN bt.run r ON m.run_uuid = r.run_uuid
-       WHERE r.strategy_id = '%s'",
-      sid
-    )
-  )
-  diagnostics <- DBI::dbGetQuery(
-    con,
-    sprintf(
-      "SELECT d.diagnostic_name, d.value_num FROM bt.diagnostic d
-       INNER JOIN bt.run r ON d.run_uuid = r.run_uuid
-       WHERE r.strategy_id = '%s' AND d.diagnostic_name = 'survivorship_biased'",
-      sid
-    )
-  )
+  read <- function(table) {
+    DBI::dbReadTable(con, DBI::Id(schema = "bt", table = table))
+  }
+  strategy <- read("strategy")
+  run      <- read("run")
+  metric   <- read("metric")
+  strat <- strategy[
+    strategy$strategy_id == sid,
+    c("strategy_id", "short_name", "asset_class", "frequency", "lifecycle")
+  ]
+  runs <- run[run$strategy_id == sid,
+              c("strategy_id", "partition", "pipeline_version")]
+  rownames(strat) <- NULL
+  rownames(runs)  <- NULL
+  # Metric rows that belong to this strategy's runs.
+  n_rows <- sum(metric$run_uuid %in% run$run_uuid[run$strategy_id == sid])
+  diagnostic <- read("diagnostic")
+  diagnostics <- diagnostic[
+    diagnostic$run_uuid %in% run$run_uuid[run$strategy_id == sid] &
+      diagnostic$diagnostic_name == "survivorship_biased",
+    c("diagnostic_name", "value_num")
+  ]
+  rownames(diagnostics) <- NULL
   list(
     strat        = strat,
     runs         = runs,
-    n_metric_rows = metrics$n_rows,
+    n_metric_rows = n_rows,
     diagnostics  = diagnostics
   )
 }
@@ -278,9 +267,10 @@ test_that(".stk_register_runs (stk_max) schema and row counts are stable", {
     metrics        = stk_max_metrics,
     portfolio      = stk_max_portfolio
   )
-  n_strat <- DBI::dbGetQuery(
-    con, "SELECT COUNT(*) AS n FROM bt.strategy WHERE strategy_id = 'stk_max'"
-  )$n
+  n_strat <- sum(
+    DBI::dbReadTable(con, DBI::Id(schema = "bt", table = "strategy"))$strategy_id ==
+      "stk_max"
+  )
   expect_equal(n_strat, 1L)
 
   expect_snapshot({
@@ -351,9 +341,10 @@ test_that(".stk_register_runs (stk_drif) schema and row counts are stable", {
     metrics        = stk_drif_metrics,
     portfolio      = stk_drif_portfolio
   )
-  n_strat <- DBI::dbGetQuery(
-    con, "SELECT COUNT(*) AS n FROM bt.strategy WHERE strategy_id = 'stk_drif'"
-  )$n
+  n_strat <- sum(
+    DBI::dbReadTable(con, DBI::Id(schema = "bt", table = "strategy"))$strategy_id ==
+      "stk_drif"
+  )
   expect_equal(n_strat, 1L)
 
   expect_snapshot({
@@ -422,9 +413,10 @@ test_that(".xgb_drif_register_runs schema and row counts are stable", {
     xgb_drif_metrics   = xgb_drif_metrics,
     xgb_drif_portfolio = xgb_drif_portfolio
   )
-  n_strat <- DBI::dbGetQuery(
-    con, "SELECT COUNT(*) AS n FROM bt.strategy WHERE strategy_id = 'xgb_drif'"
-  )$n
+  n_strat <- sum(
+    DBI::dbReadTable(con, DBI::Id(schema = "bt", table = "strategy"))$strategy_id ==
+      "xgb_drif"
+  )
   expect_equal(n_strat, 1L)
 
   expect_snapshot({

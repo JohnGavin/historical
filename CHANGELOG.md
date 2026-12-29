@@ -17,6 +17,44 @@
 - Package code changed: run `scripts/build.sh` in the main checkout after merging.
 - `hd_jumps("equity_daily", 0.5, 5)` on the real file took 28 s with the new code (32 s in the first measurement) and 4.5 s with the old SQL; `hd_quality("equity_daily")` took 2.2 s.
 
+## 2026-12-29 (registry code and tests: raw SQL replaced by DBI table reads and appends; Refs [#1272](https://github.com/JohnGavin/historical/issues/1272))
+
+### Completed
+- `packages/historicaldata/R/registry_*.R`, `strategy_ledger.R`, `admission_preregister.R` and `R/plan_artefact_registry.R` no longer write SQL text for reads and inserts. Reads go through `DBI::dbReadTable()` and are filtered in R; inserts go through `DBI::dbAppendTable()`; a table's existence is checked with `DBI::dbExistsTable()` / `DBI::dbListFields()`. The registry holds tens to a few hundred rows, so reading a whole table costs nothing.
+- Three small internal helpers in `registry_db.R`: `.hd_registry_read()`, `.hd_registry_has_table()` and `.hd_registry_append()`. `.hd_registry_has_table()` passes the quoted identifier as an SQL object because `dbExistsTable()` with a `DBI::Id` makes R print a one-time "Note: method with signature ..." message for duckdb.
+- `hd_metric_record()` and `hd_diagnostic_record()` write all rows in one append instead of one insert per row.
+- The registry tests (`test-registry-*.R`, `test-register-runs-*.R`, `test-strategy-ledger.R`, `test-aw-strategy-metrics.R`) read tables with `DBI::dbReadTable()` and write fixtures with `DBI::dbAppendTable()` / `DBI::dbCreateTable()`; every expectation is kept.
+- Raw-SQL findings in these files: 95 before, 10 after. The 10 left are the listed exceptions: the schema file run by `hd_registry_init()`, the metric and diagnostic `DELETE`, the run `UPDATE`, the stored view in `hd_strategy_ledger_register()` (call and string), and three test `CREATE SCHEMA` lines. No `DELETE`, `UPDATE`, `CREATE SCHEMA` or view call was touched.
+- `hd_leaderboard_from_registry()` now joins strategy, run and metric in dplyr, so its two `inner_join(` calls are on `tests/testthat/inner_join_allowlist.tsv` (guard #657). Both sit behind NOT NULL foreign keys; measured on a copy of the real registry: 22 of 22 runs and 368 of 368 metric rows kept.
+- Checked old against new: 123 scenarios (every changed function, on temporary registries, including error paths) run on the old and new code and compared with `identical()`: 120 identical, 3 different (below). Changing the run lookup on purpose made the comparison fail, so it can fail.
+
+### Known Limitations
+- Behaviour that differs, all on a path that was already failing or is a deliberate removal: (1) `hd_strategy_ledger_register()` no longer runs `CREATE SCHEMA IF NOT EXISTS research`; `schema.sql` (run by `hd_registry_init()`) already creates it, so a registry file that never went through `hd_registry_init()` since that line was added now fails with a DuckDB "Schema with name research does not exist" error. (2) `hd_metric_record()` given the same metric name twice in one call still fails on the primary key, but now writes none of the rows (before, the rows before the duplicate stayed). (3) The text of that primary-key error is DuckDB's append wording, not its insert wording.
+- Package code changed: run `scripts/build.sh` in the main checkout after merging.
+- Left for #1272: the remote-data reads, scripts and the exceptions list.
+
+## 2026-12-29 (non-US share index from 1871 on the Evidence page; JST licence notice, Refs [#1178](https://github.com/JohnGavin/historical/issues/1178))
+
+### Completed
+- New `R/plan_jst_exus.R` with four targets, registered in `docs/_targets.R`: `jst_exus_returns` (dollar return of every country-year, three versions), `jst_exus_index` (year, version, weighting, return in percent, index level, number of countries, number interpolated), `jst_exus_check` (overlap with EFA) and `jst_exus_summary` (every figure the page quotes). Research series only: no strategy, no leaderboard row, no signal.
+- Dollar return = (1 + local return) x rate of the year before / rate of the year - 1 (rate = local currency per dollar). Weights: equal, or real GDP per head x population of the YEAR BEFORE (no look-ahead). A country-year is unknown when the share return or the rate is missing, or for Germany 1923, 1945, 1946, 1948 (named, each with a reason); the return from the last known year to the next is booked once, in the next year, and the country is out of the index and of the count in between. Missing local returns inside a gap count as 0%. A country's FIRST known year has a return too when the year before has an exchange rate (the share return of year t covers the end of t-1 to the end of t): one year booked, weighted by the GDP of t-1; without that rate it has none. Versions, named in plain words on the page: "Main version", "Germany's reform years not adjusted" (the named German years used as the database gives them), "Japan left out over the gap" (upper bound; the Main version is the lower bound).
+- Result, compound yearly return in dollars, 1871-2020: Main version 8.45% equal-weighted, 8.01% GDP-weighted (7.87% with the weights of the last known year); Germany's reform years not adjusted 8.92% and 8.79%; Japan left out over the gap 8.52% and 8.11%. 1871-1969: Main version 7.01% and 6.86%. From 1970 all versions give 11.31% and 10.28%. Countries in the index: 8 in 1871 (none in 1870), 15 by 1900. These match two independent base-R computations (`jst_probe4.R`, `jst_probe5.R`) to two decimals.
+- EFA overlap, 2002-2020 (19 years), dividends included: correlation 0.98 (equal) and 0.97 (GDP); tracking error 5.56% and 4.43%; index 8.45% and 7.45% a year against 6.00% for EFA, a gap of 2.46 and 1.46 points. The GDP-weighted gap is within the 2-point limit set beforehand, so market-size weights are not proposed. The comparison supports nothing before 1970.
+- Evidence page: new tab "Non-US Share Index" (log-scale chart with the number of countries beneath, the named years with reasons, compound returns by version and period, the EFA table, every country-year above +150% or below -60%, limits). The tab opens with the result in two sentences (8.5% and 8.0% a year, before inflation and costs, a research series and not a strategy), the three versions are defined once in plain words and named the same way in chart, tables and captions, the versions table names each version once, and the named-years caption agrees with the reasons (Germany 1945 has no exchange rate in the database). On a phone-width screen the small tables fit the box. Every figure in its text comes from a target. Notes tab: licence (CC BY-NC-SA 4.0), the rates-of-return citation, build date as consulted date, link to the new code.
+- Licence notice and both citations the site asks for (the bank-ratio one is not used) added to `docs/DATA_SOURCES.md`, the `hd_jst()` help (`man/hd_jst.Rd`, `docs/api-historicaldata.md` regenerated; `historicaldata` 0.7.1 to 0.7.2) and the Evidence page. `docs/DASHBOARDS.md` row updated.
+- Tests: `test-jst-exus-index.R` (made-up data; each check seen to fail on a deliberately broken version; the first-known-year cases were written first and seen to fail on the old code) and new cases in `test-evidence-page-structure.R`.
+
+### Known Limitations
+- Yearly only; markets that closed (Russia after 1917) are missing; early history is not investable. Market-size weights (Big Bang dataset) are not built (left for #1178).
+- `jst_exus_check` reads `hd_ohlcv("EFA")`, so it carries the known nanosecond-to-date warning of that accessor.
+
+## 2026-12-29 (retire PLAN.md as history; Refs [#1272](https://github.com/JohnGavin/historical/issues/1272))
+
+### Completed
+- `PLAN.md` moved to `docs/notes/PLAN-2026-04.md` (git mv; body unchanged except that another local project is no longer named; banner reworded to say: do not use its tool choices or table layout, see `README.md` and `registry.R`). Pointers fixed in `README.md` and `RECOVERY.md`; row added to `docs/notes/README.md`.
+- `README.md`: "sandbox" wording replaced (a pipeline step can run as a Nix build, which Nix may isolate depending on its settings; a `nix develop` session is not isolated).
+- Left for #1272: the raw SQL work.
+
 ## 2026-12-27 (research harness, part 1: daily bars, every trial logged first; Refs [#1270](https://github.com/JohnGavin/historical/issues/1270))
 
 ### Completed

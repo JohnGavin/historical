@@ -30,6 +30,23 @@ Downloads and parses the JST database (Release 6): 18 countries,
 1870-2020, annual data on equity, bond, housing, bills, inflation,
 GDP, credit, and financial crises.
 }
+\section{Licence and citation}{
+
+The database is licensed under Creative Commons
+Attribution-NonCommercial-ShareAlike 4.0 (CC BY-NC-SA 4.0): use and share
+it for non-commercial purposes only, credit the authors, and share anything
+built from it on the same terms. Commercial data providers may not
+integrate it. Cite Jordà, Schularick and Taylor (2017),
+"Macrofinancial History and the New Business Cycle Facts", in \emph{NBER
+Macroeconomics Annual 2016}, volume 31, University of Chicago Press. Any
+use of rates-of-return data (\code{eq_tr}, \code{bond_tr}, \code{housing_tr},
+\code{bill_rate} and the other return columns) must also cite Jordà,
+Knoll, Kuvshinov, Schularick and Taylor (2019),
+"The Rate of Return on Everything, 1870-2015",
+\emph{Quarterly Journal of Economics} 134(3), 1225-1298. State the date the database was consulted, as statistics are
+revised. Terms: \url{https://www.macrohistory.net/database/}.
+}
+
 \examples{
 \dontshow{if (interactive()) withAutoprint(\{ # examplesIf}
 jst <- hd_jst()

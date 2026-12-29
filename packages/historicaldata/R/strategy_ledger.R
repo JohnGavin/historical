@@ -211,22 +211,20 @@ hd_strategy_idea_priorities <- function() {
   }
   con <- hd_registry_open(registry_path, read_only = TRUE)
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
-  has_bt <- DBI::dbGetQuery(
-    con,
-    "SELECT count(*) AS n FROM information_schema.tables
-     WHERE table_schema = 'bt' AND table_name = 'strategy'"
-  )$n
-  if (has_bt == 0L) {
+  if (!.hd_registry_has_table(con, "strategy", "bt")) {
     cli::cli_inform(c(
       "i" = "Registry at {.path {registry_path}} has no {.code bt.strategy}: ledger lists research-log rows only (no live strategies)."
     ))
     return(NULL)
   }
-  DBI::dbGetQuery(
-    con,
-    "SELECT strategy_id, short_name, lifecycle, created_at
-     FROM bt.strategy WHERE lifecycle = 'stable'"
-  )
+  strategies <- .hd_registry_read(con, "strategy", "bt")
+  strategies <- strategies[
+    which(strategies$lifecycle == "stable"),
+    c("strategy_id", "short_name", "lifecycle", "created_at"),
+    drop = FALSE
+  ]
+  rownames(strategies) <- NULL
+  strategies
 }
 
 # ── Writer ──────────────────────────────────────────────────────────────────
@@ -635,9 +633,10 @@ hd_strategy_spec_trial_count <- function(base_dir = NULL) {
 
 #' Register the strategy ledger as a DuckDB view
 #'
-#' Creates \code{CREATE SCHEMA IF NOT EXISTS research} and the view
-#' \code{research.strategy_ledger} on a read-write registry connection. The
-#' view reads the research-log parquet files directly
+#' Creates only the view \code{research.strategy_ledger} on a read-write
+#' registry connection. It does not create the \code{research} schema: the
+#' schema (and \code{bt.strategy}) must already exist from
+#' \code{hd_registry_init()}. The view reads the research-log parquet files directly
 #' (\code{read_parquet(<glob>)}, as \code{hd_rlog_connect()} does) and unions
 #' \code{bt.strategy} rows with \code{lifecycle = 'stable'}. It stores no
 #' data: \code{registry.duckdb} is gitignored and rebuilt, so the view is only
@@ -645,8 +644,9 @@ hd_strategy_spec_trial_count <- function(base_dir = NULL) {
 #' of \code{hd_strategy_ledger()}.
 #'
 #' @param con Read-write DBI connection to the registry (see
-#'   \code{hd_registry_open(read_only = FALSE)}); must already contain
-#'   \code{bt.strategy} (\code{hd_registry_init()}).
+#'   \code{hd_registry_open(read_only = FALSE)}); must already contain the
+#'   \code{research} schema and \code{bt.strategy}, both created by
+#'   \code{hd_registry_init()}.
 #' @param base_dir Override research-log base directory (see
 #'   \code{hd_rlog_path()}).
 #' @return Invisibly, \code{"research.strategy_ledger"}.
@@ -665,7 +665,8 @@ hd_strategy_ledger_register <- function(con, base_dir = NULL) {
   glob <- as.character(DBI::dbQuoteString(
     con, file.path(base_dir, "hypotheses", "*.parquet")
   ))
-  DBI::dbExecute(con, "CREATE SCHEMA IF NOT EXISTS research")
+  # The `research` schema is created by hd_registry_init() (schema.sql), which
+  # `con` must already have been through (see @param con).
   # The DuckDB `json` extension is NOT assumed available (it is not bundled
   # with every R duckdb build and cannot be auto-installed offline), so the
   # fields are pulled out of extra_json with regexp_extract(). The pattern
