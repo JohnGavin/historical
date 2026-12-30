@@ -13,7 +13,6 @@ paths:
   - "R/plan_turn_of_month.R"
   - "R/plan_xgb_signal.R"
   - "R/plan_ltr_momentum.R"
-  - "R/plan_guardian.R"
   - "packages/historicaldata/R/add_signal.R"
   - "packages/historicaldata/R/ecb.R"
   - "packages/historicaldata/R/guardian.R"

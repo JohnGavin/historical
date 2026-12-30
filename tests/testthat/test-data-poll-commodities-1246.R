@@ -60,10 +60,10 @@ test_that("the plan job emits sources as a JSON array of quoted names, the form 
   run <- function(sources) {
     system2(bash, c(script, shQuote(sources)), stdout = TRUE, stderr = TRUE)
   }
-  listed <- run("ecb guardian commodities cboe_vol")
-  expect_identical(listed, "[\"ecb\",\"guardian\",\"commodities\",\"cboe_vol\"]")
+  listed <- run("ecb macro commodities cboe_vol")
+  expect_identical(listed, "[\"ecb\",\"macro\",\"commodities\",\"cboe_vol\"]")
   expect_true(grepl("\"commodities\"", listed, fixed = TRUE))
-  expect_false(grepl("\"commodities\"", run("ecb guardian"), fixed = TRUE))
+  expect_false(grepl("\"commodities\"", run("ecb macro"), fixed = TRUE))
 })
 
 test_that("the poll leg commits the pending revisions and the ledger: both live under data/raw/, which it adds", {

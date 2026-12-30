@@ -682,16 +682,6 @@ returns: Tibble of Guardian API article results (headline, date, url, section)
 family: external-data
 ---
 kind: function
-name: hd_guardian_monthly
-exported: true
-signature: hd_guardian_monthly(query, section = "business", ...)
-arguments:
-  query: Search query string
-  section: Guardian section to search (default "business")
-returns: Tibble of monthly article counts for the query — useful for sentiment/news-volume signals
-family: external-data
----
-kind: function
 name: hd_jst
 exported: true
 signature: hd_jst(cache = TRUE)

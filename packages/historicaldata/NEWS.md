@@ -1,3 +1,7 @@
+# historicaldata 0.8.0
+
+* Breaking: `hd_guardian_monthly()` is removed. Its only caller was the retired monthly fetch script, and the capped samples it produced had no consumer. `hd_guardian()` is unchanged.
+
 # historicaldata 0.1.1
 
 * `hd_ohlcv()` now correctly handles mixed-dataset batches (e.g.

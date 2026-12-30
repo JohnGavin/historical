@@ -21,7 +21,7 @@ source(here::here("packages/historicaldata/R/query.R"))
 test_that("fixed plan_*.R files reference adjusted_close, never bare adjusted (#669)", {
   fixed_files <- c(
     "R/plan_backtest.R", "R/plan_etf_replication.R", "R/plan_avoid_worst.R",
-    "R/plan_circuit_breaker.R", "R/plan_factormax.R", "R/plan_guardian.R",
+    "R/plan_circuit_breaker.R", "R/plan_factormax.R",
     "R/plan_integration.R", "R/plan_nyt_sentiment.R", "R/plan_olmar.R",
     "R/plan_risk_state.R", "R/plan_quiz.R", "R/plan_vix_macro_overlay.R"
   )
