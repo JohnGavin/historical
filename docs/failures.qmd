@@ -115,8 +115,9 @@ if (!is.null(sv)) {
     Verdict = sprintf("<strong>%s</strong>", esc(not_keep$verdict)),
     `Failing test(s)` = esc(not_keep$verdict_reason),
     `Net CAGR` = pct(not_keep$net_cagr),
-    `DSR p` = ifelse(is.na(not_keep$dsr_pvalue_klogged), "not computed",
-                     format(round(not_keep$dsr_pvalue_klogged, 3), nsmall = 3)),
+    `DSR p` = ifelse(is.na(not_keep$dsr_p_used), "not computed",
+                     paste0(format(round(not_keep$dsr_p_used, 3), nsmall = 3),
+                            " (", not_keep$dsr_p_basis, ")")),
     Detection = dplyr::case_when(
       is.na(not_keep$detection_underpowered) ~ "not assessed",
       not_keep$detection_underpowered ~ "underpowered",

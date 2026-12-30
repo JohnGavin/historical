@@ -1,0 +1,162 @@
+testthat::local_edition(3)
+# The European overlay reads five fund price series from one committed file
+# instead of downloading them on every build (#1246). All data are synthetic.
+
+source(here::here("R/eur_etf_frozen.R"))
+source(here::here("R/plan_european_overlay.R"))
+
+tickers <- c("AAA", "BBB")
+labels <- c(AAA = "Fund A", BBB = "Fund B")
+
+good_prices <- function() {
+  d <- as.Date("2020-01-01") + 0:4
+  tibble::tibble(
+    date = rep(d, 2L),
+    ticker = rep(tickers, each = 5L),
+    adj_close = c(100, 101, 102, 101, 103, 50, 50.5, 51, 50, 52)
+  )
+}
+
+# ---- parsing a Yahoo reply ----
+
+chart <- function(ts, adj, close = NULL) {
+  list(chart = list(result = list(list(
+    timestamp = as.list(ts),
+    indicators = list(
+      adjclose = list(list(adjclose = as.list(adj))),
+      quote = list(list(close = as.list(if (is.null(close)) adj else close)))
+    )
+  ))))
+}
+ts0 <- as.integer(as.POSIXct("2020-01-01", tz = "UTC")) + 86400L * 0:3
+
+test_that("a chart reply parses to dates and adjusted closes", {
+  out <- eur_parse_yahoo_chart(chart(ts0, c(10, 11, 12, 13)))
+  expect_identical(names(out), c("date", "close"))
+  expect_identical(out$date, as.Date("2020-01-01") + 0:3)
+  expect_equal(out$close, c(10, 11, 12, 13))
+})
+
+test_that("a reply with no adjusted close falls back to the regular close, one with no result is NULL", {
+  r <- chart(ts0, rep(NA_real_, 4L), close = c(5, 6, 7, 8))
+  expect_equal(eur_parse_yahoo_chart(r)$close, c(5, 6, 7, 8))
+  expect_null(eur_parse_yahoo_chart(list(chart = list(result = NULL))))
+  expect_null(eur_parse_yahoo_chart(list()))
+})
+
+test_that("mismatched lengths are cut to the shorter, missing closes are dropped", {
+  out <- eur_parse_yahoo_chart(chart(ts0, c(1, NA, 3)))
+  expect_equal(out$close, c(1, 3))
+  expect_identical(out$date, as.Date("2020-01-01") + c(0L, 2L))
+})
+
+# ---- the table check ----
+
+test_that("a good table passes and comes back sorted", {
+  p <- good_prices()[10:1, ]
+  out <- eur_validate_etf_prices(p, tickers)
+  expect_identical(out$ticker, rep(tickers, each = 5L))
+  expect_false(is.unsorted(out$date[out$ticker == "AAA"]))
+})
+
+test_that("a missing fund aborts (it is never dropped silently)", {
+  p <- good_prices()[good_prices()$ticker != "BBB", ]
+  expect_error(eur_validate_etf_prices(p, tickers), class = "eur_etf_missing_ticker")
+  expect_snapshot(error = TRUE, eur_validate_etf_prices(p, tickers))
+})
+
+test_that("an unexpected fund, a repeated date and a bad price each abort", {
+  p <- good_prices()
+  extra <- rbind(p, tibble::tibble(date = p$date[1], ticker = "ZZZ", adj_close = 1))
+  expect_error(eur_validate_etf_prices(extra, tickers), class = "eur_etf_unexpected_ticker")
+  dup <- rbind(p, p[1, ])
+  expect_error(eur_validate_etf_prices(dup, tickers), class = "eur_etf_duplicate_date")
+  expect_snapshot(error = TRUE, eur_validate_etf_prices(dup, tickers))
+  for (bad in list(NA_real_, NaN, Inf, 0, -3)) {
+    q <- p
+    q$adj_close[3] <- bad
+    expect_error(eur_validate_etf_prices(q, tickers), class = "eur_etf_bad_value")
+  }
+  q <- p
+  q$adj_close[3] <- 0
+  expect_snapshot(error = TRUE, eur_validate_etf_prices(q, tickers))
+})
+
+test_that("a wrong column set or a wrong type aborts", {
+  p <- good_prices()
+  expect_error(eur_validate_etf_prices(p[c("date", "ticker")], tickers),
+               class = "eur_etf_bad_table")
+  q <- p
+  q$date <- format(q$date)
+  expect_error(eur_validate_etf_prices(q, tickers), class = "eur_etf_bad_table")
+  expect_snapshot(error = TRUE, eur_validate_etf_prices(p[c("date", "ticker")], tickers))
+})
+
+# ---- the file ----
+
+test_that("the file is read and checked; a missing file aborts", {
+  f <- tempfile(fileext = ".parquet")
+  withr::defer(unlink(f))
+  arrow::write_parquet(good_prices(), f)
+  out <- eur_read_frozen_etf(f, tickers)
+  expect_identical(nrow(out), 10L)
+  expect_error(eur_read_frozen_etf(tempfile(fileext = ".parquet"), tickers),
+               class = "eur_etf_no_file")
+  arrow::write_parquet(good_prices()[good_prices()$ticker == "AAA", ], f)
+  expect_error(eur_read_frozen_etf(f, tickers), class = "eur_etf_missing_ticker")
+})
+
+test_that("the committed file holds all five funds with the right types", {
+  path <- here::here("data", "raw", "eur_etf.parquet")
+  expect_true(file.exists(path))
+  out <- eur_read_frozen_etf(path, EUR_ETF_TICKERS)
+  expect_setequal(unique(out$ticker), EUR_ETF_TICKERS)
+  expect_s3_class(out$date, "Date")
+})
+
+# ---- returns and the regime join ----
+
+test_that("returns are day-over-day changes of the adjusted close, joined to the regime", {
+  p <- eur_validate_etf_prices(good_prices(), tickers)
+  d <- unique(p$date)
+  regime <- tibble::tibble(date = d[-1L], regime = "calm", exposure = 1, rf_lag = 0)
+  out <- eur_daily_from_prices(p, regime, tickers, labels)
+  a <- out[out$ticker == "AAA", ]
+  expect_equal(a$eu_ret, c(101 / 100 - 1, 102 / 101 - 1, 101 / 102 - 1, 103 / 101 - 1))
+  expect_identical(unique(a$label), "Fund A")
+  expect_identical(names(out), c("date", "ticker", "label", "eu_ret", "regime", "exposure", "rf_lag"))
+  # a date the regime table lacks is dropped (the first return day here)
+  regime2 <- regime[-1L, ]
+  out2 <- eur_daily_from_prices(p, regime2, tickers, labels)
+  expect_identical(nrow(out2[out2$ticker == "AAA", ]), 3L)
+})
+
+# ---- the target ----
+
+test_that("the eur_daily target makes no network call and reads the frozen file", {
+  tl <- plan_european_overlay()
+  cmd <- deparse(tl[[which(vapply(tl, function(t) identical(t$settings$name, "eur_daily"),
+                                  logical(1)))]]$command$expr[[1]])
+  expect_false(any(grepl("fromJSON|yahoo|download|url", cmd, ignore.case = TRUE)))
+  expect_true(any(grepl("eur_read_frozen_etf", cmd, fixed = TRUE)))
+  nm <- vapply(tl, function(t) t$settings$name, character(1))
+  expect_true("eur_etf_file" %in% nm)
+})
+
+test_that("the target body reproduces the pipeline result on synthetic inputs", {
+  tl <- plan_european_overlay()
+  cmd <- tl[[which(vapply(tl, function(t) identical(t$settings$name, "eur_daily"),
+                          logical(1)))]]$command$expr[[1]]
+  f <- tempfile(fileext = ".parquet")
+  withr::defer(unlink(f))
+  arrow::write_parquet(good_prices(), f)
+  d <- unique(good_prices()$date)
+  env <- list2env(list(
+    eur_etf_file = f,
+    eur_params = list(eu_tickers = tickers, eu_ticker_labels = labels),
+    rsc_regime = tibble::tibble(date = d, regime = "calm", exposure = 1, rf_lag = 0)
+  ), envir = new.env(parent = globalenv()))
+  out <- eval(cmd, envir = env)
+  expect_identical(sort(unique(out$ticker)), tickers)
+  expect_identical(nrow(out), 8L)
+})

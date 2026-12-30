@@ -1,16 +1,17 @@
 #' Create a DuckDB connection for remote Parquet access
 #'
 #' Returns a DBI connection to an ephemeral DuckDB instance.
-#' DuckDB 0.10+ supports `hf://datasets/...` URLs natively — no httpfs needed.
-#' httpfs is loaded as a fallback for non-HF HTTPS URLs.
+#' DuckDB 0.10+ understands `hf://datasets/...` URLs, but the httpfs extension
+#' serves them, so it is installed and loaded here. A clean CI runner without it
+#' failed every `hf://` read (run 52810402149 of dashboard-freshness.yml).
 #'
 #' @return DBI connection object
 #' @family infrastructure
 #' @export
 hd_connect <- function() {
   con <- DBI::dbConnect(duckdb::duckdb())
-  # hf:// protocol built into DuckDB 0.10+ — no extension needed
-  # Load httpfs as fallback for non-HF HTTPS URLs (e.g. local servers)
+  # hf:// is served by the httpfs extension: a clean runner without it failed
+  # every hf:// read (run 52810402149). It also serves other HTTPS URLs.
   # Two calls (not one "INSTALL httpfs; LOAD httpfs;"): same effect, and the
   # raw-SQL matcher treats exactly these two statements as built in.
   tryCatch(

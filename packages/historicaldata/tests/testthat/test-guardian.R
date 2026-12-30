@@ -1,4 +1,4 @@
-# Tests for hd_guardian() and hd_guardian_monthly()
+# Tests for hd_guardian()
 # Covers: F3 (rate-limit docs, max_pages default) and F4 (malformed fields)
 
 test_that("hd_guardian returns tibble from well-formed response", {
@@ -109,11 +109,6 @@ test_that("hd_guardian handles empty results without error", {
 
   expect_s3_class(result, "tbl_df")
   expect_equal(nrow(result), 0L)
-})
-
-test_that("hd_guardian_monthly has max_pages parameter and defaults to 5", {
-  # Verify the function signature changed (F3: was hardcoded to 50)
-  expect_equal(formals(hd_guardian_monthly)$max_pages, 5L)
 })
 
 test_that("hd_guardian returns NULL-headline as NA not error (F4 defensive extraction)", {
@@ -316,17 +311,6 @@ test_that("a transport error is re-raised without the key", {
   expect_match(msg, "content.guardianapis.com", fixed = TRUE)
   expect_match(msg, "recession", fixed = TRUE)
   expect_match(msg, "page 1", fixed = TRUE)
-})
-
-test_that("hd_guardian_monthly lets an abort through", {
-  skip_if_not_installed("httr2")
-  expect_error(
-    httr2::with_mocked_responses(
-      function(req) .gdn_resp(403L, "{}"),
-      hd_guardian_monthly("recession", api_key = .gdn_key, max_pages = 1L)
-    ),
-    class = "hd_guardian_http_error"
-  )
 })
 
 # ── Review fixes (#1242): the "no key" hint and a page-1 reply that claims pages ──

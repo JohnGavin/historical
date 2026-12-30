@@ -5,7 +5,7 @@
 - Endpoint: `https://content.guardianapis.com/search`
 - Free test key: 1 call/sec, 5,000/day — includes body text
 - Developer key: 12 calls/sec — same body text access
-- R functions: `hd_guardian()`, `hd_guardian_monthly()`
+- R functions: `hd_guardian()`
 
 ### Volume (2024, business section)
 

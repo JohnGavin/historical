@@ -4,8 +4,8 @@
 # GitHub Actions on 2026-12-19. The documented endpoint below takes the
 # FRED_API_KEY secret that data-poll.yml already passes to the fetch step.
 #
-# Sourced by scripts/fetch_macro.R and by tests/testthat/test-fred-api.R; it is
-# not sourced by docs/_targets.R. Keep this file free of side effects.
+# Several scripts and docs/_targets.R source this file, so it must stay free of
+# side effects.
 
 fred_api_url <- "https://api.stlouisfed.org/fred/series/observations"
 

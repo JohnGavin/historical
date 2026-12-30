@@ -3,6 +3,7 @@ testthat::local_edition(3)
 # response, the FRED DTB3 CSV, the discount-to-bond-equivalent conversion and
 # the table validator. The fetch functions are NOT called here.
 
+source(here::here("R/fred_api.R"))
 source(here::here("R/hl_t0_inputs.R"))
 
 .fx <- function(name) {
@@ -83,6 +84,73 @@ test_that("FRED DTB3: a changed header, a bad date and a bad value abort", {
   expect_error(hl_parse_fred_dtb3("observation_date,DTB3\n2020-01-02,abc\n"),
                "non-numeric")
   expect_error(hl_parse_fred_dtb3(""), "non-empty")
+})
+
+# ── FRED DTB3: one fetch function, two paths (#1227, F1/F4) ─────────────────
+
+# The same observations as the fixture CSV, shaped as fred_fetch_series() returns them.
+.api_table <- function() {
+  d <- hl_parse_fred_dtb3(.fx("fred_dtb3.csv"))
+  tibble::tibble(date = d$date, value = d$dtb3_discount_pct,
+                 series_id = "DTB3", source = "fred")
+}
+
+test_that("hl_fetch_fred_dtb3 with a key uses the API only and returns the parser's columns", {
+  seen <- NULL
+  api <- function(series_id, api_key) { seen <<- list(series_id, api_key); .api_table() }
+  csv <- function(from) stop("the keyless path must not run when a key is set")
+  out <- hl_fetch_fred_dtb3(from = "2024-12-01", api_key = "FAKEKEY", fetch_api = api, fetch_csv = csv)
+  expect_identical(seen, list("DTB3", "FAKEKEY"))
+  expect_named(out, c("date", "dtb3_discount_pct"))
+  expect_s3_class(out$date, "Date")
+  expect_type(out$dtb3_discount_pct, "double")
+  expect_equal(nrow(out), 7L)
+  expect_true(anyNA(out$dtb3_discount_pct))   # the empty observation stays NA, never 0
+})
+
+test_that("hl_fetch_fred_dtb3 without a key keeps the keyless path and never calls the API", {
+  got_from <- NULL
+  csv <- function(from) { got_from <<- from; .fx("fred_dtb3.csv") }
+  api <- function(series_id, api_key) stop("the API must not run without a key")
+  out <- hl_fetch_fred_dtb3(from = "2024-12-01", api_key = "", fetch_api = api, fetch_csv = csv)
+  expect_identical(got_from, as.Date("2024-12-01"))
+  expect_identical(out, hl_parse_fred_dtb3(.fx("fred_dtb3.csv")))
+})
+
+test_that("both paths return identical columns and both honour `from`", {
+  api <- function(series_id, api_key) .api_table()
+  csv <- function(from) .fx("fred_dtb3.csv")
+  for (from in c("2024-12-01", "2024-12-23", "2025-01-01")) {
+    a <- hl_fetch_fred_dtb3(from, api_key = "K", fetch_api = api, fetch_csv = csv)
+    b <- hl_fetch_fred_dtb3(from, api_key = "", fetch_api = api, fetch_csv = csv)
+    expect_identical(a, b)
+    expect_true(all(a$date >= as.Date(from)))
+  }
+  all_dates <- hl_parse_fred_dtb3(.fx("fred_dtb3.csv"))$date
+  expect_gt(sum(all_dates < as.Date("2024-12-23")), 0L)      # the cut-off removes something
+  expect_identical(nrow(hl_fetch_fred_dtb3("2024-12-23", api_key = "K", fetch_api = api)),
+                   sum(all_dates >= as.Date("2024-12-23")))
+  expect_identical(nrow(hl_fetch_fred_dtb3("2030-01-01", api_key = "K", fetch_api = api)), 0L)
+})
+
+test_that("a set key that fails aborts with the redacted reason and does not fall back", {
+  key <- "FAKEKEY0123456789abcdef"
+  api <- function(series_id, api_key) {
+    stop("request to https://api.stlouisfed.org/x?api_key=", api_key, "&file_type=json failed")
+  }
+  csv <- function(from) stop("must not fall back to the keyless path")
+  err <- expect_error(hl_fetch_fred_dtb3(api_key = key, fetch_api = api, fetch_csv = csv),
+                      class = "hl_fred_api_failed")
+  expect_false(grepl(key, paste(conditionMessage(err), collapse = " "), fixed = TRUE))
+  expect_match(conditionMessage(err), "<redacted>", fixed = TRUE)
+  expect_snapshot(error = TRUE,
+                  hl_fetch_fred_dtb3(api_key = key, fetch_api = api, fetch_csv = csv))
+})
+
+test_that("a bad `from` or a non-text key aborts", {
+  expect_error(hl_fetch_fred_dtb3(from = "not a date"))
+  expect_error(hl_fetch_fred_dtb3(api_key = NA_character_), "api_key")
+  expect_error(hl_fetch_fred_dtb3(api_key = 3), "api_key")
 })
 
 # ── discount basis -> bond-equivalent yield ─────────────────────────────────

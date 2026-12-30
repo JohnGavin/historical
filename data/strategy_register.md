@@ -8,6 +8,14 @@ Keep / Watch / Failed verdict is computed from them by `compute_strategy_verdict
 (R/strategy_verdict.R, thresholds in `STRATEGY_VERDICT_RULE`). Do not type a number
 that a target already computes.
 
+Which DSR p-value the verdict reads (#1279, following the owner's #972 decisions of
+2026-10-31 and 2026-11-07): a strategy in `S51_LEGACY_IDS` (the ones that existed when
+the admission gate began) is judged on the published `dsr_pvalue`; every other
+strategy on `dsr_pvalue_klogged`, which uses the count of trials in the research log.
+The verdict table keeps both columns plus `dsr_p_basis`, and `failures.qmd` shows the
+p-value that was used with its basis. Do not add a "reason" to a register row to make
+a verdict pass a gate.
+
 | Column | Meaning |
 |---|---|
 | `strategy_id` | `strategy_names$code_name` (the join key) |

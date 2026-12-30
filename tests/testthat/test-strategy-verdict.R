@@ -10,9 +10,14 @@ names_tbl <- tibble::tibble(
   short_name = c("A", "B", "C", "D", "E", "F")
 )
 
+# Both DSR p columns are required by the verdict (#1279). `dsr_pub` defaults to
+# `dsr_p`, so a strategy outside S51_LEGACY_IDS (judged on the logged column) and
+# one inside it (judged on the published column) see the same number unless a
+# test says otherwise.
 lb_row <- function(strategy, net_cagr, dsr_p, under, borrow = "not_applicable",
-                   period = "Full Period") {
+                   period = "Full Period", dsr_pub = dsr_p) {
   tibble::tibble(period = period, strategy = strategy, net_cagr = net_cagr,
+                 dsr_pvalue = dsr_pub,
                  dsr_pvalue_klogged = dsr_p, detection_underpowered = under,
                  borrow_status = borrow, sharpe = 0.5, max_dd = -0.2)
 }
@@ -111,6 +116,68 @@ test_that("verdict count text is derived from the verdicts", {
                    sprintf("Verdict: %d Keep, %d Watch, %d Failed of %d.",
                            sum(v$verdict == "Keep"), sum(v$verdict == "Watch"),
                            sum(v$verdict == "Failed"), nrow(v)))
+})
+
+# ---- #1279: which DSR p a strategy is judged on ----
+
+test_that("a legacy strategy is judged on the published DSR p, a new one on the logged p", {
+  nm <- tibble::tibble(code_name = c("cmr", "brand_new"), short_name = c("CMR", "New"))
+  # Same returns, same net CAGR: published p 0.31 (below the 0.5 cut-off),
+  # logged p 0.58 (above it).
+  lbx <- dplyr::bind_rows(lb_row("CMR", -0.16, 0.58, FALSE, dsr_pub = 0.31),
+                          lb_row("New", -0.16, 0.58, FALSE, dsr_pub = 0.31))
+  out <- compute_strategy_verdict(lbx, nm)
+  cmr <- out[out$strategy_id == "cmr", ]
+  new <- out[out$strategy_id == "brand_new", ]
+  expect_identical(cmr$verdict, "Watch")
+  expect_identical(cmr$dsr_p_basis, "published")
+  expect_equal(cmr$dsr_p_used, 0.31)
+  expect_identical(new$verdict, "Failed")
+  expect_identical(new$dsr_p_basis, "logged")
+  expect_equal(new$dsr_p_used, 0.58)
+  # Both columns stay on the output.
+  expect_true(all(c("dsr_pvalue", "dsr_pvalue_klogged") %in% names(out)))
+})
+
+test_that("raising the logged trial count alone leaves every legacy verdict unchanged", {
+  ids <- S51_LEGACY_IDS
+  nm <- tibble::tibble(code_name = c(ids, "brand_new"),
+                       short_name = c(toupper(ids), "New"))
+  pub <- seq(0.02, 0.45, length.out = length(ids) + 1L)
+  mk <- function(logged) {
+    dplyr::bind_rows(lapply(seq_along(nm$short_name), function(i) {
+      lb_row(nm$short_name[i], -0.05, logged[i], FALSE, dsr_pub = pub[i])
+    }))
+  }
+  low <- compute_strategy_verdict(mk(pub), nm)           # logged p == published p
+  high <- compute_strategy_verdict(mk(pmin(pub + 0.45, 0.99)), nm)  # more trials logged
+  leg <- low$strategy_id %in% ids
+  expect_identical(high$verdict[leg], low$verdict[leg])
+  expect_identical(high$dsr_p_used[leg], low$dsr_p_used[leg])
+  # A strategy outside the list does react (this is what makes the test able to fail).
+  expect_false(identical(high$verdict[!leg], low$verdict[!leg]))
+})
+
+test_that("an NA in the applicable DSR column is missing, never filled from the other", {
+  nm <- tibble::tibble(code_name = c("cmr", "brand_new"), short_name = c("CMR", "New"))
+  lbx <- dplyr::bind_rows(
+    lb_row("CMR", 0.05, 0.01, FALSE, dsr_pub = NA_real_),
+    lb_row("New", 0.05, NA_real_, FALSE, dsr_pub = 0.01))
+  out <- compute_strategy_verdict(lbx, nm)
+  expect_true(all(is.na(out$dsr_p_used)))
+  expect_match(out$verdict_reason[out$strategy_id == "cmr"], "DSR p missing", fixed = TRUE)
+  expect_match(out$verdict_reason[out$strategy_id == "brand_new"], "DSR p missing", fixed = TRUE)
+})
+
+test_that("a leaderboard without the published DSR column aborts", {
+  expect_snapshot(
+    error = TRUE,
+    compute_strategy_verdict(lb[, setdiff(names(lb), "dsr_pvalue")], names_tbl)
+  )
+})
+
+test_that("the verdict rule text names the basis", {
+  expect_snapshot(cat(strategy_verdict_rule_text()))
 })
 
 # ---- S51: register coverage ----

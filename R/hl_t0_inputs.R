@@ -349,19 +349,61 @@ hl_fetch_yahoo_chart <- function(symbol, from = "2024-12-01", to = Sys.Date() + 
   .hl_get_text(url, .HL_T0_USER_AGENT)
 }
 
-#' Fetch the FRED DTB3 CSV
+#' Fetch the FRED DTB3 series as a parsed table
 #'
-#' Network only; parsing is `hl_parse_fred_dtb3()`. No API key (fredgraph).
-#' Not called by tests.
+#' With `FRED_API_KEY` set, uses FRED's documented API through
+#' `fred_fetch_series()` (R/fred_api.R); fredgraph.csv answers 403 to GitHub
+#' Actions since 2026-12-19 (#1227). With the key unset, keeps the keyless
+#' fredgraph.csv path as before. A key that is set and fails ABORTS with the
+#' redacted reason: there is no silent fall-back to the other path, which would
+#' hide a revoked key. Both paths return the same columns and keep only dates
+#' from `from`. Not called by tests with the network: `fetch_api` and
+#' `fetch_csv` are injectable.
 #'
 #' @param from Start date (Date or ISO string).
-#' @return Character scalar: the raw CSV text.
+#' @param api_key The FRED API key; default the environment variable.
+#' @param fetch_api `NULL` (use `fred_fetch_series`) or a function
+#'   `(series_id, api_key)` returning the table of `fred_fetch_series()`.
+#' @param fetch_csv `NULL` (download) or a function `(from)` returning the CSV
+#'   text.
+#' @return Tibble: date, dtb3_discount_pct (see [hl_parse_fred_dtb3()]).
 #' @noRd
-hl_fetch_fred_dtb3 <- function(from = "2024-12-01") {
-  url <- paste0("https://fred.stlouisfed.org/graph/fredgraph.csv?id=DTB3&cosd=",
-                format(as.Date(from), "%Y-%m-%d"))
-  # No custom user agent: on 2026-11-30 FRED answered a browser-like agent and
-  # the agent "R-httr2-client" with a dropped connection (curl 92 / 56), and
-  # answered the HTTP client's own default agent with 200.
-  .hl_get_text(url)
+hl_fetch_fred_dtb3 <- function(from = "2024-12-01",
+                               api_key = Sys.getenv("FRED_API_KEY"),
+                               fetch_api = NULL, fetch_csv = NULL) {
+  from <- as.Date(from)
+  if (length(from) != 1L || is.na(from)) {
+    cli::cli_abort(c("x" = "{.arg from} must be one valid date."))
+  }
+  if (!is.character(api_key) || length(api_key) != 1L || is.na(api_key)) {
+    cli::cli_abort(c("x" = "{.arg api_key} must be one character string."))
+  }
+  if (nzchar(api_key)) {
+    if (is.null(fetch_api)) fetch_api <- fred_fetch_series
+    obs <- tryCatch(
+      fetch_api("DTB3", api_key),
+      error = function(e) {
+        reason <- fred_redact(conditionMessage(e), api_key)
+        cli::cli_abort(c(
+          "x" = "The FRED API request for DTB3 failed.",
+          "i" = "{reason}",
+          "i" = "FRED_API_KEY is set, so the keyless fredgraph.csv path is not tried."
+        ), class = "hl_fred_api_failed", call = NULL)
+      }
+    )
+    out <- tibble::tibble(date = obs$date, dtb3_discount_pct = as.numeric(obs$value))
+    return(out[!is.na(out$date) & out$date >= from, , drop = FALSE])
+  }
+  if (is.null(fetch_csv)) {
+    fetch_csv <- function(from) {
+      url <- paste0("https://fred.stlouisfed.org/graph/fredgraph.csv?id=DTB3&cosd=",
+                    format(from, "%Y-%m-%d"))
+      # No custom user agent: on 2026-11-30 FRED answered a browser-like agent and
+      # the agent "R-httr2-client" with a dropped connection (curl 92 / 56), and
+      # answered the HTTP client's own default agent with 200.
+      .hl_get_text(url)
+    }
+  }
+  out <- hl_parse_fred_dtb3(fetch_csv(from))
+  out[out$date >= from, , drop = FALSE]
 }

@@ -43,6 +43,7 @@ suppressPackageStartupMessages({
   }
   file.path(getwd(), "scripts")
 }
+source(file.path(dirname(.find_script_dir()), "R", "fred_api.R"))
 source(file.path(dirname(.find_script_dir()), "R", "hl_t0_inputs.R"))
 source(file.path(dirname(.find_script_dir()), "R", "hl_cob_inputs.R"))
 
@@ -112,7 +113,7 @@ if (length(charts) == length(SYMBOLS)) {
 }
 
 # ── FRED: DTB3 ──────────────────────────────────────────────────────────────
-dtb3 <- .step("fred DTB3", hl_parse_fred_dtb3(hl_fetch_fred_dtb3(from = FROM)))
+dtb3 <- .step("fred DTB3", hl_fetch_fred_dtb3(from = FROM))
 if (!is.null(dtb3)) {
   ok <- .step("validate dtb3", hl_validate_t0_table(dtb3, "dtb3"))
   if (!is.null(ok)) {

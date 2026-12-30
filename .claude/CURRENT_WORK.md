@@ -1,27 +1,25 @@
-# Current Work (2026-12-07 to 2026-12-09)
+# Current Work (2026-12-30)
 
 ## State
 
-Merged: #1146, #1147, #1148, #1149, #1150, #1151, #1152. Main at d4857ab before this docs PR.
-Both Hyperliquid collector Workers now deploy only from GitHub Actions
-(`.github/workflows/cloudflare-workers.yml`); never paste Worker code in the dashboard.
+Triage group 1 ("data refreshes that break or silently change results") on branch
+`fix/data-refresh-group1`, draft PR. Main at 1696671f; its full build fails at S51 until this merges.
+The build worker died on an API error; its work was committed by the main session.
 
-## Evidence that collection is healthy
+## Owner decisions (2026-12-30)
 
-- Order-book collector: 12 of 12 runs an hour outside the 2026-12-07 16:20 to 20:15 UTC outage
-  (row in `cloudflare/hl-book-collector/known_outages.tsv`).
-- Deploy run 48116758735: book Worker uploaded, read back equal, new run seen; ctx Worker skipped
-  as equal.
+- Existing strategies are judged on the published trial count, new ones on the logged count (#1279, #972).
+- Delete the Guardian monthly counts (#1253); keep `hd_guardian()`.
 
-## Open
+## Left on this branch, in order
 
-- roborev 16894 to 16896: new reviews of the merged collector PRs, being triaged.
-- roborev 16378: two low findings in `scripts/upload_hl_ctx_laptop.R`.
-- ctx collector KV at about 621 MB of 1 GB: shorten the TTL from 10 to 5 days.
-- Older: month-end PR3, #1119 simulator re-home.
+1. DONE: Guardian deletion (af74f4d4); version 0.8.0.
+2. DONE: `scripts/regen_api_context.sh` and `scripts/verify.sh` in full.
+3. DONE: roborev 19309 closed; 19310 and 19311 fixed in the restore/DATA_SOURCES commit that follows af74f4d4.
+4. Rerun `scripts/restore_commodity_history.R` (with `--allow-no-overlap` only if no date is shared) if main's `commodities.parquet` moved; the next weekly poll is Sat 2027-01-02. Still open.
+5. Finish the PR body, mark it ready, ask for "merge". After merge: `scripts/build.sh` in the main checkout.
 
-## Process notes
+## Open for the owner
 
-- Every Cloudflare plan is reviewed by Fable to cut the owner's manual steps; checks run from CI.
-- Probe "already fixed?" before dispatching (an asks-outcomes fix was already in llm#1988).
-- A test that passes locally can be cancelled on CI Node 22 when only an abort timer is pending.
+- Nothing waits on the owner here. `EXSA.DE`: left as published (owner decision 2026-12-30; the European overlay is retired).
+- The 7 roborev reviews with high findings on earlier merged commits are deferred to a separate triage pass after PR #1280 merges.

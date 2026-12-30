@@ -43,12 +43,29 @@ series, not how often the source is refreshed.
 \item \code{expected_update_days}: an integer (days between refreshes, taken from
 the dataset's documented schedule), the string \code{"archived"} (no refresh
 by decision, see \code{docs/DATA_SOURCING_LESSONS.md}; not judged for age),
-or \code{NA_integer_} (no schedule is documented, so none is claimed).
+the string \code{"no-scheduled-refresh"} (nothing refreshes it today: a recorded
+fact, not a decision that it should stay so; the entry then carries the
+field \code{no_scheduled_refresh_reason}, a non-empty string stating only
+evidenced facts), or \code{NA_integer_} (no schedule is documented, so none is
+claimed; \code{scripts/check_dataset_cadence.R} reports it as could-not-decide,
+so a new dataset is never green by default).
 \item \code{date_column}: the column holding the observation date, or
 \code{NA_character_} where the dataset has no observation-date column:
 \code{metadata} and \code{metadata_amendments} (per-ticker and change-log rows),
 \code{jst_macrohistory} (an integer \code{year}), \code{fundamentals} (filing and
 period dates, not observation dates) and \code{kraken_ohlcvt} (a bar \code{time}).
+\item \code{refresh_workflow} (optional field, present only where it is proved): the
+file name under \verb{.github/workflows/} whose successful SCHEDULED run on \code{main}
+shows that the fetch ran and succeeded for every source of the dataset.
+\code{scripts/check_dataset_cadence.R} reads GitHub's record of that workflow to
+tell "the source had nothing new" from "the fetch is not succeeding". It is
+left out where a green run can hide a failed source, for example the
+\code{data-poll.yml} matrix. Each value's evidence: \code{crypto-daily.yml} and
+\code{crypto-volume-daily.yml} end with a Verdict step that fails the job on any
+skipped ticker, a stale newest bar or a failed guard or upload
+(\code{scripts/worst_exit_code.sh}); \code{hl-weekly.yml} stops before publishing when a
+fetch fails and has the jobs \code{bars-gate} and the market-reference check turn
+the run red for the cases it publishes through.
 }
 
 \code{crypto_daily} is 1 because \code{.github/workflows/crypto-daily.yml} refreshes
@@ -56,7 +73,10 @@ it once a day. \code{crypto_volume_daily} is 1 because
 \code{.github/workflows/crypto-volume-daily.yml} refreshes it once a day
 (06:41 UTC). The 14 \verb{hl_*} Hyperliquid tables are 7 because
 \code{.github/workflows/hl-weekly.yml} runs weekly. No other dataset has a
-documented refresh schedule today.
+documented refresh schedule today: the eight datasets \code{factors}, \code{metadata},
+\code{macro_vintages}, \code{metadata_amendments}, \code{jst_macrohistory},
+\code{alphavantage_daily}, \code{fundamentals} and \code{kraken_ohlcvt} are marked
+\code{"no-scheduled-refresh"}, each with its reason.
 }
 
 \subsection{Solana volumes (#871)}{

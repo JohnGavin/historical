@@ -23,7 +23,9 @@
 # US overlay's switching cost.
 #
 # Naming convention: eur_*
-# Total targets: 7
+# Total targets: 8 (eur_etf_file reads the frozen price file, #1246)
+
+source(here::here("R/eur_etf_frozen.R"))
 
 # Cut-offs (33rd and 67th percentile of CISS equity) from readings dated BEFORE
 # the test window opens. Whole-sample cut-offs would use test-year data to
@@ -107,7 +109,7 @@ plan_european_overlay <- function() {
         sensitivity_delays = c(1L, 2L, 5L, 6L, 7L, 10L, 15L),
         # Same switching cost as the US overlay (rsc_portfolio): one home.
         switch_cost = rsc_params$cost_per_trade,
-        eu_tickers      = c("EXSA.DE", "FEZ", "VGK", "EWG", "EWQ"),
+        eu_tickers      = EUR_ETF_TICKERS,
         eu_ticker_labels = c(
           EXSA.DE = "STOXX Europe 600",
           FEZ = "Euro Stoxx 50",
@@ -125,7 +127,15 @@ plan_european_overlay <- function() {
     }),
 
 
-    # ── Data: fetch European ETF returns + join RSC regime ───────────────
+    # ── Data: frozen European ETF prices + join RSC regime ───────────────
+    # #1246: the five adjusted-close series are read from one committed file
+    # (written once by data-raw/fetch_eur_etf.R) instead of being downloaded on
+    # every build. The page is retired, the test window ends at
+    # eur_params$test_end and the regime data ends in April 2026, so a newer
+    # price can never be used. Two builds now read the same numbers, and a
+    # missing fund aborts instead of being dropped with a warning.
+    targets::tar_target(eur_etf_file, here::here("data", "raw", "eur_etf.parquet"),
+                        format = "file"),
     targets::tar_target(eur_daily, {
       library(dplyr)
 
@@ -136,62 +146,9 @@ plan_european_overlay <- function() {
         select(date, regime, exposure, rf_lag) |>
         arrange(date)
 
-      # Fetch each European ETF via Yahoo Finance chart API
-      # (Not in HuggingFace equity dataset; quantmod not in nix shell;
-      #  v7/download endpoint returns 401)
-      fetch_yahoo_chart <- function(tkr, from = "2000-01-01") {
-        from_ts <- as.integer(as.POSIXct(from, tz = "UTC"))
-        to_ts   <- as.integer(Sys.time())
-        url <- sprintf(
-          "https://query1.finance.yahoo.com/v8/finance/chart/%s?period1=%d&period2=%d&interval=1d",
-          utils::URLencode(tkr), from_ts, to_ts
-        )
-        resp <- tryCatch(
-          jsonlite::fromJSON(url, simplifyVector = FALSE),
-          error = function(e) NULL
-        )
-        if (is.null(resp)) return(NULL)
-        result <- resp$chart$result[[1]]
-        if (is.null(result)) return(NULL)
-        ts_data <- unlist(result$timestamp)
-        adj     <- result$indicators$adjclose[[1]]$adjclose
-        adj_close <- as.numeric(unlist(adj))
-        if (is.null(adj_close) || all(is.na(adj_close))) {
-          # Fallback to regular close
-          adj_close <- as.numeric(unlist(result$indicators$quote[[1]]$close))
-          if (is.null(adj_close)) return(NULL)
-        }
-        # Yahoo may return mismatched lengths — truncate to shorter
-        n <- min(length(ts_data), length(adj_close))
-        tibble::tibble(
-          date  = as.Date(as.POSIXct(ts_data[seq_len(n)], origin = "1970-01-01", tz = "UTC")),
-          close = as.numeric(adj_close[seq_len(n)])
-        ) |> dplyr::filter(!is.na(close))
-      }
-
-      purrr::map_dfr(eur_params$eu_tickers, function(tkr) {
-        tryCatch({
-          Sys.sleep(1)  # rate limit
-          raw <- fetch_yahoo_chart(tkr)
-          if (is.null(raw) || nrow(raw) < 20) {
-            cli::cli_warn("No data for {tkr}")
-            return(NULL)
-          }
-          raw |>
-            dplyr::arrange(date) |>
-            dplyr::mutate(
-              eu_ret = close / dplyr::lag(close) - 1,
-              ticker = tkr,
-              label  = eur_params$eu_ticker_labels[tkr]
-            ) |>
-            dplyr::filter(!is.na(eu_ret)) |>
-            dplyr::select(date, ticker, label, eu_ret) |>
-            dplyr::inner_join(regime_daily, by = "date")
-        }, error = function(e) {
-          cli::cli_warn("Failed to fetch {tkr}: {conditionMessage(e)}")
-          NULL
-        })
-      })
+      prices <- eur_read_frozen_etf(eur_etf_file, eur_params$eu_tickers)
+      eur_daily_from_prices(prices, regime_daily, eur_params$eu_tickers,
+                            eur_params$eu_ticker_labels)
     }),
 
 

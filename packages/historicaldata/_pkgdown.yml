@@ -48,7 +48,6 @@ reference:
       - hd_ecb
       - hd_ecb_registry
       - hd_guardian
-      - hd_guardian_monthly
       - hd_jst
       - hd_jst_variables
 

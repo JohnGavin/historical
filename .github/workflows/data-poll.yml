@@ -25,7 +25,6 @@ on:
         options:
           - ''
           - ecb
-          - guardian
           - commodities
           - cboe_vol
           - macro
@@ -68,13 +67,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          # ecb/guardian/cboe_vol need no auth; commodities needs FRED_API_KEY.
+          # ecb/cboe_vol need no auth; commodities needs FRED_API_KEY.
           # macro + cboe_vol + intl_vol are the three components of
           # macro_daily.parquet (#619). They were never polled, which is why
           # that dataset sat frozen at its 2026-04 seed.
           # Kalshi moved to its own workflow, kalshi-events.yml (#1215): it publishes
           # derived per-event rows to Hugging Face instead of committing a snapshot here.
-          ALL_SOURCES: 'ecb guardian commodities cboe_vol macro intl_vol'
+          ALL_SOURCES: 'ecb commodities cboe_vol macro intl_vol'
           PRIMARY_CRON: '0 6 * * 6'
           EVENT_NAME: ${{ github.event_name }}
           EVENT_CRON: ${{ github.event.schedule }}
@@ -229,7 +228,6 @@ jobs:
       - name: Run fetch script
         env:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
-          GUARDIAN_API_KEY: ${{ secrets.GUARDIAN_API_KEY }}
           ACCEPT_REVISION: ${{ github.event.inputs.accept_revision }}
         run: Rscript scripts/fetch_${{ matrix.source }}.R
 
