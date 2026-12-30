@@ -107,10 +107,12 @@ jobs:
       # snapshot is always a hard failure regardless of this env var too (see
       # header comment).
       - name: Check 1 (dead target refs) + Check 2 (source staleness) + Check 3 (data staleness, via snapshot)
+        shell: bash
         env:
           HD_FAIL_ON_STALE_DASHBOARDS: "1"
           HD_STALE_DASHBOARD_DATA_THRESHOLD_DAYS: "0"  # PLANTED FAULT (throwaway proof, #1283)
         run: |
+          set -o pipefail
           nix develop --command Rscript scripts/check_dashboard_freshness.R --data-staleness \
             | tee ./dashboard-freshness-out.md
 
