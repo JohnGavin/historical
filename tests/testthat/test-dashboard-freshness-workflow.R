@@ -75,6 +75,24 @@ test_that("the dashboard-freshness check step cannot lose its exit status behind
   expect_snapshot(cat(step$run))
 })
 
+test_that("the dashboard-freshness schedule-failure step comments on the open issue, else opens one, with no duplicate per Monday", {
+  steps <- .fresh_job()$steps
+  expect_false(any(grepl("create-issue-from-file", unlist(lapply(steps, function(s) s$uses)))))
+  hit <- Filter(function(s) grepl("gh issue create", paste(s$run %||% "", collapse = "\n"), fixed = TRUE), steps)
+  expect_length(hit, 1L)
+  s <- hit[[1]]
+  txt <- paste(s$run, collapse = "\n")
+  expect_identical(s$shell, "bash")
+  expect_identical(s$`if`, "failure() && github.event_name == 'schedule'")
+  expect_match(s$env$GH_TOKEN, "secrets.GITHUB_TOKEN", fixed = TRUE)
+  expect_identical(s$env$TITLE, "dashboard-freshness: dead reference or unpublished source edit detected")
+  expect_match(txt, "select(.title == env.TITLE)", fixed = TRUE)
+  expect_match(txt, "gh issue comment", fixed = TRUE)
+  expect_match(txt, "--body-file ./dashboard-freshness-out.md", fixed = TRUE)
+  expect_identical(.wf()$permissions$issues, "write")
+  expect_snapshot(cat(txt))
+})
+
 test_that("every workflow step that pipes into tee keeps the exit status of the command before it", {
   files <- list.files(here::here(".github", "workflows"), pattern = "\\.ya?ml$", full.names = TRUE)
   expect_gt(length(files), 0L)
