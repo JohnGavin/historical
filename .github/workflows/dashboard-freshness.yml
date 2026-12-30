@@ -107,9 +107,11 @@ jobs:
       # snapshot is always a hard failure regardless of this env var too (see
       # header comment).
       - name: Check 1 (dead target refs) + Check 2 (source staleness) + Check 3 (data staleness, via snapshot)
+        shell: bash
         env:
           HD_FAIL_ON_STALE_DASHBOARDS: "1"
         run: |
+          set -o pipefail
           nix develop --command Rscript scripts/check_dashboard_freshness.R --data-staleness \
             | tee ./dashboard-freshness-out.md
 
@@ -121,13 +123,24 @@ jobs:
           path: ./dashboard-freshness-out.md
           retention-days: 14
 
-      - name: Create issue on schedule failure
+      - name: Comment on the open issue, else open one (scheduled failure)
         if: failure() && github.event_name == 'schedule'
-        uses: peter-evans/create-issue-from-file@v5
-        with:
-          title: "dashboard-freshness: dead reference or unpublished source edit detected"
-          content-filepath: ./dashboard-freshness-out.md
-          labels: bug, theme:infra, dashboard-freshness
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TITLE: "dashboard-freshness: dead reference or unpublished source edit detected"
+        run: |
+          # gh's --search is fuzzy: keep only an EXACT title match, so a failing Monday
+          # comments on the open issue instead of opening a duplicate.
+          MATCH_NUMBER="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --search "$TITLE" --json number,title \
+            --jq '[.[] | select(.title == env.TITLE)][0].number // empty')"
+          if [[ -n "$MATCH_NUMBER" ]]; then
+            gh issue comment "$MATCH_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file ./dashboard-freshness-out.md
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" \
+              --body-file ./dashboard-freshness-out.md --label "bug,theme:infra,dashboard-freshness"
+          fi
 
   # #863: the per-dataset age check, on the same weekly schedule. It is a separate job so
   # that a stale dataset and a stale dashboard are reported apart. Exit 0 = every dataset
