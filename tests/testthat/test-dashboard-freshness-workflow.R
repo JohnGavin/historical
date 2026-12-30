@@ -3,12 +3,19 @@ testthat::local_edition(3)
 # .github/workflows/dashboard-freshness.yml, job `dataset-cadence` (#863): the schedule that
 # runs scripts/check_dataset_cadence.R. The job cannot be run here; these are the facts a
 # wrong edit would break, read from the file itself. The older job in the same file
-# (`dashboard-freshness`) is deliberately not covered (it is unpinned and has no pipefail:
-# a separate follow-up).
+# (`dashboard-freshness`) is covered only for its exit status (#1283): its "Check 1" step pipes
+# the check into `tee`, and without `shell: bash` + `set -o pipefail` tee's exit 0 hid the
+# check's own failure. Its unpinned action refs stay a separate follow-up. A repo-wide scan
+# below applies the same rule to every workflow step that pipes into `tee`.
 
 .wf_path <- function() here::here(".github", "workflows", "dashboard-freshness.yml")
 .wf <- function() yaml::read_yaml(.wf_path())
 .job <- function() .wf()$jobs[["dataset-cadence"]]
+.fresh_job <- function() .wf()$jobs[["dashboard-freshness"]]
+.fresh_step <- function() {
+  Filter(function(s) grepl("check_dashboard_freshness", paste(s$run %||% "", collapse = "\n"), fixed = TRUE),
+         .fresh_job()$steps)
+}
 .runs_text <- function() {
   paste(vapply(.job()$steps, function(s) paste(s$run %||% "", collapse = "\n"), ""), collapse = "\n")
 }
@@ -56,4 +63,38 @@ test_that("the triggers are unchanged: weekly cron and manual dispatch", {
   lines <- readLines(.wf_path(), warn = FALSE)
   expect_true(any(grepl("^\\s+- cron: '[^']+'", lines)))
   expect_true(any(grepl("^\\s+workflow_dispatch:", lines)))
+})
+
+test_that("the dashboard-freshness check step cannot lose its exit status behind tee (#1283)", {
+  steps <- .fresh_step()
+  expect_length(steps, 1L)
+  step <- steps[[1]]
+  expect_identical(step$shell, "bash")
+  expect_match(paste(step$run, collapse = "\n"), "set -o pipefail", fixed = TRUE)
+  expect_snapshot(cat(step$shell, "\n"))
+  expect_snapshot(cat(step$run))
+})
+
+test_that("every workflow step that pipes into tee keeps the exit status of the command before it", {
+  files <- list.files(here::here(".github", "workflows"), pattern = "\\.ya?ml$", full.names = TRUE)
+  expect_gt(length(files), 0L)
+  tee_steps <- 0L
+  bad <- character()
+  for (f in files) {
+    jobs <- yaml::read_yaml(f)$jobs
+    for (jn in names(jobs)) {
+      for (s in jobs[[jn]]$steps) {
+        run <- paste(s$run %||% "", collapse = "\n")
+        if (!grepl("\\|\\s*tee\\b", gsub("\\\\\n\\s*", " ", run), perl = TRUE)) next
+        tee_steps <- tee_steps + 1L
+        ok <- identical(s$shell, "bash") ||
+          grepl("set -o pipefail", run, fixed = TRUE) ||
+          grepl("PIPESTATUS[", run, fixed = TRUE)
+        if (!ok) bad <- c(bad, sprintf("%s / %s / %s", basename(f), jn, s$name %||% "(unnamed)"))
+      }
+    }
+  }
+  # The scan must have seen the steps it exists for (a scan that matches nothing is no check).
+  expect_gte(tee_steps, 3L)
+  expect_identical(bad, character(0))
 })
