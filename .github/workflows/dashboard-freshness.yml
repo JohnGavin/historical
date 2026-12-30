@@ -110,7 +110,6 @@ jobs:
         shell: bash
         env:
           HD_FAIL_ON_STALE_DASHBOARDS: "1"
-          HD_STALE_DASHBOARD_DATA_THRESHOLD_DAYS: "0"  # PLANTED FAULT (throwaway proof, #1283)
         run: |
           set -o pipefail
           nix develop --command Rscript scripts/check_dashboard_freshness.R --data-staleness \
