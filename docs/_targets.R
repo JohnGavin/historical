@@ -286,6 +286,8 @@ source(here::here("R/plan_strategy_verdict.R"))
 # #1105 part A: CMR net CAGR on four cost bases + break-even cost (reuses the leaderboard's
 # own cost functions; aborts unless it reproduces the leaderboard's CMR net_cagr).
 source(here::here("R/plan_cmr_cost_sensitivity.R"))
+# FRED observations through the documented API; hl_fetch_fred_dtb3() (below) uses it (#1227).
+source(here::here("R/fred_api.R"))
 # #1105 part B: cost-of-beta table of the Hyperliquid markets (reported, no strategy).
 source(here::here("R/plan_hl_cost_of_beta.R"))
 # #870, #1111: our own market vocabulary and the Hyperliquid perpetual mapping (slice 1).

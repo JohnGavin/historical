@@ -84,7 +84,7 @@ source(here::here("R/hl_t0_inputs.R"))
   # written by scripts/fetch_t0_inputs.R) while it is young enough (see .hl_cob_etf_yields()).
   yields <- .hl_cob_etf_yields(symbols, asof)
   rf_res <- tryCatch(
-    list(d = hl_parse_fred_dtb3(hl_fetch_fred_dtb3()), reason = NA_character_),
+    list(d = hl_fetch_fred_dtb3(), reason = NA_character_),
     error = function(e) list(d = NULL, reason = conditionMessage(e))
   )
   if (is.null(rf_res$d)) {

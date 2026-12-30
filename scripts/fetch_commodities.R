@@ -62,6 +62,7 @@ FC_DATASET <- "commodities"
 }
 
 source(file.path(.fc_root(), "R", "frozen_merge.R"))
+source(file.path(.fc_root(), "R", "fred_api.R"))   # one home for the FRED endpoint (#1227)
 
 fc_paths <- function(root = .fc_root()) {
   list(stored = file.path(root, "data", "raw", "commodities.parquet"),
@@ -134,6 +135,25 @@ yahoo_tickers <- c(
   "PDBC"    # Diversified Commodity ETF
 )
 
+# One FRED series through R/fred_api.R (the one home of the endpoint, #1227). Same
+# rows and types as before: date, value, series_id, source "fred_imf", rows with a
+# missing value dropped. A failure warns with the key removed from the message and
+# returns NULL, so the series is left to fm_merge() rule A as before. `fetch` is
+# injectable for tests.
+fc_fetch_fred_series <- function(series_id, api_key, fetch = fred_fetch_series) {
+  tryCatch({
+    d <- fetch(series_id, api_key)
+    if (is.null(d) || nrow(d) == 0L) return(NULL)
+    d$source <- "fred_imf"
+    d <- d[!is.na(d$value), c("date", "value", "series_id", "source"), drop = FALSE]
+    tibble::as_tibble(d)
+  }, error = function(e) {
+    msg <- fred_redact(conditionMessage(e), api_key)
+    cli_warn("Failed: {series_id}: {msg}")
+    NULL
+  })
+}
+
 # The live reply: one data frame (date, value, series_id, source) for every series
 # that answered. Network calls happen only here.
 fc_fetch_all <- function() {
@@ -165,25 +185,7 @@ fc_fetch_all <- function() {
               class = "fc_no_fred_key")
   }
 
-  fetch_fred <- function(series_id) {
-    url <- sprintf(
-      "https://api.stlouisfed.org/fred/series/observations?series_id=%s&api_key=%s&file_type=json",
-      series_id, fred_key
-    )
-    resp <- tryCatch(
-      jsonlite::fromJSON(url),
-      error = function(e) { cli_warn("Failed: {series_id}: {e$message}"); NULL }
-    )
-    if (is.null(resp) || is.null(resp$observations)) return(NULL)
-    obs <- resp$observations
-    if (nrow(obs) == 0) return(NULL)
-    tibble(
-      date = as.Date(obs$date),
-      value = as.numeric(obs$value),
-      series_id = series_id,
-      source = "fred_imf"
-    ) |> filter(!is.na(value))
-  }
+  fetch_fred <- function(series_id) fc_fetch_fred_series(series_id, fred_key)
 
   fred_data <- lapply(fred_series, function(s) {
     Sys.sleep(0.5)  # rate limit
