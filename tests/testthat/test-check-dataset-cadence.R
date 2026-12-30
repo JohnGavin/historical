@@ -69,9 +69,14 @@ test_that("an archived dataset is not judged and is not read", {
 })
 
 test_that("older-than-cadence outranks could-not-decide in the exit status", {
-  reg <- list(overdue = .entry(1L), nodate = .entry(1L, col = NA_character_))
-  rd <- .reader(list(overdue = as.Date("2020-01-01")))
-  utils::capture.output(status <- cdc_run(reg, rd, .today))
+  # a real COULD-NOT-DECIDE: the reader errors for `broken`
+  reg <- list(overdue = .entry(1L), broken = .entry(1L))
+  rd <- function(dataset, date_column) {
+    if (dataset == "broken") stop("network down")
+    as.Date("2020-01-01")
+  }
+  out <- utils::capture.output(status <- cdc_run(reg, rd, .today))
+  expect_match(paste(out, collapse = "\n"), "broken +COULD-NOT-DECIDE")
   expect_equal(status, 1L)
 })
 
@@ -174,11 +179,21 @@ test_that("the real registry on sample fixtures: crypto_daily is overdue far in 
   expect_match(r$text, "equity_daily +ARCHIVED")
 })
 
-test_that("the real registry: metadata has no date column -> exit 3", {
+test_that("the real registry: metadata has no scheduled refresh -> NO-SCHEDULED-REFRESH, exit 0", {
   skip_if_not_installed("pkgload")
   r <- .run_script("--datasets=metadata,equity_daily")
+  expect_equal(r$status, 0L)
+  expect_match(r$text, "metadata +NO-SCHEDULED-REFRESH")
+  expect_match(r$text, "No workflow under .github/workflows/ refreshes it")
+})
+
+test_that("the real registry: a dataset that cannot be read -> COULD-NOT-DECIDE, exit 3", {
+  skip_if_not_installed("pkgload")
+  # crypto_volume_daily has no sample fixture, so with the test seam it cannot be read
+  r <- .run_script(c("--datasets=crypto_volume_daily", "--no-gh"))
   expect_equal(r$status, 3L)
-  expect_match(r$text, "metadata +COULD-NOT-DECIDE")
+  expect_match(r$text, "crypto_volume_daily +COULD-NOT-DECIDE")
+  expect_match(r$text, "could not read")
 })
 
 test_that("a bad argument is exit 2", {
@@ -415,4 +430,99 @@ test_that("a failing install is remembered and raised on every remote read", {
   r <- cdc_judge("a", .entry(1L), reader, .today)
   expect_equal(r$verdict, "COULD-NOT-DECIDE")
   expect_match(r$reason, "httpfs could not be installed")
+})
+
+# --- no-scheduled-refresh and workflow-only verdicts -------------------------
+
+.nsr_entry <- function(reason = "No workflow refreshes it.") {
+  list(expected_update_days = "no-scheduled-refresh", date_column = "date",
+       no_scheduled_refresh_reason = reason)
+}
+
+test_that("no-scheduled-refresh with a reason is NO-SCHEDULED-REFRESH, is not read, exits 0", {
+  boom <- function(dataset, date_column) stop("must not be read")
+  r <- cdc_judge("a", .nsr_entry("Nothing runs it (issue #1258)."), boom, .today)
+  expect_equal(r$verdict, "NO-SCHEDULED-REFRESH")
+  expect_match(r$reason, "Nothing runs it")
+  out <- utils::capture.output(status <- cdc_run(list(a = .nsr_entry()), boom, .today))
+  expect_equal(status, 0L)
+  expect_match(paste(out, collapse = "\n"), "a +NO-SCHEDULED-REFRESH")
+})
+
+test_that("no-scheduled-refresh without a reason is COULD-NOT-DECIDE, a bare NA stays so", {
+  for (bad in list(NULL, NA_character_, "", "  ")) {
+    e <- .nsr_entry()
+    e["no_scheduled_refresh_reason"] <- list(bad)
+    r <- cdc_judge("a", e, .reader(list()), .today)
+    expect_equal(r$verdict, "COULD-NOT-DECIDE")
+    expect_match(r$reason, "without a no_scheduled_refresh_reason")
+  }
+  na <- cdc_judge("a", .entry(NA_integer_), .reader(list()), .today)
+  expect_equal(na$verdict, "COULD-NOT-DECIDE")
+  utils::capture.output(status <- cdc_run(list(a = .entry(NA_integer_)), .reader(list()), .today))
+  expect_equal(status, 3L)
+})
+
+# hl_perp_markets: a cadence and a workflow but no date column. The four cases of
+# the dated path's rules: latest run not a success, last success in cadence, last
+# success older, and a reply that could not be read.
+.nodate_entry <- function() {
+  list(expected_update_days = 7L, date_column = NA_character_, refresh_workflow = "hl-weekly.yml")
+}
+.lc <- function(date, latest_date = date, conclusion = "success", reason = "") {
+  function(workflow) {
+    list(date = as.Date(date), reason = reason,
+         latest_date = as.Date(latest_date), latest_conclusion = conclusion)
+  }
+}
+.no_read <- function(d, c) stop("no date column to read")
+
+test_that("no date column + last success within cadence is CHECKED-NO-DATE-COLUMN (exit 0)", {
+  r <- cdc_judge("m", .nodate_entry(), .no_read, .today, .lc("2026-12-06"))
+  expect_equal(r$verdict, "CHECKED-NO-DATE-COLUMN")
+  expect_equal(r$last_check, as.Date("2026-12-06"))
+  expect_equal(cdc_status(list(r)), 0L)
+  # the grace edge: cadence 7 + 1 = 8 days
+  expect_equal(cdc_judge("m", .nodate_entry(), .no_read, .today, .lc(.today - 8L))$verdict,
+               "CHECKED-NO-DATE-COLUMN")
+  expect_equal(cdc_judge("m", .nodate_entry(), .no_read, .today, .lc(.today - 9L))$verdict,
+               "FETCH-BROKEN")
+})
+
+test_that("no date column + last success older than cadence is FETCH-BROKEN (exit 1)", {
+  r <- cdc_judge("m", .nodate_entry(), .no_read, .today, .lc("2026-11-01"))
+  expect_equal(r$verdict, "FETCH-BROKEN")
+  expect_match(r$reason, "last successful scheduled run")
+  expect_equal(cdc_status(list(r)), 1L)
+})
+
+test_that("no date column + a failed latest run is FETCH-BROKEN even after a recent success", {
+  r <- cdc_judge("m", .nodate_entry(), .no_read, .today,
+                 .lc("2026-12-06", latest_date = "2026-12-08", conclusion = "failure"))
+  expect_equal(r$verdict, "FETCH-BROKEN")
+  expect_match(r$reason, "ended 'failure'")
+})
+
+test_that("no date column + an unreadable or failed gh reply is COULD-NOT-DECIDE, never older-than", {
+  none <- function(workflow) {
+    list(date = as.Date(NA), reason = "gh failed (HTTP 502)", latest_date = as.Date(NA),
+         latest_conclusion = NA_character_)
+  }
+  r <- cdc_judge("m", .nodate_entry(), .no_read, .today, none)
+  expect_equal(r$verdict, "COULD-NOT-DECIDE")
+  expect_match(r$reason, "gh failed")
+  boom <- function(workflow) stop("gh exploded")
+  expect_equal(cdc_judge("m", .nodate_entry(), .no_read, .today, boom)$verdict, "COULD-NOT-DECIDE")
+  expect_equal(cdc_status(list(r)), 3L)
+  # --no-gh gives the same: nothing is decided from a reader that was not asked
+  nogh <- function(workflow) list(date = as.Date(NA), reason = "gh was not asked (--no-gh)")
+  expect_equal(cdc_judge("m", .nodate_entry(), .no_read, .today, nogh)$verdict, "COULD-NOT-DECIDE")
+})
+
+test_that("no date column and no workflow stays COULD-NOT-DECIDE", {
+  e <- .nodate_entry()
+  e$refresh_workflow <- NULL
+  r <- cdc_judge("m", e, .no_read, .today, .lc("2026-12-06"))
+  expect_equal(r$verdict, "COULD-NOT-DECIDE")
+  expect_match(r$reason, "no date column")
 })

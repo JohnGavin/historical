@@ -1,7 +1,8 @@
 #!/usr/bin/env Rscript
-# Per-dataset age check against each dataset's declared update cadence (#863,
-# slices 1-2). Standalone: not wired into build.sh, verify.sh or any workflow,
-# and unrelated to scripts/check_dashboard_freshness.R (that compares a page's
+# Per-dataset age check against each dataset's declared update cadence (#863).
+# Run on a schedule by the `dataset-cadence` job of
+# .github/workflows/dashboard-freshness.yml (it fails the job on exit 1, 2 or 3).
+# Unrelated to scripts/check_dashboard_freshness.R (that compares a page's
 # render time with a target's build time; this reads the newest observation
 # date in the data itself).
 #
@@ -18,17 +19,30 @@
 #                       latest completed SCHEDULED run on main succeeded, within the
 #                       cadence (plus the grace): the source was asked and had
 #                       nothing new. Not a failure.
+#   CHECKED-NO-DATE-COLUMN  the dataset has a cadence and a refresh workflow but no
+#                       date column, so only the workflow can be judged: its latest
+#                       completed scheduled run on main succeeded, and its last
+#                       success is within the cadence (plus the grace). Not a failure.
 #   FETCH-BROKEN        newest date is older than the cadence AND either the
 #                       latest completed scheduled run of its refresh workflow did
 #                       not succeed (failure, cancelled, timed_out; the line names
 #                       that run's date and conclusion), or the last successful
 #                       scheduled run is older than the cadence (plus the grace):
-#                       the fetch is not succeeding.
+#                       the fetch is not succeeding. The same two tests apply to a
+#                       dataset without a date column (no newest date is needed).
 #   ARCHIVED            registry says "archived": no refresh by decision; not
 #                       judged
-#   COULD-NOT-DECIDE    no date column, no declared cadence, the data could
-#                       not be read, or the newest value is not a date or lies
-#                       in the future (UTC); the reason is printed
+#   NO-SCHEDULED-REFRESH  registry says "no-scheduled-refresh" and gives the
+#                       evidenced reason (`no_scheduled_refresh_reason`, printed):
+#                       nothing refreshes it today, so nothing is judged. This
+#                       records a fact, not a decision that it should stay so. A
+#                       bare NA cadence is NOT this verdict (it is COULD-NOT-DECIDE),
+#                       so a new dataset is never green by default.
+#   COULD-NOT-DECIDE    no date column and no workflow to judge by, no declared
+#                       cadence, "no-scheduled-refresh" without a reason, the data
+#                       could not be read, the newest value is not a date or lies
+#                       in the future (UTC), or (no date column) the workflow's runs
+#                       could not be read; the reason is printed
 # A dataset with a refresh workflow also prints `checked=`, the date of that last
 # successful scheduled run on main (read with `gh run list`, GitHub's own record,
 # asked for --event schedule --branch main with any outcome, then filtered again
@@ -40,14 +54,18 @@
 #                                                [--datasets=a,b] [--no-gh]
 # --no-gh: do not call gh. Every over-age dataset that names a refresh workflow is
 # then OLDER-THAN-CADENCE with "last check unknown: gh was not asked (--no-gh)"
-# (never CHECKED-NOTHING-NEW or FETCH-BROKEN); datasets within cadence, archived
+# (never CHECKED-NOTHING-NEW or FETCH-BROKEN), a dataset without a date column is
+# COULD-NOT-DECIDE; datasets within cadence, archived, with no scheduled refresh
 # or without a workflow are judged as usual.
-# Exit status: 0 every dataset within cadence, checked-nothing-new or archived
+# Exit status: 0 every dataset within cadence, checked, archived or without a
+#                scheduled refresh
 #              1 at least one OLDER-THAN-CADENCE or FETCH-BROKEN
 #              2 usage error
 #              3 none older, but at least one COULD-NOT-DECIDE
+# Remote reads (hf://) install and load the httpfs extension first, once per run
+# (cdc_ensure_httpfs()); a failure there makes each remote dataset COULD-NOT-DECIDE.
 # Test seam: HD_USE_SAMPLE_DATA=1 reads the bundled sample fixtures
-# (hd_dataset_source()).
+# (hd_dataset_source()); local paths need no extension and no network.
 
 # Days of slack on top of the declared cadence: a bar dated D is published
 # after D ends, so a healthy daily dataset legitimately shows a newest date
@@ -64,6 +82,22 @@ cdc_as_date <- function(x) {
     return(as.Date(substr(x, 1L, 10L), optional = TRUE))
   }
   as.Date(NA)
+}
+
+# The last-check reply of `read_last_check(workflow)`, made safe: an error, a
+# non-list or a field of the wrong type becomes NA with a reason, never a date.
+cdc_read_lc <- function(read_last_check, workflow) {
+  lc <- tryCatch(read_last_check(workflow),
+                 error = function(e) list(date = as.Date(NA), reason = conditionMessage(e)))
+  if (!is.list(lc) || !inherits(lc$date, "Date") || length(lc$date) != 1L) {
+    lc <- list(date = as.Date(NA), reason = "the check reader returned no date")
+  }
+  if (!inherits(lc$latest_date, "Date") || length(lc$latest_date) != 1L ||
+      !is.character(lc$latest_conclusion) || length(lc$latest_conclusion) != 1L) {
+    lc$latest_date <- as.Date(NA)
+    lc$latest_conclusion <- NA_character_
+  }
+  lc
 }
 
 # Verdict for one dataset. `entry` is one element of hd_datasets();
@@ -89,6 +123,14 @@ cdc_judge <- function(name, entry, read_newest, today, read_last_check = NULL) {
   if (identical(cadence, "archived")) {
     return(res("ARCHIVED", reason = "registry marks it archived (not judged)"))
   }
+  if (identical(cadence, "no-scheduled-refresh")) {
+    why <- entry$no_scheduled_refresh_reason
+    if (!is.character(why) || length(why) != 1L || is.na(why) || !nzchar(trimws(why))) {
+      return(res("COULD-NOT-DECIDE",
+                 reason = "no-scheduled-refresh without a no_scheduled_refresh_reason"))
+    }
+    return(res("NO-SCHEDULED-REFRESH", reason = gsub("\\s+", " ", why)))
+  }
   if (is.na(cadence)) {
     return(res("COULD-NOT-DECIDE", reason = "no update cadence declared (NA)"))
   }
@@ -99,7 +141,12 @@ cdc_judge <- function(name, entry, read_newest, today, read_last_check = NULL) {
   }
   col <- entry$date_column
   if (is.null(col) || length(col) != 1L || is.na(col)) {
-    return(res("COULD-NOT-DECIDE", reason = "no date column (date_column is NA)"))
+    workflow <- entry$refresh_workflow
+    if (is.null(read_last_check) || length(workflow) != 1L || is.na(workflow) ||
+        !nzchar(workflow)) {
+      return(res("COULD-NOT-DECIDE", reason = "no date column (date_column is NA)"))
+    }
+    return(cdc_judge_workflow_only(res, cadence, workflow, read_last_check, today))
   }
   raw <- tryCatch(
     read_newest(name, col),
@@ -131,18 +178,7 @@ cdc_judge <- function(name, entry, read_newest, today, read_last_check = NULL) {
     nzchar(workflow)
   lc <- list(date = as.Date(NA), reason = "", latest_date = as.Date(NA),
              latest_conclusion = NA_character_)
-  if (has_wf) {
-    lc <- tryCatch(read_last_check(workflow),
-                   error = function(e) list(date = as.Date(NA), reason = conditionMessage(e)))
-    if (!is.list(lc) || !inherits(lc$date, "Date") || length(lc$date) != 1L) {
-      lc <- list(date = as.Date(NA), reason = "the check reader returned no date")
-    }
-    if (!inherits(lc$latest_date, "Date") || length(lc$latest_date) != 1L ||
-        !is.character(lc$latest_conclusion) || length(lc$latest_conclusion) != 1L) {
-      lc$latest_date <- as.Date(NA)
-      lc$latest_conclusion <- NA_character_
-    }
-  }
+  if (has_wf) lc <- cdc_read_lc(read_last_check, workflow)
   last <- lc$date
   if (age <= cadence + CDC_GRACE_DAYS) {
     return(res("WITHIN-CADENCE", newest, age,
@@ -179,6 +215,46 @@ cdc_judge <- function(name, entry, read_newest, today, read_last_check = NULL) {
     res("FETCH-BROKEN", newest, age,
         sprintf("%s; last successful scheduled run of %s was %s (%d d ago)", base,
                 workflow, format(last), as.integer(last_age)),
+        last_check = last)
+  }
+}
+
+# A dataset with a cadence and a refresh workflow but no date column (for example
+# hl_perp_markets): judged on the workflow's scheduled runs on main alone, with the
+# same rules as the dated path. The latest completed run not `success` is
+# FETCH-BROKEN; otherwise a last success within the cadence (plus the grace) is
+# CHECKED-NO-DATE-COLUMN and an older one FETCH-BROKEN. A reply that could not be
+# read, or that holds no completed run, is COULD-NOT-DECIDE, never a pass and never
+# OLDER-THAN-CADENCE.
+cdc_judge_workflow_only <- function(res, cadence, workflow, read_last_check, today) {
+  lc <- cdc_read_lc(read_last_check, workflow)
+  last <- lc$date
+  base <- sprintf("no date column; cadence %d d (+%d d grace)", as.integer(cadence),
+                  CDC_GRACE_DAYS)
+  if (!is.na(lc$latest_conclusion) && !identical(lc$latest_conclusion, "success")) {
+    return(res("FETCH-BROKEN",
+               reason = sprintf("%s; latest completed scheduled run of %s was %s and ended '%s' (last success %s)",
+                                base, workflow,
+                                if (is.na(lc$latest_date)) "of unknown date" else format(lc$latest_date),
+                                lc$latest_conclusion,
+                                if (is.na(last)) "not in the reply" else format(last)),
+               last_check = last))
+  }
+  if (is.na(last) || last > today) {
+    why <- if (is.na(last)) lc$reason else paste0("last run dated ", format(last), ", later than today")
+    return(res("COULD-NOT-DECIDE",
+               reason = paste0(base, "; last check unknown: ", gsub("\\s+", " ", why))))
+  }
+  last_age <- as.numeric(today - last)
+  if (last_age <= cadence + CDC_GRACE_DAYS) {
+    res("CHECKED-NO-DATE-COLUMN",
+        reason = sprintf("%s; %s ran OK on %s (%d d ago); the data itself is not dated, so only the run is judged",
+                         base, workflow, format(last), as.integer(last_age)),
+        last_check = last)
+  } else {
+    res("FETCH-BROKEN",
+        reason = sprintf("%s; last successful scheduled run of %s was %s (%d d ago)",
+                         base, workflow, format(last), as.integer(last_age)),
         last_check = last)
   }
 }
@@ -331,7 +407,7 @@ cdc_run <- function(registry, read_newest, today, datasets = names(registry),
     cdc_judge(nm, registry[[nm]], read_newest, today, read_last_check)
   })
   for (r in results) {
-    cat(sprintf("%-22s %-19s newest=%-10s checked=%-10s age=%-5s %s\n",
+    cat(sprintf("%-22s %-22s newest=%-10s checked=%-10s age=%-5s %s\n",
                 r$dataset, r$verdict,
                 if (is.na(r$newest)) "-" else format(r$newest),
                 if (is.na(r$last_check)) "-" else format(r$last_check),
@@ -340,7 +416,7 @@ cdc_run <- function(registry, read_newest, today, datasets = names(registry),
   }
   status <- cdc_status(results)
   cat(switch(as.character(status),
-             "0" = "CADENCE OK: every dataset within cadence, checked with nothing new, or archived\n",
+             "0" = "CADENCE OK: every dataset within cadence, checked, archived or without a scheduled refresh\n",
              "1" = "CADENCE EXCEEDED: at least one dataset is older than its cadence (OLDER-THAN-CADENCE: cause unknown; FETCH-BROKEN: its scheduled refresh is not succeeding)\n",
              "3" = "CADENCE INDETERMINATE: none older, but at least one could not be decided\n"))
   status
