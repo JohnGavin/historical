@@ -12,8 +12,9 @@
 # dates -- NOT derived from any real market data, and NOT hand-typed. Ticker
 # symbols reuse real large-cap US tickers as plausible labels only; the
 # price/volume/metadata series attached to them are fabricated. Re-running
-# this script reproduces byte-identical numeric content every time (Parquet
-# writer metadata such as creation timestamps may differ). This discharges
+# this script reproduces byte-identical numeric content every time, on any R
+# version, because the RNG kind is pinned (RNGkind() below) before set.seed()
+# (Parquet writer metadata such as creation timestamps may differ). This discharges
 # the technical debt the previous hand-committed sample_*.parquet files
 # carried: no generator, no audit trail, no way to regenerate or extend them.
 #
@@ -35,6 +36,8 @@ suppressPackageStartupMessages({
   library(tibble)
 })
 
+# Pin the RNG kinds (the R >= 3.6 defaults) so the fixtures reproduce on any R.
+RNGkind("Mersenne-Twister", "Inversion", "Rejection")
 set.seed(42)
 
 # ---------------------------------------------------------------------------
