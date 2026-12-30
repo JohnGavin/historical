@@ -13,19 +13,21 @@
         ..$ description         : chr "US equities daily OHLCV (Yahoo Finance). WARNING: survivorship-biased — universe reflects currently-listed tick"| __truncated__
         ..$ survivorship_biased : logi TRUE
         ..$ known_delistings    : int 0
-       $ crypto_daily         :List of 6
+       $ crypto_daily         :List of 7
         ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/crypto_daily.parquet"
         ..$ schema              : chr [1:10] "date" "open" "high" "low" ...
         ..$ frequency           : chr "daily"
         ..$ expected_update_days: int 1
         ..$ date_column         : chr "date"
+        ..$ refresh_workflow    : chr "crypto-daily.yml"
         ..$ description         : chr "Cryptocurrency daily OHLCV (Yahoo Finance)"
-       $ crypto_volume_daily  :List of 6
+       $ crypto_volume_daily  :List of 7
         ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/crypto_volume_daily.parquet"
         ..$ schema              : chr [1:6] "date" "ticker" "volume_usd" "volume_type" ...
         ..$ frequency           : chr "daily"
         ..$ expected_update_days: int 1
         ..$ date_column         : chr "date"
+        ..$ refresh_workflow    : chr "crypto-volume-daily.yml"
         ..$ description         : chr "Daily traded volume in USD of 16 Solana ecosystem tokens (CoinGecko, keyless). One row per (ticker, date). GLOB"| __truncated__
        $ macro_daily          :List of 6
         ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/macro_daily.parquet"
@@ -90,102 +92,116 @@
         ..$ expected_update_days: int NA
         ..$ date_column         : chr NA
         ..$ description         : chr "Kraken exchange OHLCVT bars (hourly + daily) for 19 pairs: 6 crypto majors (BTC, ETH, SOL, XRP, ADA, LINK vs US"| __truncated__
-       $ hl_perp_daily        :List of 6
+       $ hl_perp_daily        :List of 7
         ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/hyperliquid/perp_daily.parquet"
         ..$ schema              : chr [1:19] "date" "dex" "coin" "symbol" ...
         ..$ frequency           : chr "daily"
         ..$ expected_update_days: int 7
         ..$ date_column         : chr "date"
+        ..$ refresh_workflow    : chr "hl-weekly.yml"
         ..$ description         : chr "Hyperliquid perpetual daily OHLCV bars. Hyperliquid perpetuals are synthetic exposure with a funding rate, not "| __truncated__
-       $ hl_perp_hourly       :List of 6
+       $ hl_perp_hourly       :List of 7
         ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/hyperliquid/perp_hourly.parquet"
         ..$ schema              : chr [1:19] "time" "dex" "coin" "symbol" ...
         ..$ frequency           : chr "hourly"
         ..$ expected_update_days: int 7
         ..$ date_column         : chr "time"
+        ..$ refresh_workflow    : chr "hl-weekly.yml"
         ..$ description         : chr "Hyperliquid perpetual hourly OHLCV bars. Hyperliquid perpetuals are synthetic exposure with a funding rate, not"| __truncated__
-       $ hl_perp_15m          :List of 6
+       $ hl_perp_15m          :List of 7
         ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/hyperliquid/perp_15m.parquet"
         ..$ schema              : chr [1:19] "time" "dex" "coin" "symbol" ...
         ..$ frequency           : chr "15min"
         ..$ expected_update_days: int 7
         ..$ date_column         : chr "time"
+        ..$ refresh_workflow    : chr "hl-weekly.yml"
         ..$ description         : chr "Hyperliquid perpetual 15-minute OHLCV bars. Hyperliquid perpetuals are synthetic exposure with a funding rate, "| __truncated__
-       $ hl_spot_daily        :List of 6
+       $ hl_spot_daily        :List of 7
         ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/hyperliquid/spot_daily.parquet"
         ..$ schema              : chr [1:19] "date" "dex" "coin" "symbol" ...
         ..$ frequency           : chr "daily"
         ..$ expected_update_days: int 7
         ..$ date_column         : chr "date"
+        ..$ refresh_workflow    : chr "hl-weekly.yml"
         ..$ description         : chr "Hyperliquid spot-market daily OHLCV bars."
-       $ hl_spot_hourly       :List of 6
+       $ hl_spot_hourly       :List of 7
         ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/hyperliquid/spot_hourly.parquet"
         ..$ schema              : chr [1:19] "time" "dex" "coin" "symbol" ...
         ..$ frequency           : chr "hourly"
         ..$ expected_update_days: int 7
         ..$ date_column         : chr "time"
+        ..$ refresh_workflow    : chr "hl-weekly.yml"
         ..$ description         : chr "Hyperliquid spot-market hourly OHLCV bars."
-       $ hl_spot_15m          :List of 6
+       $ hl_spot_15m          :List of 7
         ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/hyperliquid/spot_15m.parquet"
         ..$ schema              : chr [1:19] "time" "dex" "coin" "symbol" ...
         ..$ frequency           : chr "15min"
         ..$ expected_update_days: int 7
         ..$ date_column         : chr "time"
+        ..$ refresh_workflow    : chr "hl-weekly.yml"
         ..$ description         : chr "Hyperliquid spot-market 15-minute OHLCV bars."
-       $ hl_perp_4h           :List of 6
+       $ hl_perp_4h           :List of 7
         ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/hyperliquid/perp_4h.parquet"
         ..$ schema              : chr [1:19] "time" "dex" "coin" "symbol" ...
         ..$ frequency           : chr "4h"
         ..$ expected_update_days: int 7
         ..$ date_column         : chr "time"
+        ..$ refresh_workflow    : chr "hl-weekly.yml"
         ..$ description         : chr "Hyperliquid perpetual 4-hour OHLCV bars. Hyperliquid perpetuals are synthetic exposure with a funding rate, not"| __truncated__
-       $ hl_spot_4h           :List of 6
+       $ hl_spot_4h           :List of 7
         ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/hyperliquid/spot_4h.parquet"
         ..$ schema              : chr [1:19] "time" "dex" "coin" "symbol" ...
         ..$ frequency           : chr "4h"
         ..$ expected_update_days: int 7
         ..$ date_column         : chr "time"
+        ..$ refresh_workflow    : chr "hl-weekly.yml"
         ..$ description         : chr "Hyperliquid spot-market 4-hour OHLCV bars."
-       $ hl_perp_funding      :List of 6
+       $ hl_perp_funding      :List of 7
         ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/hyperliquid/perp_funding.parquet"
         ..$ schema              : chr [1:10] "dex" "coin" "time_ms" "time" ...
         ..$ frequency           : chr "hourly"
         ..$ expected_update_days: int 7
         ..$ date_column         : chr "time"
+        ..$ refresh_workflow    : chr "hl-weekly.yml"
         ..$ description         : chr "Hyperliquid perpetual funding-rate history, one row per funding event. `time` is the timestamp; `time_ms` is th"| __truncated__
-       $ hl_perp_funding_daily:List of 6
+       $ hl_perp_funding_daily:List of 7
         ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/hyperliquid/perp_funding_daily.parquet"
         ..$ schema              : chr [1:5] "date" "dex" "coin" "funding_sum" ...
         ..$ frequency           : chr "daily"
         ..$ expected_update_days: int 7
         ..$ date_column         : chr "date"
+        ..$ refresh_workflow    : chr "hl-weekly.yml"
         ..$ description         : chr "Hyperliquid perpetual funding summed per day. Hyperliquid perpetuals are synthetic exposure with a funding rate"| __truncated__
-       $ hl_perp_oi_snapshot  :List of 6
+       $ hl_perp_oi_snapshot  :List of 7
         ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/hyperliquid/perp_oi_snapshot.parquet"
         ..$ schema              : chr [1:8] "fetched_at" "dex" "coin" "open_interest_base" ...
         ..$ frequency           : chr "snapshot"
         ..$ expected_update_days: int 7
         ..$ date_column         : chr "fetched_at"
+        ..$ refresh_workflow    : chr "hl-weekly.yml"
         ..$ description         : chr "Hyperliquid perpetual open interest and mark price, one snapshot per weekly run. Hyperliquid perpetuals are syn"| __truncated__
-       $ hl_perp_dexs         :List of 6
+       $ hl_perp_dexs         :List of 7
         ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/hyperliquid/perp_dexs.parquet"
         ..$ schema              : chr [1:3] "dex" "full_name" "fetched_at"
         ..$ frequency           : chr "snapshot"
         ..$ expected_update_days: int 7
         ..$ date_column         : chr "fetched_at"
+        ..$ refresh_workflow    : chr "hl-weekly.yml"
         ..$ description         : chr "Hyperliquid perpetual venues (dexs); `fetched_at` is rewritten on every run. Hyperliquid perpetuals are synthet"| __truncated__
-       $ hl_perp_markets      :List of 6
+       $ hl_perp_markets      :List of 7
         ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/hyperliquid/perp_markets.parquet"
         ..$ schema              : chr [1:12] "dex" "coin" "long_name" "category" ...
         ..$ frequency           : chr "static"
         ..$ expected_update_days: int 7
         ..$ date_column         : chr NA
+        ..$ refresh_workflow    : chr "hl-weekly.yml"
         ..$ description         : chr "Hyperliquid perpetual market reference: names, classes, underlying and leverage. `source_fetched_at` is carried"| __truncated__
-       $ hl_perp_dex_params   :List of 6
+       $ hl_perp_dex_params   :List of 7
         ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/hyperliquid/perp_dex_params.parquet"
         ..$ schema              : chr [1:5] "dex" "coin" "field" "value" ...
         ..$ frequency           : chr "snapshot"
         ..$ expected_update_days: int 7
         ..$ date_column         : chr "fetched_at"
+        ..$ refresh_workflow    : chr "hl-weekly.yml"
         ..$ description         : chr "Hyperliquid perpetual market parameters, a full set of rows added every weekly run. Hyperliquid perpetuals are "| __truncated__
 

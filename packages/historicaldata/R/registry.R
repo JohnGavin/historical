@@ -38,6 +38,18 @@
 #'   `metadata` and `metadata_amendments` (per-ticker and change-log rows),
 #'   `jst_macrohistory` (an integer `year`), `fundamentals` (filing and
 #'   period dates, not observation dates) and `kraken_ohlcvt` (a bar `time`).
+#' - `refresh_workflow` (optional field, present only where it is proved): the
+#'   file name under `.github/workflows/` whose successful SCHEDULED run on `main`
+#'   shows that the fetch ran and succeeded for every source of the dataset.
+#'   `scripts/check_dataset_cadence.R` reads GitHub's record of that workflow to
+#'   tell "the source had nothing new" from "the fetch is not succeeding". It is
+#'   left out where a green run can hide a failed source, for example the
+#'   `data-poll.yml` matrix. Each value's evidence: `crypto-daily.yml` and
+#'   `crypto-volume-daily.yml` end with a Verdict step that fails the job on any
+#'   skipped ticker, a stale newest bar or a failed guard or upload
+#'   (`scripts/worst_exit_code.sh`); `hl-weekly.yml` stops before publishing when a
+#'   fetch fails and has the jobs `bars-gate` and the market-reference check turn
+#'   the run red for the cases it publishes through.
 #'
 #' `crypto_daily` is 1 because `.github/workflows/crypto-daily.yml` refreshes
 #' it once a day. `crypto_volume_daily` is 1 because
@@ -105,6 +117,7 @@ hd_core_datasets <- function() {
       frequency = "daily",
       expected_update_days = 1L,
       date_column = "date",
+      refresh_workflow = "crypto-daily.yml",
       description = "Cryptocurrency daily OHLCV (Yahoo Finance)"
     ),
     crypto_volume_daily = list(
@@ -114,6 +127,7 @@ hd_core_datasets <- function() {
       frequency = "daily",
       expected_update_days = 1L,
       date_column = "date",
+      refresh_workflow = "crypto-volume-daily.yml",
       description = paste0(
         "Daily traded volume in USD of 16 Solana ecosystem tokens (CoinGecko, ",
         "keyless). One row per (ticker, date). GLOBAL volume summed over every ",
@@ -357,6 +371,7 @@ hd_hl_datasets <- function() {
       frequency = s$frequency,
       expected_update_days = 7L,
       date_column = s$date_column,
+      refresh_workflow = "hl-weekly.yml",
       description = if (startsWith(tb, "perp_")) paste(s$description, perp_note) else s$description
     )
   })

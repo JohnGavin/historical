@@ -9,21 +9,35 @@
 # and `date_column` and prints one verdict:
 #   WITHIN-CADENCE      newest date is no older than the cadence (plus a
 #                       one-day grace, see CDC_GRACE_DAYS)
-#   OLDER-THAN-CADENCE  newest date is older than the cadence. The cause is
-#                       NOT known: the source may be slow, or the fetch broken.
-#                       Telling those apart needs a last-checked timestamp
-#                       (#863 slice 3, not built); this script never says
-#                       "fetch broke".
+#   OLDER-THAN-CADENCE  newest date is older than the cadence and the cause is
+#                       NOT known: the dataset names no refresh workflow, or the
+#                       last check could not be read (the line says so: "last
+#                       check unknown"). Never a pass.
+#   CHECKED-NOTHING-NEW newest date is older than the cadence, but the dataset's
+#                       refresh workflow (`refresh_workflow` in the registry) had
+#                       a successful SCHEDULED run on main within the cadence (plus
+#                       the grace): the source was asked and had nothing new. Not
+#                       a failure.
+#   FETCH-BROKEN        newest date is older than the cadence AND the last
+#                       successful scheduled run of its refresh workflow is older
+#                       than the cadence (plus the grace): the fetch is not
+#                       succeeding.
 #   ARCHIVED            registry says "archived": no refresh by decision; not
 #                       judged
 #   COULD-NOT-DECIDE    no date column, no declared cadence, the data could
 #                       not be read, or the newest value is not a date or lies
 #                       in the future (UTC); the reason is printed
+# A dataset with a refresh workflow also prints `checked=`, the date of that last
+# successful scheduled run on main (read with `gh run list`, GitHub's own record;
+# only the three filters --event schedule, --branch main, --status success count,
+# and the reply is filtered again in R). A manual (dispatch) run or a run on
+# another branch is never a "check". A workflow is set in the registry only where
+# a green scheduled run proves the fetch ran and succeeded for every source.
 #
 # Usage: Rscript scripts/check_dataset_cadence.R [--today=YYYY-MM-DD]
 #                                                [--datasets=a,b]
-# Exit status: 0 every dataset within cadence or archived
-#              1 at least one OLDER-THAN-CADENCE
+# Exit status: 0 every dataset within cadence, checked-nothing-new or archived
+#              1 at least one OLDER-THAN-CADENCE or FETCH-BROKEN
 #              2 usage error
 #              3 none older, but at least one COULD-NOT-DECIDE
 # Test seam: HD_USE_SAMPLE_DATA=1 reads the bundled sample fixtures
@@ -51,11 +65,15 @@ cdc_as_date <- function(x) {
 # Date, a timestamp or an ISO date string; see cdc_as_date()) and may signal an
 # error; `today` is a Date (UTC). A newest value of another type, or later than
 # `today`, is COULD-NOT-DECIDE.
-# Returns list(verdict, newest, age_days, reason).
-cdc_judge <- function(name, entry, read_newest, today) {
-  res <- function(verdict, newest = as.Date(NA), age = NA_real_, reason = "") {
+# `read_last_check(workflow)` (optional) returns list(date, reason): the date of
+# the last successful scheduled run of `workflow` on main, or NA with the reason
+# it is unknown; see cdc_read_last_check_gh().
+# Returns list(verdict, newest, age_days, reason, last_check).
+cdc_judge <- function(name, entry, read_newest, today, read_last_check = NULL) {
+  res <- function(verdict, newest = as.Date(NA), age = NA_real_, reason = "",
+                  last_check = as.Date(NA)) {
     list(dataset = name, verdict = verdict, newest = newest,
-         age_days = age, reason = reason)
+         age_days = age, reason = reason, last_check = last_check)
   }
   cadence <- entry$expected_update_days
   if (is.null(cadence) || length(cadence) != 1L) {
@@ -101,20 +119,52 @@ cdc_judge <- function(name, entry, read_newest, today) {
                                ") is later than today (", format(today), ", UTC)")))
   }
   age <- as.numeric(today - newest)
+  workflow <- entry$refresh_workflow
+  has_wf <- !is.null(read_last_check) && length(workflow) == 1L && !is.na(workflow) &&
+    nzchar(workflow)
+  lc <- list(date = as.Date(NA), reason = "")
+  if (has_wf) {
+    lc <- tryCatch(read_last_check(workflow),
+                   error = function(e) list(date = as.Date(NA), reason = conditionMessage(e)))
+    if (!is.list(lc) || !inherits(lc$date, "Date") || length(lc$date) != 1L) {
+      lc <- list(date = as.Date(NA), reason = "the check reader returned no date")
+    }
+  }
+  last <- lc$date
   if (age <= cadence + CDC_GRACE_DAYS) {
-    res("WITHIN-CADENCE", newest, age,
-        sprintf("cadence %d d (+%d d grace)", as.integer(cadence), CDC_GRACE_DAYS))
+    return(res("WITHIN-CADENCE", newest, age,
+               sprintf("cadence %d d (+%d d grace)", as.integer(cadence), CDC_GRACE_DAYS),
+               last_check = last))
+  }
+  base <- sprintf("cadence %d d (+%d d grace)", as.integer(cadence), CDC_GRACE_DAYS)
+  if (!has_wf) {
+    return(res("OLDER-THAN-CADENCE", newest, age,
+               paste0(base, "; cause unknown (no refresh workflow named)")))
+  }
+  if (is.na(last) || last > today) {
+    why <- if (is.na(last)) lc$reason else paste0("last run dated ", format(last), ", later than today")
+    return(res("OLDER-THAN-CADENCE", newest, age,
+               paste0(base, "; last check unknown: ", gsub("\\s+", " ", why)),
+               last_check = as.Date(NA)))
+  }
+  last_age <- as.numeric(today - last)
+  if (last_age <= cadence + CDC_GRACE_DAYS) {
+    res("CHECKED-NOTHING-NEW", newest, age,
+        sprintf("%s; %s ran OK on %s (%d d ago), the source had nothing new", base,
+                workflow, format(last), as.integer(last_age)),
+        last_check = last)
   } else {
-    res("OLDER-THAN-CADENCE", newest, age,
-        sprintf("cadence %d d (+%d d grace); cause unknown", as.integer(cadence),
-                CDC_GRACE_DAYS))
+    res("FETCH-BROKEN", newest, age,
+        sprintf("%s; last successful scheduled run of %s was %s (%d d ago)", base,
+                workflow, format(last), as.integer(last_age)),
+        last_check = last)
   }
 }
 
 # Exit status from a list of verdict records.
 cdc_status <- function(results) {
   v <- vapply(results, function(r) r$verdict, character(1))
-  if (any(v == "OLDER-THAN-CADENCE")) return(1L)
+  if (any(v %in% c("OLDER-THAN-CADENCE", "FETCH-BROKEN"))) return(1L)
   if (any(v == "COULD-NOT-DECIDE")) return(3L)
   0L
 }
@@ -151,33 +201,87 @@ cdc_newest_from_path <- function(path, date_column) {
   newest
 }
 
-cdc_run <- function(registry, read_newest, today, datasets = names(registry)) {
+# The `gh` arguments that define a "check": a successful run of the workflow that
+# was started by its schedule, on main. Asking for these three filters is not
+# enough on its own, so the reply is filtered again in R (cdc_last_check()).
+cdc_gh_args <- function(workflow, repo = NULL) {
+  c("run", "list", paste0("--workflow=", workflow), "--event", "schedule",
+    "--branch", "main", "--status", "success", "--limit", "20",
+    "--json", "createdAt,event,headBranch",
+    if (!is.null(repo)) c("--repo", repo))
+}
+
+# The last check from a `gh run list --json createdAt,event,headBranch` reply.
+# Pure. Only rows with event "schedule" on branch "main" count. Returns
+# list(date, reason): NA with a reason when the reply holds no such row.
+cdc_last_check <- function(json_text) {
+  rows <- tryCatch(jsonlite::fromJSON(json_text, simplifyVector = TRUE),
+                   error = function(e) NULL)
+  if (!is.data.frame(rows) || !all(c("createdAt", "event", "headBranch") %in% names(rows))) {
+    if (is.list(rows) && length(rows) == 0L) {
+      return(list(date = as.Date(NA), reason = "no successful scheduled run on main in the reply"))
+    }
+    return(list(date = as.Date(NA), reason = "the gh reply could not be read"))
+  }
+  rows <- rows[rows$event == "schedule" & rows$headBranch == "main", , drop = FALSE]
+  when <- as.Date(substr(rows$createdAt, 1L, 10L), optional = TRUE)
+  when <- when[!is.na(when)]
+  if (length(when) == 0L) {
+    return(list(date = as.Date(NA), reason = "no successful scheduled run on main in the reply"))
+  }
+  list(date = max(when), reason = "")
+}
+
+# Default reader: GitHub's record through `gh`. `runner(args)` runs gh and returns
+# list(status, output); injectable for tests. A missing gh, a non-zero exit or an
+# unreadable reply gives NA with the reason, never a date.
+cdc_read_last_check_gh <- function(workflow, runner = cdc_run_gh, repo = NULL) {
+  out <- runner(cdc_gh_args(workflow, repo))
+  if (!identical(out$status, 0L)) {
+    return(list(date = as.Date(NA),
+                reason = paste0("gh failed (", substr(paste(out$output, collapse = " "), 1L, 120L), ")")))
+  }
+  cdc_last_check(paste(out$output, collapse = "\n"))
+}
+
+cdc_run_gh <- function(args) {
+  if (!nzchar(Sys.which("gh"))) return(list(status = 127L, output = "gh is not installed"))
+  out <- suppressWarnings(system2("gh", args, stdout = TRUE, stderr = TRUE))
+  st <- attr(out, "status")
+  list(status = if (is.null(st)) 0L else as.integer(st), output = as.character(out))
+}
+
+cdc_run <- function(registry, read_newest, today, datasets = names(registry),
+                    read_last_check = NULL) {
   unknown <- setdiff(datasets, names(registry))
   if (length(unknown)) {
     cat("Unknown dataset(s): ", paste(unknown, collapse = ", "), "\n", sep = "")
     return(2L)
   }
-  results <- lapply(datasets, function(nm) cdc_judge(nm, registry[[nm]], read_newest, today))
+  results <- lapply(datasets, function(nm) {
+    cdc_judge(nm, registry[[nm]], read_newest, today, read_last_check)
+  })
   for (r in results) {
-    cat(sprintf("%-22s %-19s newest=%-10s age=%-5s %s\n",
+    cat(sprintf("%-22s %-19s newest=%-10s checked=%-10s age=%-5s %s\n",
                 r$dataset, r$verdict,
                 if (is.na(r$newest)) "-" else format(r$newest),
+                if (is.na(r$last_check)) "-" else format(r$last_check),
                 if (is.na(r$age_days)) "-" else format(r$age_days),
                 r$reason))
   }
   status <- cdc_status(results)
   cat(switch(as.character(status),
-             "0" = "CADENCE OK: every dataset within cadence or archived\n",
-             "1" = "CADENCE EXCEEDED: at least one dataset is older than its cadence (cause unknown)\n",
+             "0" = "CADENCE OK: every dataset within cadence, checked with nothing new, or archived\n",
+             "1" = "CADENCE EXCEEDED: at least one dataset is older than its cadence (OLDER-THAN-CADENCE: cause unknown; FETCH-BROKEN: its scheduled refresh is not succeeding)\n",
              "3" = "CADENCE INDETERMINATE: none older, but at least one could not be decided\n"))
   status
 }
 
 if (sys.nframe() == 0L) {
   args <- commandArgs(TRUE)
-  known <- grepl("^--(today|datasets)=", args)
+  known <- grepl("^--(today|datasets)=", args) | args == "--no-gh"
   if (any(!known)) {
-    cat("Usage: Rscript scripts/check_dataset_cadence.R [--today=YYYY-MM-DD] [--datasets=a,b]\n")
+    cat("Usage: Rscript scripts/check_dataset_cadence.R [--today=YYYY-MM-DD] [--datasets=a,b] [--no-gh]\n")
     quit(save = "no", status = 2L)
   }
   get_arg <- function(name) {
@@ -196,5 +300,10 @@ if (sys.nframe() == 0L) {
   reg <- hd_datasets()
   ds_arg <- get_arg("datasets")
   sel <- if (is.null(ds_arg)) names(reg) else strsplit(ds_arg, ",", fixed = TRUE)[[1]]
-  quit(save = "no", status = cdc_run(reg, cdc_read_newest_pkg, today, sel))
+  quit(save = "no", status = cdc_run(reg, cdc_read_newest_pkg, today, sel,
+                                      read_last_check = if ("--no-gh" %in% args) {
+                                        function(workflow) {
+                                          list(date = as.Date(NA), reason = "gh was not asked (--no-gh)")
+                                        }
+                                      } else cdc_read_last_check_gh))
 }

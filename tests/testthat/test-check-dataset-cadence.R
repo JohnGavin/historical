@@ -167,9 +167,10 @@ test_that("a timestamp column still works on the fast path", {
 
 test_that("the real registry on sample fixtures: crypto_daily is overdue far in the future", {
   skip_if_not_installed("pkgload")
-  r <- .run_script(c("--today=2099-01-01", "--datasets=crypto_daily,equity_daily"))
+  r <- .run_script(c("--today=2099-01-01", "--datasets=crypto_daily,equity_daily", "--no-gh"))
   expect_equal(r$status, 1L)
   expect_match(r$text, "crypto_daily +OLDER-THAN-CADENCE")
+  expect_match(r$text, "last check unknown")
   expect_match(r$text, "equity_daily +ARCHIVED")
 })
 
@@ -183,4 +184,104 @@ test_that("the real registry: metadata has no date column -> exit 3", {
 test_that("a bad argument is exit 2", {
   skip_if_not_installed("pkgload")
   expect_equal(.run_script("--bogus")$status, 2L)
+})
+
+
+# --- #863 slice 3: was the source asked? --------------------------------------
+
+.wf_entry <- function(days = 1L, wf = "crypto-daily.yml") {
+  list(expected_update_days = days, date_column = "date", refresh_workflow = wf)
+}
+.checker <- function(date, reason = "") {
+  force(date)
+  function(workflow) list(date = date, reason = reason)
+}
+.old <- as.Date("2026-11-01")
+
+test_that("an old dataset whose workflow ran OK within cadence is CHECKED-NOTHING-NEW, not a failure", {
+  r <- cdc_judge("a", .wf_entry(), .reader(list(a = .old)), .today,
+                 .checker(as.Date("2026-12-09")))
+  expect_equal(r$verdict, "CHECKED-NOTHING-NEW")
+  expect_equal(r$last_check, as.Date("2026-12-09"))
+  out <- utils::capture.output(status <- cdc_run(list(a = .wf_entry()),
+                                                 .reader(list(a = .old)), .today,
+                                                 read_last_check = .checker(as.Date("2026-12-09"))))
+  expect_equal(status, 0L)
+  expect_match(paste(out, collapse = "\n"), "a +CHECKED-NOTHING-NEW +newest=2026-11-01 +checked=2026-12-09")
+})
+
+test_that("an old dataset whose last successful run is older than cadence is FETCH-BROKEN (exit 1)", {
+  r <- cdc_judge("a", .wf_entry(), .reader(list(a = .old)), .today,
+                 .checker(.today - (1L + CDC_GRACE_DAYS + 1L)))
+  expect_equal(r$verdict, "FETCH-BROKEN")
+  utils::capture.output(status <- cdc_run(list(a = .wf_entry()), .reader(list(a = .old)), .today,
+                                          read_last_check = .checker(as.Date("2026-11-20"))))
+  expect_equal(status, 1L)
+})
+
+test_that("the grace edge of the last check is inclusive and no more", {
+  edge <- .today - (1L + CDC_GRACE_DAYS)
+  expect_equal(cdc_judge("a", .wf_entry(), .reader(list(a = .old)), .today, .checker(edge))$verdict,
+               "CHECKED-NOTHING-NEW")
+  expect_equal(cdc_judge("a", .wf_entry(), .reader(list(a = .old)), .today, .checker(edge - 1L))$verdict,
+               "FETCH-BROKEN")
+})
+
+test_that("an unknown last check stays OLDER-THAN-CADENCE and says so", {
+  r <- cdc_judge("a", .wf_entry(), .reader(list(a = .old)), .today,
+                 .checker(as.Date(NA), "gh failed (not logged in)"))
+  expect_equal(r$verdict, "OLDER-THAN-CADENCE")
+  expect_match(r$reason, "last check unknown: gh failed")
+  boom <- function(workflow) stop("no network")
+  r2 <- cdc_judge("a", .wf_entry(), .reader(list(a = .old)), .today, boom)
+  expect_equal(r2$verdict, "OLDER-THAN-CADENCE")
+  expect_match(r2$reason, "last check unknown: no network")
+})
+
+test_that("a dataset with no named workflow keeps OLDER-THAN-CADENCE with cause unknown", {
+  e <- list(expected_update_days = 1L, date_column = "date")
+  r <- cdc_judge("a", e, .reader(list(a = .old)), .today, .checker(as.Date("2026-12-09")))
+  expect_equal(r$verdict, "OLDER-THAN-CADENCE")
+  expect_match(r$reason, "cause unknown")
+  e$refresh_workflow <- NA_character_
+  expect_equal(cdc_judge("a", e, .reader(list(a = .old)), .today,
+                         .checker(as.Date("2026-12-09")))$verdict, "OLDER-THAN-CADENCE")
+})
+
+test_that("a fresh dataset stays WITHIN-CADENCE and shows its last check", {
+  r <- cdc_judge("a", .wf_entry(), .reader(list(a = as.Date("2026-12-08"))), .today,
+                 .checker(as.Date("2026-12-09")))
+  expect_equal(r$verdict, "WITHIN-CADENCE")
+  expect_equal(r$last_check, as.Date("2026-12-09"))
+})
+
+test_that("gh is asked for schedule runs on main with success only, and the reply is filtered again", {
+  a <- cdc_gh_args("crypto-daily.yml")
+  expect_equal(a[a == "--event" | a == "--branch" | a == "--status"], c("--event", "--branch", "--status"))
+  expect_equal(a[which(a == "--event") + 1L], "schedule")
+  expect_equal(a[which(a == "--branch") + 1L], "main")
+  expect_equal(a[which(a == "--status") + 1L], "success")
+  expect_equal(a[which(a == "--json") + 1L], "createdAt,event,headBranch")
+  expect_true("--workflow=crypto-daily.yml" %in% a)
+  json <- '[{"createdAt":"2026-12-09T06:30:00Z","event":"workflow_dispatch","headBranch":"main"},
+            {"createdAt":"2026-12-08T06:30:00Z","event":"schedule","headBranch":"some-branch"},
+            {"createdAt":"2026-12-05T06:30:00Z","event":"schedule","headBranch":"main"}]'
+  # Only the third row is a scheduled run on main: a dispatch run and a run on another branch
+  # are not checks, whatever the filters asked for.
+  expect_equal(cdc_last_check(json)$date, as.Date("2026-12-05"))
+  none <- '[{"createdAt":"2026-12-09T06:30:00Z","event":"workflow_dispatch","headBranch":"main"}]'
+  expect_true(is.na(cdc_last_check(none)$date))
+  expect_true(is.na(cdc_last_check("[]")$date))
+  expect_match(cdc_last_check("not json")$reason, "could not be read")
+})
+
+test_that("the gh reader turns a failure or a missing gh into an unknown, never a date", {
+  ok <- function(args) list(status = 0L, output = '[{"createdAt":"2026-12-09T06:30:00Z","event":"schedule","headBranch":"main"}]')
+  expect_equal(cdc_read_last_check_gh("w.yml", runner = ok)$date, as.Date("2026-12-09"))
+  bad <- function(args) list(status = 4L, output = "gh: To use GitHub CLI, run: gh auth login")
+  r <- cdc_read_last_check_gh("w.yml", runner = bad)
+  expect_true(is.na(r$date))
+  expect_match(r$reason, "gh failed")
+  missing <- function(args) list(status = 127L, output = "gh is not installed")
+  expect_true(is.na(cdc_read_last_check_gh("w.yml", runner = missing)$date))
 })

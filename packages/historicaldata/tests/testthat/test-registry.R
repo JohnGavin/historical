@@ -59,6 +59,26 @@ test_that("every entry declares expected_update_days and date_column (#863)", {
   }
 })
 
+test_that("refresh_workflow is set only for the proved datasets (#863)", {
+  ds <- hd_datasets()
+  has <- names(ds)[vapply(ds, function(e) !is.null(e$refresh_workflow), logical(1))]
+  hl <- grep("^hl_", names(ds), value = TRUE)
+  expect_setequal(has, c("crypto_daily", "crypto_volume_daily", hl))
+  expect_identical(ds$crypto_daily$refresh_workflow, "crypto-daily.yml")
+  expect_identical(ds$crypto_volume_daily$refresh_workflow, "crypto-volume-daily.yml")
+  for (nm in hl) expect_identical(ds[[nm]]$refresh_workflow, "hl-weekly.yml", info = nm)
+  # The data-poll matrix can be green while one source failed: never named.
+  expect_false(any(vapply(ds, function(e) identical(e$refresh_workflow, "data-poll.yml"),
+                          logical(1))))
+  # A named workflow must exist, when the repo's workflow folder is reachable.
+  wf_dir <- tryCatch(file.path(here::here(), ".github", "workflows"), error = function(e) "")
+  if (dir.exists(wf_dir)) {
+    for (w in unique(unlist(lapply(ds, `[[`, "refresh_workflow")))) {
+      expect_true(file.exists(file.path(wf_dir, w)), info = w)
+    }
+  }
+})
+
 test_that("detect_dataset classifies tickers correctly", {
   expect_equal(historicaldata:::detect_dataset("BTC"), "crypto_daily")
   expect_equal(historicaldata:::detect_dataset("ETH"), "crypto_daily")

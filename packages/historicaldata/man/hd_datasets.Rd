@@ -49,6 +49,18 @@ or \code{NA_integer_} (no schedule is documented, so none is claimed).
 \code{metadata} and \code{metadata_amendments} (per-ticker and change-log rows),
 \code{jst_macrohistory} (an integer \code{year}), \code{fundamentals} (filing and
 period dates, not observation dates) and \code{kraken_ohlcvt} (a bar \code{time}).
+\item \code{refresh_workflow} (optional field, present only where it is proved): the
+file name under \verb{.github/workflows/} whose successful SCHEDULED run on \code{main}
+shows that the fetch ran and succeeded for every source of the dataset.
+\code{scripts/check_dataset_cadence.R} reads GitHub's record of that workflow to
+tell "the source had nothing new" from "the fetch is not succeeding". It is
+left out where a green run can hide a failed source, for example the
+\code{data-poll.yml} matrix. Each value's evidence: \code{crypto-daily.yml} and
+\code{crypto-volume-daily.yml} end with a Verdict step that fails the job on any
+skipped ticker, a stale newest bar or a failed guard or upload
+(\code{scripts/worst_exit_code.sh}); \code{hl-weekly.yml} stops before publishing when a
+fetch fails and has the jobs \code{bars-gate} and the market-reference check turn
+the run red for the cases it publishes through.
 }
 
 \code{crypto_daily} is 1 because \code{.github/workflows/crypto-daily.yml} refreshes

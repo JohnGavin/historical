@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-12-30 (data refresh group 1: verdict basis, frozen European funds, cocoa restore, FRED API, refresh check; Fixes [#1279](https://github.com/JohnGavin/historical/issues/1279), [#1246](https://github.com/JohnGavin/historical/issues/1246), [#1227](https://github.com/JohnGavin/historical/issues/1227); Refs [#863](https://github.com/JohnGavin/historical/issues/863))
+
+### Completed
+- **Verdict basis ([#1279](https://github.com/JohnGavin/historical/issues/1279)).** The 18 strategies that existed at the admission gate (`S51_LEGACY_IDS`) are judged on the published deflated-Sharpe p-value (`dsr_pvalue`, published trial count); a strategy admitted later is judged on the logged one (`dsr_pvalue_klogged`). An NA stays NA; the other column is never substituted. The logged trial count went from 20 to 92 at commit f52c60ad because one crypto study's variants were logged; that moved the `cmr` row from Watch to Failed without any change in its return. Result on the main store: only `cmr` changed, Failed to Watch (published p 0.309, logged p 0.581); counts 0 Keep, 9 Watch, 9 Failed became 0, 10, 8. The register check passes (18/18, with the admission gate 23/23); on the old verdict it failed ("cmr: Failed strategy has an empty register reason"). Also fixed an invalid cli literal in the missing-column abort.
+- **Frozen European funds ([#1246](https://github.com/JohnGavin/historical/issues/1246)).** `eur_daily` read Yahoo on every build; it now reads `data/raw/eur_etf.parquet` (29,970 rows, 5 funds) through the file target `eur_etf_file`. The legacy parse is kept so the stored `eur_results` is reproduced exactly (30 rows, every column difference 0; largest daily-return difference 1.9e-06). Found: Yahoo's EXSA.DE reply has 4 null closes that the old parse drops without their dates, so later EXSA.DE closes sit on the wrong dates; a correct parse changes the numbers materially (see `docs/DATA_SOURCES.md`). Kept on purpose; the decision to correct it is open.
+- **Cocoa restore ([#1246](https://github.com/JohnGavin/historical/issues/1246)).** `scripts/restore_commodity_history.R` added the 6,758 `CC=F` rows (2000-01-03 to 2026-12-11) lost on 2026-12-19, from git history, absent dates only. The weekly commodity verdict will be red (rule B, collapse) until Yahoo returns a full history; intended.
+- **FRED API ([#1227](https://github.com/JohnGavin/historical/issues/1227)).** `hl_fetch_fred_dtb3()` and `scripts/fetch_commodities.R` use `R/fred_api.R` when `FRED_API_KEY` is set (key redacted in every message, no silent fall back after a failure); the keyless path stays when no key is set. Both DTB3 paths return `date`, `dtb3_discount_pct` and honour `from`.
+- **Refresh check ([#863](https://github.com/JohnGavin/historical/issues/863)).** New optional registry field `refresh_workflow` (`crypto_daily`, `crypto_volume_daily`, the 14 `hl_*` tables). `scripts/check_dataset_cadence.R` reads the last successful scheduled run on main (`gh run list`, filtered again in R) and prints `checked=`: an old dataset whose workflow ran is `CHECKED-NOTHING-NEW` (not a failure), one whose workflow has not succeeded within the cadence is `FETCH-BROKEN` (exit 1), an unreadable check stays `OLDER-THAN-CADENCE` with "last check unknown". New flag `--no-gh`. `historicaldata` 0.7.3.
+
+### Known Limitations
+- The check is not scheduled anywhere yet (left for [#863](https://github.com/JohnGavin/historical/issues/863)).
+- The full build (`scripts/build.sh`) has not been run; it is a main-checkout step after merge.
+- `docs/api-historicaldata.md` is not regenerated (the `pkgctx` step hung for 48 minutes) and `scripts/verify.sh` has not been run in full on this branch.
+- Still to add on this branch: deleting the Guardian monthly counts ([#1253](https://github.com/JohnGavin/historical/issues/1253), owner decision 2026-12-30).
+- `EXSA.DE` closes are paired with the wrong dates (see Completed); correcting them is an open owner decision.
+
+### Failed Approaches
+- The first suspect for #1279, the restated PDBC prices, was wrong: `cmr` does not trade PDBC, and it is "Failed" on the price files of 12, 19 and 26 December alike when 92 trials are counted. Only the trial count moves it.
+- Aborting when `FRED_API_KEY` is unset was dropped in review: the laptop build has no key and would have lost the published risk-free rate.
+
+### Accuracy / Metrics
+- Affected tests: root 366 pass, 0 fail, 0 skip (8 files); package 321 pass, 0 fail, 0 skip (3 files).
+- `cmr` at the published trial count: cocoa restored moves p from 0.313 to 0.388, Sharpe from 0.286 to 0.238, CAGR from 8.2% to 6.9%; the verdict stays Watch.
+
 ## 2026-12-29 (raw SQL in R replaced by duckplyr, step C3; Refs [#1272](https://github.com/JohnGavin/historical/issues/1272))
 
 ### Completed
