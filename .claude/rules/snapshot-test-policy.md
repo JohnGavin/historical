@@ -144,8 +144,8 @@ correct, and quote it in the PR body. Do not bulk-generate snapshots to close
 the gap; the ratchet exists so that no batch is needed to stop it growing.
 Adding `test_that` blocks to a file already below ratio raises its requirement.
 
-Baseline at its creation (2026-12-30, `main` a89ddfd2 plus this PR's test
-file): `files=368 compliant=141 below=227 snapshots_short=728`. Re-run the
+Baseline at its creation (2026-12-30, `main` c4a79d7f plus this PR's test
+file): `files=368 compliant=142 below=226 snapshots_short=726`. Re-run the
 script for the current figures. Closing the gap is tracked in #578; the
 dated [`audits/snapshot_ratio_2026-09-24.md`](../../audits/snapshot_ratio_2026-09-24.md)
 (`files=169 compliant=82 below=87 snapshots_short=180`) is history.

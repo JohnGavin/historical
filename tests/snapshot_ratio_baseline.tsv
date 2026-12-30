@@ -83,7 +83,6 @@ tests/testthat/test-crypto-row-order-1233.R	1
 tests/testthat/test-crypto-volume-daily-workflow.R	2
 tests/testthat/test-crypto-volume-daily.R	14
 tests/testthat/test-dashboard-caption-wellformedness.R	3
-tests/testthat/test-dashboard-freshness-workflow.R	2
 tests/testthat/test-data-poll-commodities-1246.R	2
 tests/testthat/test-duckplyr-not-attached-1233.R	1
 tests/testthat/test-empty-validation-window.R	2
