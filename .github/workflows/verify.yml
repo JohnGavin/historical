@@ -26,7 +26,7 @@ on:
       - 'flake.nix'
       - 'flake.lock'
       - 'docs/*.qmd'
-      - '.github/workflows/verify.yml'
+      - '.github/workflows/**'
 
 permissions:
   contents: read
