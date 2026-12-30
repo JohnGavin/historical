@@ -3,6 +3,7 @@ paths:
   - "tests/testthat/**"
   - "packages/historicaldata/tests/testthat/**"
   - "scripts/audit_snapshot_ratio.R"
+  - "tests/snapshot_ratio_baseline.tsv"
   - "audits/snapshot_ratio_*.md"
 ---
 
@@ -103,9 +104,51 @@ It parses every `tests/testthat/test-*.R` and
 above, and exits 0 (all compliant), 1 (some below), 2 (usage error) or
 3 (indeterminate: a test file failed to parse).
 
-Latest snapshot: [`audits/snapshot_ratio_2026-09-24.md`](../../audits/snapshot_ratio_2026-09-24.md)
-— `files=169 compliant=82 below=87 snapshots_short=180`. Closing the gap is
-tracked in #578. Re-run the script rather than trusting a dated file.
+### The ratchet: the gap may not grow (#578 Phase 3)
+
+`tests/snapshot_ratio_baseline.tsv` is the one home of the allowed gap: a
+header comment, then one row `file<TAB>shortfall` per file below its ratio
+(repo-relative path, radix-sorted). A file not listed is allowed a shortfall
+of 0. `scripts/verify.sh` (full mode) runs
+
+```bash
+nix develop <repo-root> --command Rscript scripts/audit_snapshot_ratio.R \
+  --baseline=tests/snapshot_ratio_baseline.tsv
+```
+
+through `scripts/verify_main.R`, and CI runs it through `verify.yml` (which also
+fires on `packages/historicaldata/tests/**`). The TSV must EXACTLY equal the
+scan, so the check has these exit codes:
+
+| Exit | Meaning |
+|------|---------|
+| 0 | the baseline equals the scan |
+| 1 | a file's shortfall is above its row (a new below-ratio file counts: its row is 0), or below its row (a snapshot was added: lower the row), or a row names a file that no longer exists |
+| 2 | usage error (also `--baseline` together with `--write-baseline`) |
+| 3 | cannot decide: a test file does not parse, the baseline is missing, unreadable, empty while files are below ratio, or has a bad or duplicate row |
+
+**Lowering a row.** After adding snapshots to a listed file, run
+`Rscript scripts/audit_snapshot_ratio.R --write-baseline=tests/snapshot_ratio_baseline.tsv`
+and commit the TSV with the test change. This is lower-only: it refuses
+(exit 1, writes nothing) when any row would rise or appear. A renamed file
+shows as a stale row plus a new below-ratio file; edit the row's path by
+hand. `--allow-increase` (also needed to create the file the first time)
+exists for reviewed decisions and is visible in the TSV diff; it is never a
+way to turn a failing check green.
+
+**What counts as a snapshot worth adding** (the reviewable kinds from #578):
+error messages via `expect_snapshot(error = TRUE, ...)`, function signatures
+via `expect_snapshot(args(fn))`, column names or shapes via
+`expect_snapshot(names(result))`. Read every new `_snaps` entry, confirm it is
+correct, and quote it in the PR body. Do not bulk-generate snapshots to close
+the gap; the ratchet exists so that no batch is needed to stop it growing.
+Adding `test_that` blocks to a file already below ratio raises its requirement.
+
+Baseline at its creation (2026-12-30, `main` a89ddfd2 plus this PR's test
+file): `files=368 compliant=141 below=227 snapshots_short=728`. Re-run the
+script for the current figures. Closing the gap is tracked in #578; the
+dated [`audits/snapshot_ratio_2026-09-24.md`](../../audits/snapshot_ratio_2026-09-24.md)
+(`files=169 compliant=82 below=87 snapshots_short=180`) is history.
 
 ## Related
 
