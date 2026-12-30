@@ -15,6 +15,10 @@
 #     the tolerance of data/data_tolerance.tsv (dataset "commodities"), when an
 #     old value is not finite and positive, or when the old commit has no rows for
 #     the series;
+#   * stops with exit 3 (could not decide, nothing written) when the stored rows of
+#     the series exist but share no date with the old rows, because then nothing
+#     shows that the two are the same series on the same scale; pass
+#     --allow-no-overlap once the owner has judged that they are;
 #   * writes nothing when there is nothing to add (re-running is safe).
 # The revision ledger (data/raw/commodities_revisions.csv) records ACCEPTED
 # REVISIONS of values that were stored; a restore changes no stored value, so it
@@ -22,10 +26,12 @@
 #
 # Usage (repo root):
 #   Rscript scripts/restore_commodity_history.R --series=CC=F --from-commit=0e740f6e
-#   add --dry-run to report without writing.
+#   add --dry-run to report without writing, and --allow-no-overlap to restore
+#   when the stored rows share no date with the old rows.
 #
 # Exit codes: 0 done (rows added, or nothing to add); 1 refused by a check;
-#             2 usage; 3 could not decide (git or file error).
+#             2 usage; 3 could not decide (git or file error, or no shared date
+#             without --allow-no-overlap).
 
 suppressPackageStartupMessages({
   library(cli)
@@ -49,15 +55,17 @@ source(file.path(.rc_root(), "R", "frozen_merge.R"))
 #' @param stored,old Tables with `date` (Date), `value`, `series_id`, `source`.
 #' @param series The series id to restore.
 #' @param rel_tol The relative tolerance for a date both tables have.
+#' @param allow_no_overlap When FALSE (default) and the stored rows of the series
+#'   exist but share no date with the old rows, nothing is restored ("undecided").
 #' @return list(status, reason, data, added, shared, max_rel). `status` is
-#'   "ok" or "refused"; `data` is the stored table plus the added rows (sorted),
-#'   or `stored` unchanged when refused.
-rc_restore <- function(stored, old, series, rel_tol) {
+#'   "ok", "refused" or "undecided"; `data` is the stored table plus the added rows
+#'   (sorted), or `stored` unchanged when refused or undecided.
+rc_restore <- function(stored, old, series, rel_tol, allow_no_overlap = FALSE) {
   .fm_check_tol(rel_tol)
   stored <- .fm_check_frame(stored, "stored")
   old <- .fm_check_frame(old, "old")
-  refuse <- function(reason) {
-    list(status = "refused", reason = reason, data = stored, added = stored[0, ],
+  refuse <- function(reason, status = "refused") {
+    list(status = status, reason = reason, data = stored, added = stored[0, ],
          shared = 0L, max_rel = NA_real_)
   }
   o <- old[old$series_id == series, , drop = FALSE]
@@ -82,6 +90,11 @@ rc_restore <- function(stored, old, series, rel_tol) {
         sum(rel > rel_tol), format(rel_tol), format(signif(max_rel, 3)),
         format(o$date[shared][which(rel > rel_tol)[1L]]))))
     }
+  }
+  if (nrow(s) > 0L && !any(shared) && !isTRUE(allow_no_overlap)) {
+    return(refuse(sprintf(
+      "the %d stored row(s) of %s share no date with the old rows, so nothing shows they are on the same scale; pass --allow-no-overlap to restore anyway",
+      nrow(s), series), status = "undecided"))
   }
   add <- o[!shared, , drop = FALSE]
   data <- if (nrow(add) > 0L) rbind(stored, add) else stored
@@ -112,15 +125,16 @@ rc_parse_args <- function(args) {
     hit <- grep(paste0("^--", key, "="), args, value = TRUE)
     if (length(hit) == 1L) sub(paste0("^--", key, "="), "", hit) else NA_character_
   }
-  known <- grepl("^--(series|from-commit)=.+$", args) | args == "--dry-run"
+  known <- grepl("^--(series|from-commit)=.+$", args) | args %in% c("--dry-run", "--allow-no-overlap")
   list(series = get("series"), commit = get("from-commit"),
-       dry_run = "--dry-run" %in% args, unknown = args[!known])
+       dry_run = "--dry-run" %in% args,
+       allow_no_overlap = "--allow-no-overlap" %in% args, unknown = args[!known])
 }
 
 rc_main <- function(args = commandArgs(TRUE), root = .rc_root()) {
   a <- rc_parse_args(args)
   if (is.na(a$series) || is.na(a$commit) || length(a$unknown) > 0L) {
-    message("usage: restore_commodity_history.R --series=ID --from-commit=SHA [--dry-run]")
+    message("usage: restore_commodity_history.R --series=ID --from-commit=SHA [--dry-run] [--allow-no-overlap]")
     return(2L)
   }
   stored_path <- file.path(root, "data", "raw", "commodities.parquet")
@@ -130,7 +144,11 @@ rc_main <- function(args = commandArgs(TRUE), root = .rc_root()) {
     stored$date <- as.Date(stored$date)
     stored <- stored[FM_COLS]
     old <- rc_read_old(root, a$commit)
-    r <- rc_restore(stored, old, a$series, rel_tol)
+    r <- rc_restore(stored, old, a$series, rel_tol, allow_no_overlap = a$allow_no_overlap)
+    if (identical(r$status, "undecided")) {
+      message("INDETERMINATE: ", r$reason, "; nothing written")
+      return(3L)
+    }
     if (identical(r$status, "refused")) {
       cli_alert_danger("REFUSED: {r$reason}; nothing written")
       return(1L)

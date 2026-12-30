@@ -20,7 +20,7 @@ stored <- rbind(
 )
 
 test_that("only dates the stored series lacks are added; no stored value moves", {
-  r <- rc_restore(stored, old, "CC=F", tol)
+  r <- rc_restore(stored, old, "CC=F", tol, allow_no_overlap = TRUE)
   expect_identical(r$status, "ok")
   expect_identical(nrow(r$added), 10L)
   expect_identical(nrow(r$data), nrow(stored) + 10L)
@@ -64,12 +64,30 @@ test_that("an old commit with no rows, or with a bad value, is refused", {
 })
 
 test_that("running the restore twice adds nothing the second time", {
-  r1 <- rc_restore(stored, old, "CC=F", tol)
+  r1 <- rc_restore(stored, old, "CC=F", tol, allow_no_overlap = TRUE)
   r2 <- rc_restore(r1$data, old, "CC=F", tol)
   expect_identical(r2$status, "ok")
   expect_identical(nrow(r2$added), 0L)
   expect_identical(r2$shared, 10L)
   expect_identical(r2$data, r1$data)
+})
+
+test_that("stored rows that share no date with the old rows are undecided unless the flag is given", {
+  r <- rc_restore(stored, old, "CC=F", tol)
+  expect_identical(r$status, "undecided")
+  expect_match(r$reason, "no date", fixed = TRUE)
+  expect_identical(nrow(r$added), 0L)
+  expect_identical(r$data, .fm_check_frame(stored, "stored"))
+  ok <- rc_restore(stored, old, "CC=F", tol, allow_no_overlap = TRUE)
+  expect_identical(ok$status, "ok")
+  expect_identical(nrow(ok$added), 10L)
+})
+
+test_that("overlapping dates within the tolerance need no flag", {
+  st <- rbind(stored, mk(d0 + 3L, 103 * (1 + 5e-7)))
+  r <- rc_restore(st, old, "CC=F", tol)
+  expect_identical(r$status, "ok")
+  expect_identical(r$shared, 1L)
 })
 
 # ---- the command, against a throwaway git repository ----
@@ -98,7 +116,7 @@ quiet <- function(expr) suppressMessages(testthat::capture_output(force(expr)))
 test_that("the command restores, is idempotent, and exits with the documented codes", {
   skip_if(Sys.which("git") == "", "git not available")
   r <- make_repo()
-  args <- c("--series=CC=F", paste0("--from-commit=", r$sha))
+  args <- c("--series=CC=F", paste0("--from-commit=", r$sha), "--allow-no-overlap")
   before <- as.data.frame(arrow::read_parquet(r$file))
 
   code <- NULL
@@ -120,6 +138,17 @@ test_that("the command restores, is idempotent, and exits with the documented co
 
   quiet(code <- rc_main(c("--series=CC=F", "--from-commit=deadbeef"), root = r$root))
   expect_identical(code, 3L)                                               # could not decide
+})
+
+test_that("the command exits 3 and writes nothing when no date is shared and the flag is off", {
+  skip_if(Sys.which("git") == "", "git not available")
+  r <- make_repo()
+  size <- file.size(r$file)
+  code <- NULL
+  quiet(code <- rc_main(c("--series=CC=F", paste0("--from-commit=", r$sha)), root = r$root))
+  expect_identical(code, 3L)
+  expect_identical(file.size(r$file), size)
+  expect_identical(nrow(as.data.frame(arrow::read_parquet(r$file))), nrow(stored))
 })
 
 test_that("the command refuses (exit 1) and leaves the file alone when a shared date differs", {

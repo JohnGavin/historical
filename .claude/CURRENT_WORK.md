@@ -13,14 +13,13 @@ The build worker died on an API error; its work was committed by the main sessio
 
 ## Left on this branch, in order
 
-1. Guardian deletion: reviewed plan in `~/.claude/logs/issue_triage/historical-group1-20261230/plan_guardian_delete.md`.
-   The cross-project search is done: no other user. Version goes to 0.8.0 (removed export), not 0.7.3.
-2. `scripts/regen_api_context.sh` (it hung once: give it a time limit), then `scripts/verify.sh` in full.
-3. roborev 19309, 19310, 19311: low findings on this branch's commits.
-4. Rerun `scripts/restore_commodity_history.R` if main's `commodities.parquet` moved (Saturday poll).
+1. DONE: Guardian deletion (af74f4d4); version 0.8.0.
+2. DONE: `scripts/regen_api_context.sh` and `scripts/verify.sh` in full.
+3. DONE: roborev 19309 closed; 19310 and 19311 fixed in the restore/DATA_SOURCES commit that follows af74f4d4.
+4. Rerun `scripts/restore_commodity_history.R` (with `--allow-no-overlap` only if no date is shared) if main's `commodities.parquet` moved; the next weekly poll is Sat 2027-01-02. Still open.
 5. Finish the PR body, mark it ready, ask for "merge". After merge: `scripts/build.sh` in the main checkout.
 
 ## Open for the owner
 
-- `EXSA.DE` closes sit on the wrong dates in the retired European overlay: correct them or leave as published.
-- roborev with high findings on earlier merged commits: 17274, 17275, 17733, 18302, 18312, 18508, 18510.
+- Nothing waits on the owner here. `EXSA.DE`: left as published (owner decision 2026-12-30; the European overlay is retired).
+- The 7 roborev reviews with high findings on earlier merged commits are deferred to a separate triage pass after PR #1280 merges.
