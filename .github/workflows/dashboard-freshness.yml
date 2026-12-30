@@ -80,6 +80,7 @@ on:
 permissions:
   contents: read
   issues: write               # to auto-file an issue on failure
+  actions: read               # dataset-cadence job: `gh run list` on refresh workflows (#863)
 
 jobs:
   dashboard-freshness:
@@ -127,3 +128,61 @@ jobs:
           title: "dashboard-freshness: dead reference or unpublished source edit detected"
           content-filepath: ./dashboard-freshness-out.md
           labels: bug, theme:infra, dashboard-freshness
+
+  # #863: the per-dataset age check, on the same weekly schedule. It is a separate job so
+  # that a stale dataset and a stale dashboard are reported apart. Exit 0 = every dataset
+  # within cadence, checked with nothing new, archived, or listed as having no scheduled
+  # refresh; 1 = a dataset is older than its cadence or its fetch is broken; 3 = a dataset
+  # could not be decided. Any non-zero exit fails the job (pipefail keeps it behind tee).
+  # `gh` is the runner's own and is read through the PATH that `nix develop --command`
+  # inherits; the verdict lines show `checked=<date>` where a workflow is named, so a
+  # missing gh shows as `checked=-` and "last check unknown", never as a pass.
+  dataset-cadence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          extra-conf: |
+            trusted-users = root runner
+            extra-substituters = https://rstats-on-nix.cachix.org
+            extra-trusted-public-keys = rstats-on-nix.cachix.org-1:vdiiVgocg6WeJrODIqdprZRUrhi1JzhBnXv7aWI6+F0=
+
+      - name: Dataset age against declared cadence (#863)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -o pipefail
+          nix develop --command Rscript scripts/check_dataset_cadence.R | tee ./cadence-out.md
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dataset-cadence-output
+          path: ./cadence-out.md
+          retention-days: 14
+
+      - name: Comment on the open issue, else open one (scheduled failure)
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TITLE: "dataset-cadence: a dataset is older than its cadence, or could not be decided"
+        run: |
+          # gh's --search is fuzzy: keep only an EXACT title match (same pattern as
+          # full-render-cadence.yml).
+          MATCH_NUMBER="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --search "$TITLE" --json number,title \
+            --jq '[.[] | select(.title == env.TITLE)][0].number // empty')"
+          if [[ -n "$MATCH_NUMBER" ]]; then
+            gh issue comment "$MATCH_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file ./cadence-out.md
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" \
+              --body-file ./cadence-out.md --label "bug,theme:infra,dashboard-freshness"
+          fi
