@@ -155,6 +155,9 @@ leaderboard's Full Period table gains a leading Verdict column and shows seven
 columns by default, the rest stay available behind the Columns button (no data
 removed). QA gate S51 (`qa_strategy_register`) fails when a strategy has no register
 row, a row names an unknown strategy, or a Failed strategy has no reason.
+The DSR p-value in the verdict is the published one for the 18 strategies that existed
+when the admission gate began and the logged-trials one for any strategy admitted since
+(#1279; `failures.qmd` shows which one it used next to each value).
 Why a separate page rather than a tab: failures need their own URL for the index and
 navigation, and the table is the same shape for every strategy, so it does not fit
 the tab structure of either `falsification.qmd` or `evidence.qmd`. Candidate to

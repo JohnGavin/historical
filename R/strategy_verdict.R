@@ -15,6 +15,14 @@
 #             OR the falsification verdict is a no-alpha verdict;
 #             OR (net CAGR < 0 AND DSR p > 0.5).
 #   Keep    = net CAGR > 0 AND DSR p < 0.05 AND detection powered.
+#   DSR p   = the PUBLISHED deflated-Sharpe p (`dsr_pvalue`, K = the published
+#             trial count) for the strategies in S51_LEGACY_IDS, and the LOGGED
+#             one (`dsr_pvalue_klogged`, K = research-log trials) for every other
+#             strategy. This is the owner's decision on #972 (2026-10-31: the
+#             corrected column is a gate only for new admissions; 2026-11-07:
+#             keep the published K for existing entries). A strategy whose
+#             applicable column is NA gets "DSR p missing"; the other column is
+#             never substituted.
 #   Watch   = everything else, with verdict_reason naming each unmet or
 #             unknown Keep criterion. NA inputs never fall silently into
 #             Watch: the reason says which input was missing.
@@ -37,7 +45,10 @@ STRATEGY_VERDICT_RULE <- list(
   fals_genuine_r2_below = 0.15,
   fals_borderline_alpha_t_above = 1.96,
   fals_levels = c("Genuine alpha", "Borderline", "No alpha (beta)"),
-  fals_no_alpha_verdicts = "No alpha (beta)"
+  fals_no_alpha_verdicts = "No alpha (beta)",
+  # Which leaderboard DSR p-value column a strategy is judged on (#1279, #972).
+  dsr_basis_legacy = "published",
+  dsr_basis_new = "logged"
 )
 
 #' Falsification verdict from FF5+Mom alpha t-statistic and R-squared
@@ -88,8 +99,8 @@ STRATEGY_REGISTER_COLS <- c(
 )
 
 # Leaderboard columns the verdict reads.
-.SV_LB_COLS <- c("period", "strategy", "net_cagr", "dsr_pvalue_klogged",
-                 "detection_underpowered", "borrow_status")
+.SV_LB_COLS <- c("period", "strategy", "net_cagr", "dsr_pvalue",
+                 "dsr_pvalue_klogged", "detection_underpowered", "borrow_status")
 
 #' One verdict from already-extracted inputs (scalar)
 #'
@@ -154,17 +165,24 @@ STRATEGY_REGISTER_COLS <- c(
 #' @param register Optional tibble from [read_strategy_register()]; its fields
 #'   are left-joined by `strategy_id`.
 #' @param rule Threshold list, default [STRATEGY_VERDICT_RULE].
+#' @param legacy_ids Character; strategies judged on the published DSR p
+#'   (`dsr_pvalue`). Every other strategy is judged on `dsr_pvalue_klogged`.
+#'   Default [S51_LEGACY_IDS].
 #' @return Tibble: strategy_id, short_name, verdict, verdict_reason, the input
-#'   metrics (net_cagr, sharpe, max_dd, dsr_pvalue_klogged,
-#'   detection_underpowered, borrow_status, fals_verdict) and the register fields.
+#'   metrics (net_cagr, sharpe, max_dd, dsr_pvalue, dsr_pvalue_klogged,
+#'   dsr_p_used, dsr_p_basis, detection_underpowered, borrow_status,
+#'   fals_verdict) and the register fields. `dsr_p_basis` is "published" or
+#'   "logged" and says which column `dsr_p_used` is a copy of.
 #' @noRd
 compute_strategy_verdict <- function(leaderboard, strategy_names,
                                      fals_summary = NULL, register = NULL,
-                                     rule = STRATEGY_VERDICT_RULE) {
-  if (!is.data.frame(leaderboard) || !all(.SV_LB_COLS %in% names(leaderboard))) {
+                                     rule = STRATEGY_VERDICT_RULE,
+                                     legacy_ids = S51_LEGACY_IDS) {
+  need <- .SV_LB_COLS
+  if (!is.data.frame(leaderboard) || !all(need %in% names(leaderboard))) {
     cli::cli_abort(c(
       "x" = "compute_strategy_verdict(): leaderboard lacks required column(s).",
-      "i" = "Need: {.field {.SV_LB_COLS}}."
+      "i" = "Need: {.field {need}}."
     ))
   }
   if (!is.data.frame(strategy_names) ||
@@ -208,21 +226,29 @@ compute_strategy_verdict <- function(leaderboard, strategy_names,
     net_cagr = as.numeric(lb_col("net_cagr")),
     sharpe = as.numeric(lb_col("sharpe")),
     max_dd = as.numeric(lb_col("max_dd")),
+    dsr_pvalue = as.numeric(lb_col("dsr_pvalue")),
     dsr_pvalue_klogged = as.numeric(lb_col("dsr_pvalue_klogged")),
     detection_underpowered = as.logical(lb_col("detection_underpowered")),
     borrow_status = as.character(lb_col("borrow_status")),
     fals_verdict = fals_v,
     has_row = !is.na(m)
   )
+  # Existing strategies: the published p. Anything admitted since: the logged p.
+  # An NA in the applicable column stays NA (reported as missing), never
+  # replaced by the other column.
+  is_legacy <- out$strategy_id %in% legacy_ids
+  out$dsr_p_basis <- ifelse(is_legacy, rule$dsr_basis_legacy, rule$dsr_basis_new)
+  out$dsr_p_used <- ifelse(is_legacy, out$dsr_pvalue, out$dsr_pvalue_klogged)
   res <- lapply(seq_len(nrow(out)), function(i) {
-    .sv_one(out$net_cagr[i], out$dsr_pvalue_klogged[i],
+    .sv_one(out$net_cagr[i], out$dsr_p_used[i],
             out$detection_underpowered[i], out$borrow_status[i],
             out$fals_verdict[i], out$has_row[i], rule)
   })
   out$verdict <- vapply(res, `[[`, character(1), "verdict")
   out$verdict_reason <- vapply(res, `[[`, character(1), "reason")
   out <- dplyr::select(out, strategy_id, short_name, verdict, verdict_reason,
-                       net_cagr, sharpe, max_dd, dsr_pvalue_klogged,
+                       net_cagr, sharpe, max_dd, dsr_pvalue, dsr_pvalue_klogged,
+                       dsr_p_used, dsr_p_basis,
                        detection_underpowered, borrow_status, fals_verdict)
   if (!is.null(register)) {
     reg <- register[!duplicated(register$strategy_id), , drop = FALSE]
@@ -249,7 +275,8 @@ strategy_verdict_rule_text <- function(rule = STRATEGY_VERDICT_RULE) {
   paste0(
     "Keep = net CAGR > ", rule$keep_net_cagr_above, ", DSR p < ", rule$keep_dsr_p_below,
     " and detection powered. Failed = hindsight (not tradeable) series, a no-alpha falsification verdict, or net CAGR < ",
-    rule$fail_net_cagr_below, " with DSR p > ", rule$fail_dsr_p_above, ". Otherwise Watch."
+    rule$fail_net_cagr_below, " with DSR p > ", rule$fail_dsr_p_above, ". Otherwise Watch.",
+    " DSR p is the published value for the strategies that existed when the admission gate began, and the logged-trials value for any admitted since."
   )
 }
 
