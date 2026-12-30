@@ -11,8 +11,9 @@ DBI connection object
 }
 \description{
 Returns a DBI connection to an ephemeral DuckDB instance.
-DuckDB 0.10+ supports \verb{hf://datasets/...} URLs natively — no httpfs needed.
-httpfs is loaded as a fallback for non-HF HTTPS URLs.
+DuckDB 0.10+ understands \verb{hf://datasets/...} URLs, but the httpfs extension
+serves them, so it is installed and loaded here. A clean CI runner without it
+failed every \verb{hf://} read (run 52810402149 of dashboard-freshness.yml).
 }
 \seealso{
 Other infrastructure: 

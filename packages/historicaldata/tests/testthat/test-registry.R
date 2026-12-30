@@ -25,9 +25,9 @@ test_that("every entry declares expected_update_days and date_column (#863)", {
     expect_true(all(c("expected_update_days", "date_column") %in% names(e)),
                 info = paste("Missing cadence fields in", nm))
     d <- e$expected_update_days
-    expect_true(identical(d, "archived") || (is.numeric(d) && length(d) == 1L &&
-                                               (is.na(d) || d > 0)),
-                info = paste("expected_update_days must be a positive number, NA or 'archived':", nm))
+    expect_true(identical(d, "archived") || identical(d, "no-scheduled-refresh") ||
+                  (is.numeric(d) && length(d) == 1L && (is.na(d) || d > 0)),
+                info = paste("expected_update_days must be a positive number, NA, 'archived' or 'no-scheduled-refresh':", nm))
     col <- e$date_column
     expect_true(is.character(col) && length(col) == 1L, info = paste("date_column type:", nm))
     # A declared date column must be a column the schema lists.
@@ -50,13 +50,36 @@ test_that("every entry declares expected_update_days and date_column (#863)", {
   expect_match(ds$crypto_volume_daily$url,
                "^hf://datasets/.+/crypto_volume_daily\\.parquet$")
   expect_match(ds$crypto_volume_daily$description, "GLOBAL volume")
-  # No documented schedule -> NA, not an invented number.
-  expect_true(is.na(ds$factors$expected_update_days))
+  # No documented schedule and nothing refreshes it -> a named value, not an invented number.
+  expect_identical(ds$factors$expected_update_days, "no-scheduled-refresh")
   # No observation-date column.
   for (nm in c("metadata", "metadata_amendments", "jst_macrohistory",
                "fundamentals", "kraken_ohlcvt")) {
     expect_true(is.na(ds[[nm]]$date_column), info = nm)
   }
+})
+
+test_that("no-scheduled-refresh is a closed, reviewed set, each with a reason (#863)", {
+  ds <- hd_datasets()
+  is_nsr <- vapply(ds, function(e) identical(e$expected_update_days, "no-scheduled-refresh"),
+                   logical(1))
+  # Adding a name here is a reviewed diff: a new dataset with a bare NA stays
+  # could-not-decide in scripts/check_dataset_cadence.R until someone decides.
+  expect_setequal(names(ds)[is_nsr],
+                  c("factors", "metadata", "macro_vintages", "metadata_amendments",
+                    "jst_macrohistory", "alphavantage_daily", "fundamentals",
+                    "kraken_ohlcvt"))
+  for (nm in names(ds)[is_nsr]) {
+    why <- ds[[nm]]$no_scheduled_refresh_reason
+    expect_true(is.character(why) && length(why) == 1L && !is.na(why) && nzchar(trimws(why)),
+                info = paste("no_scheduled_refresh_reason missing or empty:", nm))
+    # The stated fact is checkable: no workflow names this dataset's refresh.
+    expect_null(ds[[nm]]$refresh_workflow, info = nm)
+  }
+  # The reason field exists nowhere else, and no entry is left with a bare NA cadence.
+  others <- ds[!is_nsr]
+  expect_false(any(vapply(others, function(e) !is.null(e$no_scheduled_refresh_reason), logical(1))))
+  expect_false(any(vapply(ds, function(e) isTRUE(is.na(e$expected_update_days)), logical(1))))
 })
 
 test_that("refresh_workflow is set only for the proved datasets (#863)", {

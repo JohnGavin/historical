@@ -32,7 +32,12 @@
 #' - `expected_update_days`: an integer (days between refreshes, taken from
 #'   the dataset's documented schedule), the string `"archived"` (no refresh
 #'   by decision, see `docs/DATA_SOURCING_LESSONS.md`; not judged for age),
-#'   or `NA_integer_` (no schedule is documented, so none is claimed).
+#'   the string `"no-scheduled-refresh"` (nothing refreshes it today: a recorded
+#'   fact, not a decision that it should stay so; the entry then carries the
+#'   field `no_scheduled_refresh_reason`, a non-empty string stating only
+#'   evidenced facts), or `NA_integer_` (no schedule is documented, so none is
+#'   claimed; `scripts/check_dataset_cadence.R` reports it as could-not-decide,
+#'   so a new dataset is never green by default).
 #' - `date_column`: the column holding the observation date, or
 #'   `NA_character_` where the dataset has no observation-date column:
 #'   `metadata` and `metadata_amendments` (per-ticker and change-log rows),
@@ -56,7 +61,10 @@
 #' `.github/workflows/crypto-volume-daily.yml` refreshes it once a day
 #' (06:41 UTC). The 14 `hl_*` Hyperliquid tables are 7 because
 #' `.github/workflows/hl-weekly.yml` runs weekly. No other dataset has a
-#' documented refresh schedule today.
+#' documented refresh schedule today: the eight datasets `factors`, `metadata`,
+#' `macro_vintages`, `metadata_amendments`, `jst_macrohistory`,
+#' `alphavantage_daily`, `fundamentals` and `kraken_ohlcvt` are marked
+#' `"no-scheduled-refresh"`, each with its reason.
 #'
 #' ## Solana volumes (#871)
 #'
@@ -150,7 +158,9 @@ hd_core_datasets <- function() {
       url = hd_base_url("factors.parquet"),
       schema = c("date", "factor_name", "value", "dataset", "frequency", "source", "updated_at"),
       frequency = "daily+monthly",
-      expected_update_days = NA_integer_,
+      expected_update_days = "no-scheduled-refresh",
+      no_scheduled_refresh_reason =
+        "No workflow under .github/workflows/ refreshes it. Its upload is manual (issue #1258).",
       date_column = "date",
       description = "Fama-French factors (FF3, FF5, Momentum, 1926+)"
     ),
@@ -165,7 +175,9 @@ hd_core_datasets <- function() {
                  "full_exchange", "yield_type", "short_name", "quote_type",
                  "asset_class", "source"),
       frequency = "static",
-      expected_update_days = NA_integer_,
+      expected_update_days = "no-scheduled-refresh",
+      no_scheduled_refresh_reason =
+        "No workflow under .github/workflows/ refreshes it. Its upload is manual (issue #1258).",
       date_column = NA_character_,
       description = "Per-ticker metadata: exchange, sector, market cap, ETF fees/yield/returns, coverage stats"
     ),
@@ -173,7 +185,9 @@ hd_core_datasets <- function() {
       url = hd_base_url("macro_vintages.parquet"),
       schema = c("series_id", "date", "pub_date", "value"),
       frequency = "vintage",
-      expected_update_days = NA_integer_,
+      expected_update_days = "no-scheduled-refresh",
+      no_scheduled_refresh_reason =
+        "No workflow under .github/workflows/ refreshes it. Its upload is manual (issue #1258).",
       date_column = "date",
       description = "FRED macro revision history: value as known at each publication date (ALFRED API)"
     ),
@@ -182,7 +196,9 @@ hd_core_datasets <- function() {
       schema = c("ticker", "field", "old_value", "new_value",
                  "source", "method", "amended_at", "amended_by", "reversible"),
       frequency = "append-only",
-      expected_update_days = NA_integer_,
+      expected_update_days = "no-scheduled-refresh",
+      no_scheduled_refresh_reason =
+        "No workflow under .github/workflows/ refreshes it.",
       date_column = NA_character_,
       description = "PIT log of all metadata changes: computed fields, enrichments, corrections"
     ),
@@ -194,7 +210,9 @@ hd_core_datasets <- function() {
                  "pop", "unemp", "stir", "ltrate", "xrusd", "debtgdp",
                  "tloans", "tmort", "crisisJST", "money", "narrowm"),
       frequency = "annual",
-      expected_update_days = NA_integer_,
+      expected_update_days = "no-scheduled-refresh",
+      no_scheduled_refresh_reason =
+        "No workflow under .github/workflows/ refreshes it. The source is a free download from macrohistory.net, read with hd_jst().",
       date_column = NA_character_,
       description = paste0(
         "Jorda-Schularick-Taylor Macrohistory Database (Release 6): ",
@@ -208,7 +226,9 @@ hd_core_datasets <- function() {
       schema = c("date", "open", "high", "low", "close",
                  "adjusted_close", "volume", "ticker"),
       frequency = "daily",
-      expected_update_days = NA_integer_,
+      expected_update_days = "no-scheduled-refresh",
+      no_scheduled_refresh_reason =
+        "No workflow under .github/workflows/ refreshes it. It is not a parquet snapshot: hd_alphavantage(ticker) fetches it on demand.",
       date_column = "date",
       description = paste0(
         "US equities daily adjusted OHLCV via AlphaVantage API (not a parquet snapshot). ",
@@ -228,7 +248,9 @@ hd_core_datasets <- function() {
                  "xbrl_tag", "original_value", "latest_value", "restated",
                  "source"),
       frequency = "filing",
-      expected_update_days = NA_integer_,
+      expected_update_days = "no-scheduled-refresh",
+      no_scheduled_refresh_reason =
+        "No workflow under .github/workflows/ refreshes it. Its pilot coverage is built by scripts/fetch_fundamentals_edgar.R.",
       date_column = NA_character_,
       description = paste0(
         "SEC EDGAR XBRL company-fundamentals revision triangle: one row ",
@@ -251,7 +273,9 @@ hd_core_datasets <- function() {
       schema = c("ticker", "pair", "interval_min", "time", "open", "high",
                  "low", "close", "volume", "trades"),
       frequency = "60min+1440min",
-      expected_update_days = NA_integer_,
+      expected_update_days = "no-scheduled-refresh",
+      no_scheduled_refresh_reason =
+        "No workflow under .github/workflows/ refreshes it. Its upload is manual (issue #1258).",
       date_column = NA_character_,
       description = paste0(
         "Kraken exchange OHLCVT bars (hourly + daily) for 19 pairs: ",
@@ -285,7 +309,8 @@ hd_core_datasets <- function() {
 #' milliseconds), and `hl_perp_dexs` uses `fetched_at`, which every run
 #' rewrites (`when` is NA there only because its minimum may move).
 #' `hl_perp_markets` has only `source_fetched_at`, which is carried forward,
-#' so its `date_column` stays `NA`.
+#' so its `date_column` stays `NA`; the age check judges it on the last
+#' successful scheduled run of `hl-weekly.yml` alone.
 #'
 #' Day-partitioned Hyperliquid folders (`perp_ctx_5m`, `perp_l2_book`,
 #' `perp_l2_book_runs`, `spot_trades`, `spot_trades_runs`, `perp_1m`,
@@ -563,8 +588,12 @@ hd_macro_forward <- function() {
 
 #' Construct HF dataset URL using DuckDB's native `hf://` protocol
 #'
-#' DuckDB 0.10+ supports `hf://datasets/...` natively — no httpfs extension
-#' needed, 34% faster than `resolve/main/` URLs.
+#' DuckDB 0.10+ understands `hf://datasets/...` URLs, and they are 34% faster
+#' than `resolve/main/` URLs. The protocol is served by the httpfs extension,
+#' which a fresh machine must install first: a clean CI runner failed every
+#' `hf://` read with 'Extension "httpfs" not found ... Install it first using
+#' "INSTALL httpfs"' (run 52810402149 of dashboard-freshness.yml). The earlier
+#' wording here, "no httpfs extension needed", was wrong.
 #'
 #' @param filename Parquet filename
 #' @return `hf://datasets/{repo}/{filename}` URL
