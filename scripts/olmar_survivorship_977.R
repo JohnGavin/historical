@@ -314,7 +314,13 @@
   ok
 }
 
-.osv_query <- function(con, sql) DBI::dbGetQuery(con, sql)
+# Bound for a filter on the equity file's date column. duckplyr compares a
+# TIMESTAMP column only with a UTC POSIXct constant and a DATE column only with
+# a Date constant, so the constant follows the column's type (`col` is a
+# zero-row sample of it).
+.osv_date_bound <- function(col, d) {
+  if (inherits(col, "POSIXct")) as.POSIXct(format(as.Date(d)), tz = "UTC") else as.Date(d)
+}
 
 .osv_args <- function(argv) {
   kv <- regmatches(argv, regexec("^--([a-z-]+)=(.*)$", argv))
@@ -385,21 +391,23 @@
   .osv_env$root <- root
 
   # -- equity_daily ----------------------------------------------------------
-  con <- DBI::dbConnect(duckdb::duckdb())
-  on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
+  # Lazy duckplyr reads of the two parquet files; each query below sends only
+  # its filters in and gets only its (small) result back.
   eq <- a$equity
-  q_eq <- sprintf("read_parquet(%s)", DBI::dbQuoteString(con, eq))
-  n_eq <- .osv_query(con, sprintf(
-    "SELECT count(DISTINCT ticker) AS n FROM %s", q_eq))$n
+  eq_lf <- function() duckplyr::read_parquet_duckdb(eq)
+  date_col <- dplyr::collect(utils::head(eq_lf(), 0L))$date
+  n_eq <- dplyr::collect(dplyr::summarise(eq_lf(), n = dplyr::n_distinct(ticker)))$n
   if (n_eq < cfg$min_equity_tickers) {
     return(indet(sprintf("equity_daily has %d distinct tickers (< %d): too thin",
                          n_eq, cfg$min_equity_tickers)))
   }
   end_cap <- if (is.null(a$to)) as.Date("2100-01-01") else as.Date(a$to)
 
-  spy_first <- .osv_query(con, sprintf(
-    "SELECT min(CAST(date AS DATE)) AS d FROM %s WHERE ticker = 'SPY' AND CAST(date AS DATE) >= DATE %s",
-    q_eq, DBI::dbQuoteString(con, as.character(params$start_date))))$d
+  spy_first <- eq_lf() |>
+    dplyr::filter(ticker == "SPY", date >= !!.osv_date_bound(date_col, params$start_date)) |>
+    dplyr::summarise(d = min(date)) |>
+    dplyr::collect()
+  spy_first <- as.Date(spy_first$d)
   if (length(spy_first) != 1L || is.na(spy_first)) {
     return(indet("cannot determine the first trading day (no SPY rows in the window)"))
   }
@@ -415,22 +423,32 @@
   rank_from <- rank_to - 183L
   cur_all <- params$tickers
   syms <- unique(c(tok$symbol, cur_all))
-  in_list <- paste(DBI::dbQuoteString(con, syms), collapse = ",")
-  px <- .osv_query(con, sprintf(
-    "SELECT ticker, CAST(date AS DATE) AS date, close, adjusted, volume FROM %s
-       WHERE ticker IN (%s) AND CAST(date AS DATE) >= DATE %s AND CAST(date AS DATE) <= DATE %s",
-    q_eq, in_list, DBI::dbQuoteString(con, as.character(rank_from)),
-    DBI::dbQuoteString(con, as.character(end_cap))))
+  # The window is [rank_from, end_cap] by calendar day: from midnight of
+  # rank_from up to (not including) midnight of the day after end_cap.
+  px <- eq_lf() |>
+    dplyr::filter(
+      ticker %in% !!syms,
+      date >= !!.osv_date_bound(date_col, rank_from),
+      date < !!.osv_date_bound(date_col, end_cap + 1L)
+    ) |>
+    dplyr::select(ticker, date, close, adjusted, volume) |>
+    dplyr::collect() |>
+    as.data.frame()
   px$date <- as.Date(px$date)
-  eq_summary <- .osv_query(con, sprintf(
-    "SELECT ticker, min(CAST(date AS DATE)) AS first_date, max(CAST(date AS DATE)) AS last_date
-       FROM %s WHERE ticker IN (%s) GROUP BY ticker", q_eq, in_list))
+  eq_summary <- eq_lf() |>
+    dplyr::filter(ticker %in% !!syms) |>
+    dplyr::summarise(first_date = min(date), last_date = max(date), .by = ticker) |>
+    dplyr::collect() |>
+    as.data.frame()
+  eq_summary$first_date <- as.Date(eq_summary$first_date)
+  eq_summary$last_date <- as.Date(eq_summary$last_date)
 
-  rf <- .osv_query(con, sprintf(
-    "SELECT CAST(date AS DATE) AS date, value / 100.0 AS rf_ret FROM read_parquet(%s)
-       WHERE factor_name = 'RF' AND dataset = 'FF3' AND frequency = 'daily'",
-    DBI::dbQuoteString(con, a$factors)))
-  rf$date <- as.Date(rf$date)
+  rf <- duckplyr::read_parquet_duckdb(a$factors) |>
+    dplyr::filter(factor_name == "RF", dataset == "FF3", frequency == "daily") |>
+    dplyr::select(date, value) |>
+    dplyr::collect() |>
+    as.data.frame()
+  rf <- data.frame(date = as.Date(rf$date), rf_ret = rf$value / 100)
   if (nrow(rf) == 0L || anyNA(rf$rf_ret)) {
     return(indet("factors parquet has no (or NA) FF3 daily RF series"))
   }
@@ -569,7 +587,6 @@
 # Run only as the Rscript entry point (sys.nframe() == 0), like
 # scripts/check_pipeline_errors.R, so tests can source() the functions.
 if (sys.nframe() == 0L) {
-  suppressPackageStartupMessages(library(DBI))
   file_arg <- grep("^--file=", commandArgs(), value = TRUE)[1L]
   root <- normalizePath(file.path(dirname(sub("^--file=", "", file_arg)), ".."))
   status <- tryCatch(

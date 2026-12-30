@@ -11,8 +11,13 @@ hd_connect <- function() {
   con <- DBI::dbConnect(duckdb::duckdb())
   # hf:// protocol built into DuckDB 0.10+ — no extension needed
   # Load httpfs as fallback for non-HF HTTPS URLs (e.g. local servers)
+  # Two calls (not one "INSTALL httpfs; LOAD httpfs;"): same effect, and the
+  # raw-SQL matcher treats exactly these two statements as built in.
   tryCatch(
-    invisible(DBI::dbExecute(con, "INSTALL httpfs; LOAD httpfs;")),
+    {
+      invisible(DBI::dbExecute(con, "INSTALL httpfs"))
+      invisible(DBI::dbExecute(con, "LOAD httpfs"))
+    },
     error = function(e) {
       cli::cli_warn(c(
         "!" = "httpfs extension not loaded: {conditionMessage(e)}",
@@ -24,11 +29,16 @@ hd_connect <- function() {
   con
 }
 
-hd_read_parquet_sql <- function(con, path) {
-  sprintf("read_parquet(%s)", as.character(DBI::dbQuoteString(con, path)))
-}
-
 #' Create a DuckDB connection over local cached Parquet files
+#'
+#' Each cached `<name>.parquet` is registered on the connection as a view
+#' called `<name>` (an Arrow dataset handed to DuckDB, so no SQL text is
+#' built). Query a view by name, for example `DBI::dbReadTable(con, "name")`;
+#' `DBI::dbListTables()` does not list registered views.
+#'
+#' The views are a snapshot: the list of cached files is fixed when this
+#' function runs, so a file downloaded afterwards has no view on an open
+#' connection. Reconnect after downloading.
 #'
 #' @param cache_dir Path to local cache directory
 #' @return DBI connection with views registered
@@ -43,17 +53,16 @@ hd_connect_local <- function(cache_dir = hd_cache_path()) {
     ))
   }
 
+  rlang::check_installed("arrow", reason = "to register the cached Parquet files.")
+
   con <- DBI::dbConnect(duckdb::duckdb())
 
-  # Register views for each cached dataset
+  # Register a view for each cached dataset. The file is handed to DuckDB as an
+  # Arrow dataset object, so no SQL text (and no path quoting) is involved.
   parquet_files <- list.files(cache_dir, pattern = "\\.parquet$", full.names = TRUE)
   for (f in parquet_files) {
     view_name <- tools::file_path_sans_ext(basename(f))
-    DBI::dbExecute(con, sprintf(
-      "CREATE VIEW %s AS SELECT * FROM %s",
-      as.character(DBI::dbQuoteIdentifier(con, view_name)),
-      hd_read_parquet_sql(con, f)
-    ))
+    duckdb::duckdb_register_arrow(con, view_name, arrow::open_dataset(f))
   }
 
   con

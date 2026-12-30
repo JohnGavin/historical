@@ -30,6 +30,27 @@
   }
   invisible(NULL)
 }
+# ── Read-time alias adjusted -> adjusted_close (#325, #1278) ──────────────
+
+#' Alias the legacy `adjusted` column to `adjusted_close`
+#'
+#' Parquet files written before #325 name the adjusted price `adjusted`; newer
+#' ones use `adjusted_close`, the name in the [hd_datasets()] schema. This is
+#' the one place the rename happens, shared by [hd_ohlcv_single()],
+#' [hd_lazy()], [hd_jumps()] and [hd_quality()].
+#'
+#' @param lf Lazy duckplyr frame over the dataset file.
+#' @param col_names Column names of `lf` (a zero-row collect of it).
+#' @return List with `lf` (renamed when needed) and `col_names` (updated).
+#' @noRd
+.hd_alias_adjusted_close <- function(lf, col_names) {
+  if ("adjusted" %in% col_names && !("adjusted_close" %in% col_names)) {
+    lf <- lf |> dplyr::rename(adjusted_close = adjusted)
+    col_names[col_names == "adjusted"] <- "adjusted_close"
+  }
+  list(lf = lf, col_names = col_names)
+}
+
 # ── Schema contract guard (#669) ──────────────────────────────────────────
 
 #' Assert the canonical adjusted-price column survived the read-time alias
@@ -235,11 +256,9 @@ hd_ohlcv_single <- function(ticker, dataset, from, to, local, collect) {
   # New parquets use 'adjusted_close'.  Alias here so callers always see
   # 'adjusted_close'. (#325)
   schema0 <- lf |> head(0) |> dplyr::collect()
-  col_names <- names(schema0)
-  if ("adjusted" %in% col_names && !("adjusted_close" %in% col_names)) {
-    lf <- lf |> dplyr::rename(adjusted_close = adjusted)
-    col_names[col_names == "adjusted"] <- "adjusted_close"
-  }
+  aliased <- .hd_alias_adjusted_close(lf, names(schema0))
+  lf <- aliased$lf
+  col_names <- aliased$col_names
 
   .hd_assert_price_schema(col_names, dataset)
 
@@ -362,11 +381,9 @@ hd_lazy <- function(dataset = "equity_daily", local = FALSE) {
   # 'adjusted_close' (canonical, matching alphavantage_daily).  Callers always
   # see 'adjusted_close' regardless of the underlying parquet column name.
   # (#325)
-  col_names <- lf |> head(0) |> dplyr::collect() |> names()
-  if ("adjusted" %in% col_names && !("adjusted_close" %in% col_names)) {
-    lf <- lf |> dplyr::rename(adjusted_close = adjusted)
-    col_names[col_names == "adjusted"] <- "adjusted_close"
-  }
+  aliased <- .hd_alias_adjusted_close(lf, lf |> head(0) |> dplyr::collect() |> names())
+  lf <- aliased$lf
+  col_names <- aliased$col_names
 
   .hd_assert_price_schema(col_names, dataset)
 

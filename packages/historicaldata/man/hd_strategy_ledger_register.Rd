@@ -23,7 +23,7 @@ Creates only the view \code{research.strategy_ledger} on a read-write
 registry connection. It does not create the \code{research} schema: the
 schema (and \code{bt.strategy}) must already exist from
 \code{hd_registry_init()}. The view reads the research-log parquet files directly
-(\code{read_parquet(<glob>)}, as \code{hd_rlog_connect()} does) and unions
+(\code{read_parquet(<glob>)}) and unions
 \code{bt.strategy} rows with \code{lifecycle = 'stable'}. It stores no
 data: \code{registry.duckdb} is gitignored and rebuilt, so the view is only
 a query layer and is safe to drop and recreate. The grouping rules are those

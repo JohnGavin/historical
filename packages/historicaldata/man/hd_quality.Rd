@@ -12,11 +12,25 @@ hd_quality(dataset = "equity_daily", jump_threshold = 0.4)
 \item{jump_threshold}{Log return threshold for counting jumps (default 0.4)}
 }
 \value{
-Tibble with quality metrics per ticker
+Tibble with quality metrics per ticker: \code{ticker}, \code{n_obs},
+\code{first_date}, \code{last_date}, \code{n_jumps}, \code{max_abs_log_ret}, \code{n_gaps_5d} and
+\code{n_nonpositive} (all counts are doubles).
 }
 \description{
 Returns per-ticker stats: row count, date range, number of jumps,
-max absolute jump, number of gaps > 5 days.
+max absolute jump, number of gaps > 5 days, and the number of prices at or
+below zero.
+}
+\details{
+\code{n_nonpositive} (the last column) counts every row of the ticker whose price
+is zero or negative, the first row included, although the first row has no
+return and is not part of \code{n_obs}. Returns next to such a price are undefined
+and are skipped, so a ticker with a non-zero count may have jumps that no
+column here shows. \code{\link[=hd_jumps]{hd_jumps()}} warns when the file has any.
+
+A ticker with a single row has no return and is omitted from the result, so
+a non-positive price on such a ticker appears only in the total that
+\code{\link[=hd_jumps]{hd_jumps()}} reports.
 }
 \seealso{
 Other quality-audit: 

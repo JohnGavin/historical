@@ -196,24 +196,20 @@ cli::cli_inform("P2 -- {length(firm_cols)} columns total in firm-level file (per
 # ===========================================================================
 # P1 -- Is the data actually delisting-inclusive?
 # ===========================================================================
-con <- duckdb::dbConnect(duckdb::duckdb())
-on.exit(duckdb::dbDisconnect(con, shutdown = TRUE), add = TRUE)
-
-DBI::dbExecute(con, sprintf(
-  "CREATE TABLE osap_min AS SELECT permno, yyyymm FROM read_csv_auto('%s')",
-  FIRM_CSV
-))
+# The firm-level CSV is wide (hundreds of signal columns); DuckDB reads it
+# lazily and only these two columns are collected, once. The three summaries
+# below are then plain dplyr on that two-column table.
+osap_min <- duckplyr::read_csv_duckdb(FIRM_CSV) |>
+  select(permno, yyyymm) |>
+  collect()
 
 # --- per-year distinct-permno panel shape (delisting-inclusive panels rise
 #     then fall; survivorship-biased snapshots are flat/monotone) ---
-yearly <- DBI::dbGetQuery(con, "
-  SELECT CAST(yyyymm / 100 AS INTEGER) AS yr,
-         count(*) AS n_obs,
-         count(DISTINCT permno) AS n_permno
-  FROM osap_min
-  GROUP BY yr
-  ORDER BY yr
-")
+yearly <- osap_min |>
+  mutate(yr = as.integer(yyyymm %/% 100L)) |>
+  summarise(n_obs = as.numeric(n()), n_permno = as.numeric(n_distinct(permno)), .by = yr) |>
+  arrange(yr) |>
+  as.data.frame()
 write.csv(yearly, file.path(RESULTS_DIR, "osap_permno_by_year.csv"), row.names = FALSE)
 
 peak_row <- yearly[which.max(yearly$n_permno), ]
@@ -222,12 +218,10 @@ last_full_year <- max(yearly$yr[yearly$n_permno >= 0.9 * max(yearly$n_permno)])
 # --- monthly counts, to locate the "dense panel end" (last month before the
 #     data-completeness tail thins out due to accounting-signal reporting
 #     lag -- NOT delisting; see FINDINGS.md) ---
-monthly <- DBI::dbGetQuery(con, "
-  SELECT yyyymm, count(DISTINCT permno) AS n_permno
-  FROM osap_min
-  GROUP BY yyyymm
-  ORDER BY yyyymm
-")
+monthly <- osap_min |>
+  summarise(n_permno = as.numeric(n_distinct(permno)), .by = yyyymm) |>
+  arrange(yyyymm) |>
+  as.data.frame()
 write.csv(monthly, file.path(RESULTS_DIR, "osap_monthly_permno_counts.csv"), row.names = FALSE)
 
 n_months <- nrow(monthly)
@@ -246,11 +240,9 @@ panel_end_dense <- monthly$yyyymm[run_end]
 # --- exit test, mirroring explorations/momentum_max_lottery's equity_daily
 #     methodology exactly, for direct comparability: for each permno, does
 #     its LAST observation fall more than 12 months before the panel end? ---
-last_obs <- DBI::dbGetQuery(con, "
-  SELECT permno, max(yyyymm) AS last_yyyymm, min(yyyymm) AS first_yyyymm
-  FROM osap_min
-  GROUP BY permno
-")
+last_obs <- osap_min |>
+  summarise(last_yyyymm = max(yyyymm), first_yyyymm = min(yyyymm), .by = permno) |>
+  as.data.frame()
 
 yyyymm_to_months <- function(x) {
   yr <- x %/% 100
