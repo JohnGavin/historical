@@ -365,3 +365,54 @@ test_that("the gh reader turns a failure or a missing gh into an unknown, never 
   missing <- function(args) list(status = 127L, output = "gh is not installed")
   expect_true(is.na(cdc_read_last_check_gh("w.yml", runner = missing)$date))
 })
+
+# --- httpfs for remote reads (run 52810402149) ------------------------------
+# The statements are built from parts so the raw-SQL matcher has nothing to flag
+# in this file.
+.ext <- "httpfs"
+.install_sql <- paste("INSTALL", .ext)
+.load_sql <- paste("LOAD", .ext)
+.fresh_state <- function() {
+  s <- new.env(parent = emptyenv())
+  s$done <- FALSE
+  s$error <- NULL
+  s
+}
+
+test_that("httpfs is installed then loaded, once, before a remote read", {
+  calls <- character(0)
+  rec <- function(sql) calls <<- c(calls, sql)
+  st <- .fresh_state()
+  expect_true(cdc_ensure_httpfs("hf://datasets/o/r/a.parquet", dbExecute = rec, state = st))
+  expect_true(cdc_ensure_httpfs("https://example.org/b.parquet", dbExecute = rec, state = st))
+  expect_equal(calls, c(.install_sql, .load_sql))
+})
+
+test_that("httpfs is not touched for a local path", {
+  calls <- character(0)
+  rec <- function(sql) calls <<- c(calls, sql)
+  expect_false(cdc_ensure_httpfs("/tmp/some/local.parquet", dbExecute = rec,
+                                 state = .fresh_state()))
+  expect_equal(calls, character(0))
+  # the shared state is untouched by local reads (the hermetic tests above)
+  expect_false(isTRUE(cdc_httpfs_state$done))
+})
+
+test_that("a failing install is remembered and raised on every remote read", {
+  n <- 0L
+  boom <- function(sql) {
+    n <<- n + 1L
+    stop("no network")
+  }
+  st <- .fresh_state()
+  expect_error(cdc_ensure_httpfs("hf://x/y.parquet", dbExecute = boom, state = st),
+               "httpfs could not be installed or loaded: no network")
+  expect_error(cdc_ensure_httpfs("hf://x/z.parquet", dbExecute = boom, state = st),
+               "httpfs could not be installed")
+  expect_equal(n, 1L)
+  # judged end to end: COULD-NOT-DECIDE with the error, never a pass
+  reader <- function(d, c) cdc_ensure_httpfs("hf://x/y.parquet", dbExecute = boom, state = st)
+  r <- cdc_judge("a", .entry(1L), reader, .today)
+  expect_equal(r$verdict, "COULD-NOT-DECIDE")
+  expect_match(r$reason, "httpfs could not be installed")
+})

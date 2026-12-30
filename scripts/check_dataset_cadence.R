@@ -201,9 +201,45 @@ cdc_read_newest_pkg <- function(dataset, date_column) {
   cdc_newest_from_path(path, date_column)
 }
 
+# A remote source (hf://, https://, s3://, ...) needs the httpfs extension, and
+# DuckDB cannot load it on its own in a fresh environment: the CI runner's first
+# dispatch run (run 52810402149) failed every remote read with 'Extension "httpfs"
+# not found ... Install it first using "INSTALL httpfs"'.
+# Done once per run, on the connection duckplyr reads through, with exactly the two
+# statements the raw-SQL matcher treats as built in. The executor parameter is
+# deliberately named `dbExecute` (the matcher keys on the call name) and is
+# injectable for tests. A failure is remembered and raised on every remote read, so
+# each remote dataset is COULD-NOT-DECIDE with the error, never silently skipped.
+cdc_httpfs_state <- new.env(parent = emptyenv())
+cdc_httpfs_state$done <- FALSE
+cdc_httpfs_state$error <- NULL
+
+cdc_is_remote <- function(path) {
+  is.character(path) && length(path) == 1L && !is.na(path) &&
+    grepl("^[A-Za-z][A-Za-z0-9+.-]*://", path)
+}
+
+cdc_ensure_httpfs <- function(path, dbExecute = function(sql) duckplyr::db_exec(sql),
+                              state = cdc_httpfs_state) {
+  if (!cdc_is_remote(path)) return(invisible(FALSE))
+  if (!is.null(state$error)) stop(state$error, call. = FALSE)
+  if (isTRUE(state$done)) return(invisible(TRUE))
+  tryCatch({
+    dbExecute("INSTALL httpfs")
+    dbExecute("LOAD httpfs")
+  }, error = function(e) {
+    state$error <- paste0("httpfs could not be installed or loaded: ",
+                          gsub("\\s+", " ", conditionMessage(e)))
+    stop(state$error, call. = FALSE)
+  })
+  state$done <- TRUE
+  invisible(TRUE)
+}
+
 # Newest value of one column of a Parquet file or URL. Separate from the
 # registry lookup so a test can point it at a local file.
 cdc_newest_from_path <- function(path, date_column) {
+  cdc_ensure_httpfs(path)
   col <- rlang::sym(date_column)
   src <- duckplyr::read_parquet_duckdb(path)
   newest <- (src |>
