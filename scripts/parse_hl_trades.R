@@ -186,6 +186,8 @@ hl_trades_rows <- function(rows) {
       run_time = p$header$slot, invocation = p$header$invocation, chunk = as.integer(p$header$chunk),
       flushed_at = hl_trades_time(p$header$flushed_at), dropped = as.numeric(p$header$dropped),
       final = p$header$final, connected_s = as.numeric(p$header$connected_s),
+      # when the invocation started (optional in the header; NA when absent or not a timestamp)
+      started_at = if (.trades_is_string(p$header$started_at) && grepl(.HL_TRADES_ISO_RE, p$header$started_at)) hl_trades_time(p$header$started_at) else NA_real_,
       stringsAsFactors = FALSE
     )
   }))
