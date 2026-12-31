@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-31 (European overlay: calendar join and misdated closes fixed; Refs [#1291](https://github.com/JohnGavin/historical/issues/1291))
+
+### Completed
+- **Owner decision 2026-12-31: fix.** This reverses the 2026-12-30 "left as published". It is a data-correctness fix (a join that lost days and a parser that paired closes with the wrong dates), not a response to the result: the published EXSA.DE figures change, the other four funds' do not.
+- **Parser ([#1291](https://github.com/JohnGavin/historical/issues/1291)).** `eur_parse_yahoo_chart()` turns each JSON null into `NA` before unlisting, so a null close is dropped with its own date and later dates keep their own close; unequal timestamp and close counts now abort (`eur_etf_length_mismatch`, snapshot) instead of being cut to the shorter.
+- **Prices.** `data/raw/eur_etf.parquet` re-fetched once (29,978 rows, to 2026-12-31). EXSA.DE loses exactly the 4 dates the old parse had paired with a wrong close and gains 4 tail dates; the other four funds lose no date; returns agree to 2e-06 on common dates. Raw replies and their sha256 values: `docs/DATA_SOURCES.md`.
+- **Join.** `eur_daily_from_prices()` replaces the inner join on the US calendar with an as-of join: EXSA.DE (Europe-listed) takes the latest regime row on or before its previous trading day (removes the look-ahead); the US-listed funds (`EUR_US_FUND_TICKERS`) keep the same-date pairing. Days after the regime end or on a row older than `EUR_REGIME_MAX_AGE_DAYS` (7) are dropped and counted (`join_report`, one build message line per fund).
+- **Removed.** `eur_exsa_non_us_days()`, its test and snapshot; the `R/eur_etf_frozen.R` row of `tests/testthat/inner_join_allowlist.tsv` (audit tally now 60 sites, 1 CONFIRMED).
+- **Pages.** `docs/failures.qmd` (retired experiments) states the fix and the open timing question is closed; `docs/DATA_SOURCES.md` updated. The published numbers change after the next `scripts/build.sh --render` in the main checkout.
+
 ## 2026-12-31 (checks that pass while broken: pinned actions, row counts, EXSA.DE join loss; Fixes [#1285](https://github.com/JohnGavin/historical/issues/1285), Refs [#1288](https://github.com/JohnGavin/historical/issues/1288), Refs [#578](https://github.com/JohnGavin/historical/issues/578))
 
 ### Completed

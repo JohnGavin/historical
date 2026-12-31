@@ -4,9 +4,11 @@
 #
 # The overlay's test window ends at eur_params$test_end (2023-12-31) and its
 # regime data ends in April 2026, so a newer price is never used. The file is
-# therefore written once, from Yahoo's public chart endpoint (the address and the
-# parsing the old eur_daily target used), and committed. The target reads the
-# file; nothing downloads during a build.
+# therefore written by hand, from Yahoo's public chart endpoint, and committed.
+# The target reads the file; nothing downloads during a build. Last run
+# 2026-12-31 (#1291), with each reply kept as received under
+# data/raw/yahoo/<UTC date>/ (git-ignored; sha256 values in docs/DATA_SOURCES.md).
+# Run it with the working directory inside the checkout you want to write to.
 #
 # Usage (repo root): Rscript data-raw/fetch_eur_etf.R
 # Refuses to write when a fund returns fewer than MIN_ROWS prices, when the
