@@ -79,12 +79,12 @@
 # the published class word: read right to left; a pair with no word aborts, or is unclassified
 
     Code
-      mt_legacy_hl_class(data.frame(asset_class = "volatility", asset_subclass = "index"),
+      mt_legacy_hl_class(data.frame(asset_class = "other", asset_subclass = "unspecified"),
       .vocab)
     Condition
       Error in `mt_legacy_hl_class()`:
       x A class and subclass have no word in today's published classes
-      i "volatility / index"
+      i "other / unspecified"
 
 # the agreement check: live rows decide, delisted differences are a count
 

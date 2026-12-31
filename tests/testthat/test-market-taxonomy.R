@@ -378,9 +378,10 @@ test_that("the published class word: read right to left; a pair with no word abo
   expect_equal(mt_legacy_hl_class(d, .vocab),
                c("stock", "equity", "equity_index", "pre_ipo", "crypto", "commodity", "fx", "rates",
                  "other", "leveraged_etf", "other", "unclassified", "other"))
+  # other / unspecified is a pair the published words do not have (the class `other` has none)
   expect_snapshot(error = TRUE,
-                  mt_legacy_hl_class(data.frame(asset_class = "volatility",
-                                                asset_subclass = "index"), .vocab))
+                  mt_legacy_hl_class(data.frame(asset_class = "other",
+                                                asset_subclass = "unspecified"), .vocab))
   # a no-answer class with a non-fund subclass is the unclassified word, never an abort
   expect_equal(mt_legacy_hl_class(data.frame(asset_class = c("unspecified", "not_read"),
                                              asset_subclass = "unspecified"), .vocab),
@@ -390,13 +391,23 @@ test_that("the published class word: read right to left; a pair with no word abo
                                              asset_subclass = c("leveraged_fund", "fund")), .vocab),
                c("leveraged_etf", "other"))
   # the weekly job's reader never aborts: a pair with no word is unclassified
-  expect_equal(mt_legacy_hl_class(data.frame(asset_class = c("volatility", "equity"),
-                                             asset_subclass = c("index", "index")), .vocab,
+  expect_equal(mt_legacy_hl_class(data.frame(asset_class = c("other", "equity"),
+                                             asset_subclass = c("unspecified", "index")), .vocab,
                                   on_missing = "unclassified"),
                c("unclassified", "equity_index"))
-  expect_error(mt_legacy_hl_class(data.frame(asset_class = "volatility", asset_subclass = "index"),
+  expect_error(mt_legacy_hl_class(data.frame(asset_class = "other", asset_subclass = "unspecified"),
                                   .vocab, on_missing = "guess"), class = "mt_bad_arg")
   expect_error(mt_legacy_hl_class(data.frame(x = 1), .vocab), class = "mt_bad_arg")
+})
+
+test_that("volatility is a published word: an index reads it, a fund of it still reads other (#1111)", {
+  # why: mkts:BVIV is a volatility index; before this word it read `unclassified` although the
+  # mapping knew its class. A fund subclass decides first, as for every other class.
+  d <- data.frame(asset_class = rep("volatility", 4),
+                  asset_subclass = c("index", "fund", "leveraged_fund", "unspecified"))
+  expect_equal(mt_legacy_hl_class(d, .vocab), c("volatility", "other", "leveraged_etf", "volatility"))
+  # the word is in the one table that writes the published words
+  expect_true("volatility" %in% MT_LEGACY_HL$word)
 })
 
 test_that("the agreement check: live rows decide, delisted differences are a count", {
@@ -427,9 +438,9 @@ test_that("the agreement check reports a pair with no class word; it does not ab
     .pub("BTC", asset_class = "crypto", class_source = "mapping: m"),
     .pub("xyz:OLD", category = "stock", asset_class = "stock", class_source = "page: u",
          is_delisted = TRUE)))
-  # planted: a market mapped to a pair with no published word (volatility / index)
+  # planted: a market mapped to a pair with no published word (other / unspecified)
   live <- m
-  live$asset_class[1] <- "volatility"; live$asset_subclass[1] <- "index"
+  live$asset_class[1] <- "other"; live$asset_subclass[1] <- "unspecified"
   r <- mt_legacy_agreement(live, .vocab)
   expect_equal(r$status, "FAIL")
   expect_equal(r$live_differ$venue_market_id, "BTC")
@@ -437,7 +448,7 @@ test_that("the agreement check reports a pair with no class word; it does not ab
   expect_error(mt_legacy_agreement_gate(live, .vocab), class = "mt_legacy_disagree")
   # a delisted market of that kind is only counted; the status is unchanged
   gone <- m
-  gone$asset_class[2] <- "volatility"; gone$asset_subclass[2] <- "index"
+  gone$asset_class[2] <- "other"; gone$asset_subclass[2] <- "unspecified"
   r2 <- mt_legacy_agreement(gone, .vocab)
   expect_equal(r2$status, "PASS")
   expect_equal(r2$n_delisted_differ, 1L)

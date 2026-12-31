@@ -73,10 +73,12 @@ MT_STATUS <- c("PASS", "FAIL", "INDETERMINATE")
 # class with any other subclass is MT_LEGACY_UNCLASSIFIED). Since slice 2 mt_legacy_hl_class()
 # is the ONLY writer of the published asset_class word.
 MT_LEGACY_HL <- data.frame(
-  asset_class = c("equity", "equity", "equity", "equity", "crypto", "commodity", "fx", "rates"),
+  asset_class = c("equity", "equity", "equity", "equity", "crypto", "commodity", "fx", "rates",
+                  "volatility"),
   asset_subclass = c("single_stock", "unspecified", "index", "private_company",
-                     "*", "*", "*", "*"),
-  word = c("stock", "equity", "equity_index", "pre_ipo", "crypto", "commodity", "fx", "rates"),
+                     "*", "*", "*", "*", "*"),
+  word = c("stock", "equity", "equity_index", "pre_ipo", "crypto", "commodity", "fx", "rates",
+           "volatility"),
   stringsAsFactors = FALSE
 )
 MT_LEGACY_UNCLASSIFIED <- "unclassified"
@@ -651,7 +653,7 @@ mt_coverage_warn <- function(cov) {
 }
 
 # The published class word for each row of a mapped table. A pair with no word (for
-# example volatility / index, a class the published words do not have) aborts (class
+# example other / unspecified, a class the published words do not have) aborts (class
 # mt_no_legacy_word) by default; on_missing = "unclassified" (the weekly job) gives it
 # MT_LEGACY_UNCLASSIFIED instead, so one market never stops the job.
 mt_legacy_hl_class <- function(master, vocab, on_missing = "abort") {
