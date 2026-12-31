@@ -6,8 +6,9 @@ testthat::local_edition(3)
 # (`dashboard-freshness`) is covered for two things. Its "Check 1" step pipes the check into
 # `tee`, and without `shell: bash` + `set -o pipefail` tee's exit 0 hid the check's own
 # failure (#1283). Its schedule-failure step comments on the one open issue with the exact
-# title, or opens it, rather than filing a new issue every failing week. Its unpinned action
-# refs stay a separate follow-up (#1285). A repo-wide scan below applies the same `tee` rule
+# title, or opens it, rather than filing a new issue every failing week. Every `uses:` in this
+# one file (both jobs) is pinned to a full SHA with a version comment (#1285); other workflows'
+# refs are out of scope here. A repo-wide scan below applies the same `tee` rule
 # to every workflow step that pipes into `tee`.
 
 .wf_path <- function() here::here(".github", "workflows", "dashboard-freshness.yml")
@@ -17,6 +18,14 @@ testthat::local_edition(3)
 .fresh_step <- function() {
   Filter(function(s) grepl("check_dashboard_freshness", paste(s$run %||% "", collapse = "\n"), fixed = TRUE),
          .fresh_job()$steps)
+}
+# Pure check on RAW lines: every `uses:` line (comment lines excluded) must end in
+# `@<40 hex> # v...`. Returns "line N: <text>" for each that does not.
+.unpinned_uses <- function(lines) {
+  is_uses <- grepl("^\\s*(-\\s+)?uses:", lines)
+  ok <- grepl("@[0-9a-f]{40}\\s+# v[0-9][^ ]*\\s*$", lines)
+  idx <- which(is_uses & !ok)
+  sprintf("line %d: %s", idx, trimws(lines[idx]))
 }
 .runs_text <- function() {
   paste(vapply(.job()$steps, function(s) paste(s$run %||% "", collapse = "\n"), ""), collapse = "\n")
@@ -47,6 +56,25 @@ test_that("every action used by the dataset-cadence job is pinned by a full comm
   uses <- unlist(lapply(.job()$steps, function(s) s$uses))
   expect_gt(length(uses), 0L)
   expect_true(all(grepl("@[0-9a-f]{40}$", uses)), info = paste(uses, collapse = "\n"))
+})
+
+test_that("every `uses:` in the whole file, in every job, is a 40-hex SHA with a `# v...` comment (#1285)", {
+  lines <- readLines(.wf_path(), warn = FALSE)
+  # The scan must have seen the refs it exists for (a scan that matches nothing is no check).
+  expect_gte(sum(grepl("^\\s*(-\\s+)?uses:", lines)), 6L)
+  expect_identical(.unpinned_uses(lines), character(0))
+
+  # Control: the same function on an edited copy must go red and name the line.
+  broken <- sub("(actions/checkout)@[0-9a-f]{40} # v[0-9.]+", "\\1@v4", lines)
+  expect_false(identical(broken, lines))
+  hit <- .unpinned_uses(broken)
+  expect_length(hit, length(which(broken != lines)))
+  expect_match(hit[[1]], "actions/checkout@v4", fixed = TRUE)
+  expect_match(hit[[1]], "^line [0-9]+:")
+
+  # A SHA without the version comment is also flagged.
+  no_comment <- sub(" # v[0-9.]+$", "", lines)
+  expect_gt(length(.unpinned_uses(no_comment)), 0L)
 })
 
 test_that("the report is uploaded and a scheduled failure comments or opens an issue with gh", {

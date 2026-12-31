@@ -749,13 +749,25 @@ hd_drawdown_overlap <- function(returns_mat) {
 #' @param factors_daily Data frame with columns \code{date},
 #'   \code{factor_name}, \code{value} (already in decimal form).
 #'
-#' @return A \code{\link[tibble]{tibble}} with one row containing:
-#'   \code{alpha_annual}, \code{alpha_tstat_hac}, \code{r_squared}, and
-#'   one column per factor named \code{beta_<factor>}.
+#' @return A \code{\link[tibble]{tibble}} with one row: \code{alpha_annual}, \code{alpha_tstat_hac},
+#'   \code{r_squared}, \code{n_obs} (rows the fit used), \code{n_dropped} (rows of
+#'   \code{strategy_daily} lost at the joins or NA filter), then \code{beta_<factor>} per factor.
 #'
 #' @family falsification
 #' @export
 hd_factor_null_test <- function(strategy_daily, rf_daily, factors_daily) {
+  # Duplicated dates would fan the joins out, so n_dropped could go negative (#1288).
+  date_cols <- list(strategy_daily = strategy_daily[["date"]], rf_daily = rf_daily[["date"]])
+  for (arg in names(date_cols)) {
+    dates <- date_cols[[arg]]
+    if (anyDuplicated(dates) > 0L) {
+      cli::cli_abort(c(
+        "x" = "{.arg {arg}} has duplicated dates.",
+        "i" = "{sum(duplicated(dates))} duplicated row{?s}; the joins would fan out and {.field n_dropped} would be wrong."
+      ))
+    }
+  }
+
   # Pivot factors wide
   factors_wide <- tidyr::pivot_wider(
     factors_daily,
@@ -793,10 +805,14 @@ hd_factor_null_test <- function(strategy_daily, rf_daily, factors_daily) {
   betas <- stats::coef(fit)[factor_names]
   names(betas) <- paste0("beta_", factor_names)
 
+  n_obs <- stats::nobs(fit)  # rows lm used (an NA in one factor drops its row too)
+
   out <- tibble::tibble(
     alpha_annual      = alpha_annual,
     alpha_tstat_hac   = hac$t_stat,
-    r_squared         = r_squared
+    r_squared         = r_squared,
+    n_obs             = n_obs,
+    n_dropped         = nrow(strategy_daily) - n_obs
   )
   for (nm in names(betas)) out[[nm]] <- betas[[nm]]
   out
