@@ -12,6 +12,8 @@
 #   4. dashboard freshness Check 1 + Check 2 (#695)            (full mode only)
 #   5. root testthat suite  (tests/testthat/)                  (full mode only)
 #   6. package testthat suite (packages/historicaldata/)        (full mode only)
+#   7. snapshot-ratio ratchet: tests/snapshot_ratio_baseline.tsv must equal
+#      the scan of scripts/audit_snapshot_ratio.R (#578 Phase 3) (full mode only)
 #
 # TWO PIPELINES — always pass script= explicitly (#680). `_targets.R` at repo
 # root is a small "rn node" sandbox pipeline (~4 plan_ references). The real
@@ -91,7 +93,10 @@
 #      dead target reference in a docs/*.qmd chunk (#695 Check 1 — always a
 #      hard failure), or — only when HD_FAIL_ON_STALE_DASHBOARDS is set — a
 #      stale dashboard (#695 Check 2, informational-only by default; see
-#      scripts/check_dashboard_freshness.R header comment for why)
+#      scripts/check_dashboard_freshness.R header comment for why), or the
+#      snapshot-ratio ratchet failing or being indeterminate (full mode only —
+#      a file below its snapshot ratio by more than the baseline allows, a
+#      baseline row that is out of date, or an unreadable baseline)
 #   2  verification did NOT run at all (nix develop / Rscript unavailable or
 #      crashed, or the ROOT _targets.R failed to parse) — this is NOT a pass,
 #      never treat it as one
@@ -388,6 +393,34 @@ case "$DASHBOARD_FRESHNESS_STATUS_RAW" in
     ;;
   *)
     echo "!!! dashboard freshness check produced no ::VERIFY:DASHBOARD_FRESHNESS_STATUS:: marker at all — see report above !!!"
+    OVERALL_STATUS=1
+    ;;
+esac
+
+# Snapshot-ratio ratchet (#578 Phase 3): scripts/audit_snapshot_ratio.R
+# --baseline=tests/snapshot_ratio_baseline.tsv, run by verify_main.R as a child
+# process after both suites; only its status marker is parsed here (its report
+# already streamed above). 0 = the baseline equals the scan, 1 = the gap grew or
+# the baseline is out of date, 3 = the audit could not decide (a test file did
+# not parse, the baseline is missing/empty/malformed). Anything else, or no
+# marker at all, is folded into OVERALL_STATUS=1 like the freshness check above:
+# the suites' results are already known, so "did not run" (exit 2) would discard
+# them.
+SNAPSHOT_RATIO_STATUS_RAW="$(grep '::VERIFY:SNAPSHOT_RATIO_STATUS::' "$R_OUT" | tail -1 | sed 's/.*:: *//' | tr -d '[:space:]')"
+case "$SNAPSHOT_RATIO_STATUS_RAW" in
+  0)
+    echo "PASS: snapshot ratio ratchet (tests/snapshot_ratio_baseline.tsv equals the scan — see report above)"
+    ;;
+  1)
+    echo "FAIL: snapshot ratio ratchet — the snapshot gap grew or the baseline is out of date; see the ABOVE BASELINE / BASELINE OUT OF DATE / STALE ROW lines above"
+    OVERALL_STATUS=1
+    ;;
+  3)
+    echo "!!! snapshot ratio ratchet is INDETERMINATE (status 3) — a test file did not parse or the baseline is missing, empty or malformed; see the report above !!!"
+    OVERALL_STATUS=1
+    ;;
+  *)
+    echo "!!! snapshot ratio ratchet did not report a usable status (got '${SNAPSHOT_RATIO_STATUS_RAW}') — see the report above !!!"
     OVERALL_STATUS=1
     ;;
 esac

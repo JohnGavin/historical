@@ -7,6 +7,10 @@
 #   Rscript scripts/verify_main.R            # full mode
 #   Rscript scripts/verify_main.R --quick    # parse + docs/_targets.R validate
 #
+# Full mode ends with the snapshot-ratio ratchet (#578 Phase 3), run as a child
+# process (run_snapshot_ratio_check() below) and reported through one status
+# marker; see tests/snapshot_ratio_baseline.tsv.
+#
 # Do not run this file by hand to verify a change: scripts/verify.sh runs it
 # inside `nix develop`, from the repo root, and turns the ::VERIFY:...::
 # marker lines below into PASS/FAIL and the exit code (0 / 1 / 2). This file
@@ -131,6 +135,31 @@ print_suite <- function(prefix, s) {
   emit_block("FAIL_MESSAGES", s$fail_msgs)
 }
 
+# Run the snapshot-ratio ratchet (#578 Phase 3) as a CHILD Rscript so that its
+# quit() cannot end this program, and return list(status, output). The child's
+# exit status is the audit's own (0 PASS, 1 FAIL, 3 INDETERMINATE); anything
+# that stops it from running at all is reported as status 2, never as a pass.
+# `output` is the child's stdout + stderr; the caller re-prints it through
+# scrub_markers() because it is text this program does not control (a test file
+# name is part of it).
+run_snapshot_ratio_check <- function(root = getwd(),
+                                     baseline = "tests/snapshot_ratio_baseline.tsv") {
+  script <- file.path(root, "scripts", "audit_snapshot_ratio.R")
+  res <- tryCatch({
+    out <- suppressWarnings(system2(
+      file.path(R.home("bin"), "Rscript"),
+      c(shQuote(script), "--quiet", paste0("--root=", shQuote(root)),
+        paste0("--baseline=", shQuote(baseline))),
+      stdout = TRUE, stderr = TRUE
+    ))
+    status <- attr(out, "status")
+    list(status = if (is.null(status)) 0L else as.integer(status), output = as.character(out))
+  }, error = function(e) {
+    list(status = 2L, output = paste("could not run the snapshot ratio check:", conditionMessage(e)))
+  })
+  res
+}
+
 # ---------------------------------------------------------------------------
 # The program
 # ---------------------------------------------------------------------------
@@ -225,6 +254,18 @@ print_suite <- function(prefix, s) {
   pkg_res <- test_dir(file.path(pkg_path, "tests", "testthat"),
                       package = "historicaldata", stop_on_failure = FALSE, reporter = "silent")
   print_suite("PKG", report_suite(pkg_res))
+
+  # Snapshot-ratio ratchet (#578 Phase 3): the gap between each test file's
+  # snapshot calls and its minimum ratio may not grow, and the committed
+  # tests/snapshot_ratio_baseline.tsv must equal the current scan. Run last,
+  # after both suites, so a failure here never hides their results; a child
+  # process, so a fault in the audit cannot end this program. A problem is
+  # reported through the status marker (verify.sh turns 1/3 into FAIL), never
+  # by quit().
+  cat("--- snapshot ratio ratchet (scripts/audit_snapshot_ratio.R --baseline) ---\n")
+  ratio <- run_snapshot_ratio_check()
+  cat(scrub_markers(ratio$output), sep = "\n")
+  cat(sprintf("::VERIFY:SNAPSHOT_RATIO_STATUS:: %d\n", ratio$status))
 
   cat("::VERIFY:DONE::\n")
   invisible(NULL)

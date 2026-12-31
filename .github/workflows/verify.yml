@@ -5,8 +5,11 @@ name: Verify (top-level code)
 # packages/historicaldata/**). Issue #1112.
 #
 # Scope: verify.sh only (parse both _targets.R, tar_validate, root + package
-# testthat suites). It never builds targets: CI has no store and tar_make is a
-# main-checkout job. verify.sh's encoded baseline failures apply unchanged.
+# testthat suites, and the snapshot-ratio ratchet #578). It never builds
+# targets: CI has no store and tar_make is a main-checkout job. verify.sh's
+# encoded baseline failures apply unchanged. packages/historicaldata/tests/**
+# triggers this workflow so a package test change cannot grow the snapshot gap
+# unseen (the ratchet reads tests/snapshot_ratio_baseline.tsv).
 #
 # Security: pull_request only (never pull_request_target), read-only token,
 # no secrets used, every action pinned by full commit SHA.
@@ -17,6 +20,7 @@ on:
       - 'R/**'
       - 'scripts/**'
       - 'tests/**'
+      - 'packages/historicaldata/tests/**'
       - 'docs/_targets.R'
       - '_targets.R'
       - 'flake.nix'
