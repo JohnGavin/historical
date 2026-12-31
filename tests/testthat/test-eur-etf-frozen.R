@@ -151,15 +151,17 @@ test_that("returns are day-over-day changes of the adjusted close, joined to the
   p <- eur_validate_etf_prices(good_prices(), tickers)
   d <- unique(p$date)
   regime <- tibble::tibble(date = d[-1L], regime = "calm", exposure = 1, rf_lag = 0)
-  out <- eur_daily_from_prices(p, regime, tickers, labels)
+  # both funds US-listed here: same-date pairing (the as-of join is in test-eur-asof-join.R)
+  out <- eur_daily_from_prices(p, regime, tickers, labels, us_tickers = tickers)
   a <- out[out$ticker == "AAA", ]
   expect_equal(a$eu_ret, c(101 / 100 - 1, 102 / 101 - 1, 101 / 102 - 1, 103 / 101 - 1))
   expect_identical(unique(a$label), "Fund A")
   expect_identical(names(out), c("date", "ticker", "label", "eu_ret", "regime", "exposure", "rf_lag"))
-  # a date the regime table lacks is dropped (the first return day here)
+  # a day before the first regime row is dropped and counted (the first return day here)
   regime2 <- regime[-1L, ]
-  out2 <- eur_daily_from_prices(p, regime2, tickers, labels)
+  out2 <- eur_daily_from_prices(p, regime2, tickers, labels, us_tickers = tickers)
   expect_identical(nrow(out2[out2$ticker == "AAA", ]), 3L)
+  expect_identical(attr(out2, "join_report")$n_dropped_before_start[1], 1L)
 })
 
 # ---- the target ----
@@ -184,10 +186,13 @@ test_that("the target body reproduces the pipeline result on synthetic inputs", 
   d <- unique(good_prices()$date)
   env <- list2env(list(
     eur_etf_file = f,
-    eur_params = list(eu_tickers = tickers, eu_ticker_labels = labels),
+    eur_params = list(eu_tickers = tickers, eu_ticker_labels = labels, us_tickers = tickers,
+                      regime_max_age_days = EUR_REGIME_MAX_AGE_DAYS),
     rsc_regime = tibble::tibble(date = d, regime = "calm", exposure = 1, rf_lag = 0)
   ), envir = new.env(parent = globalenv()))
-  out <- eval(cmd, envir = env)
+  # the join report is announced, one line per fund
+  expect_message(out <- eval(cmd, envir = env), "AAA \\(US-listed\\)")
+  expect_identical(nrow(attr(out, "join_report")), 2L)
   expect_identical(sort(unique(out$ticker)), tickers)
   expect_identical(nrow(out), 8L)
 })

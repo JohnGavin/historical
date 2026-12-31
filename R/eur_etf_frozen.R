@@ -14,6 +14,14 @@
 EUR_ETF_COLS <- c("date", "ticker", "adj_close")
 # The five funds (one home; eur_params$eu_tickers reads it).
 EUR_ETF_TICKERS <- c("EXSA.DE", "FEZ", "VGK", "EWG", "EWQ")
+# The four US-listed funds (#1288). The listing venue has one home, here: every
+# other fund of EUR_ETF_TICKERS (EXSA.DE) is listed in Europe. eur_params reads it.
+EUR_US_FUND_TICKERS <- c("EWG", "EWQ", "FEZ", "VGK")
+# Longest age, in calendar days, of the regime row a return day may use (#1291).
+# Basis: the longest gap between consecutive rows of the regime table is 7 days
+# (2001-09, after 9/11); the largest age of any day inside the range is 6. A day
+# whose row is older is dropped and counted, never paired with a stale regime.
+EUR_REGIME_MAX_AGE_DAYS <- 7L
 
 #' A JSON list as a numeric vector, each JSON null kept as `NA`
 #'
@@ -136,34 +144,113 @@ eur_read_frozen_etf <- function(path, tickers) {
   eur_validate_etf_prices(d, tickers)
 }
 
-#' Daily fund returns joined with the regime, as `eur_daily`
+#' Daily fund returns paired with the regime row known at the position date
 #'
-#' Same computation as the old download target: per ticker, `eu_ret` is the
-#' day-over-day change of the adjusted close, the first day is dropped, and the
-#' result is inner-joined with the regime table on date.
+#' Per ticker, `eu_ret` is the day-over-day change of the adjusted close on the
+#' fund's own trading days; the first day is dropped (no return). Each return day
+#' is paired, by an as-of join, with the latest regime row dated on or before its
+#' key (#1291):
+#' * a fund listed in Europe (not in `us_tickers`, e.g. EXSA.DE) sets its position
+#'   at its previous trading day's close, about 17:30 CET, before the US session
+#'   of that day closes. Its key is the previous trading day `p(t)`; a regime row
+#'   dated on or before `p(t)` carries the VIX of a session that closed earlier.
+#' * a US-listed fund (in `us_tickers`) keeps the same-date pairing the SPY
+#'   overlay uses: its key is the return day itself.
+#' A return day whose key is after the last regime date, or whose row is older
+#' than `max_age_days` calendar days, or before the first regime date, is
+#' dropped and counted (attribute `join_report`); none is paired with a stale row.
 #'
 #' @param prices Output of [eur_validate_etf_prices()].
-#' @param regime_daily Table with `date`, `regime`, `exposure`, `rf_lag`.
+#' @param regime_daily Table with `date` (one row per date), `regime`, `exposure`, `rf_lag`.
 #' @param tickers,labels Ticker vector and its named label vector.
-#' @return Tibble: date, ticker, label, eu_ret, regime, exposure, rf_lag.
+#' @param us_tickers The US-listed tickers (default [EUR_US_FUND_TICKERS]).
+#' @param max_age_days Oldest regime row, in calendar days, a day may use.
+#' @param key_rule `"position_date"` (default) keys a European-listed fund on its
+#'   previous trading day; `"return_date"` keys it on the return day, which
+#'   reproduces the same-date pairing (look-ahead for that fund). Used to
+#'   measure the look-ahead and to show a planted fault in the tests.
+#' @return Tibble: date, ticker, label, eu_ret, regime, exposure, rf_lag, with
+#'   attribute `join_report`: per ticker `n_returns`, `n_kept`,
+#'   `n_dropped_before_start`, `n_dropped_end`, `n_dropped_stale` and
+#'   `n_lookahead` (kept days whose regime row's VIX session is on or after the
+#'   position date; `NA` for a US-listed fund, whose 15-minute residual is the
+#'   same as the SPY baseline's).
 #' @noRd
-eur_daily_from_prices <- function(prices, regime_daily, tickers, labels) {
-  purrr::map_dfr(tickers, function(tkr) {
-    prices[prices$ticker == tkr, , drop = FALSE] |>
+eur_daily_from_prices <- function(prices, regime_daily, tickers, labels,
+                                  us_tickers = EUR_US_FUND_TICKERS,
+                                  max_age_days = EUR_REGIME_MAX_AGE_DAYS,
+                                  key_rule = c("position_date", "return_date")) {
+  key_rule <- match.arg(key_rule)
+  regime <- regime_daily |>
+    dplyr::arrange(date) |>
+    dplyr::rename(regime_date = date)
+  if (nrow(regime) == 0L || anyDuplicated(regime$regime_date) > 0L) {
+    cli::cli_abort(c(
+      "x" = "The regime table must have at least one row and one row per date.",
+      "i" = "The as-of join would pair a day with a wrong or repeated row."
+    ), class = "eur_regime_bad_table")
+  }
+  regime_end <- max(regime$regime_date)
+  # The VIX of regime row r is that of the US session before r: the previous row.
+  vix_session <- c(as.Date(NA), regime$regime_date[-nrow(regime)])
+  regime_cols <- setdiff(names(regime), "regime_date")
+
+  parts <- lapply(tickers, function(tkr) {
+    us <- tkr %in% us_tickers
+    d <- prices[prices$ticker == tkr, , drop = FALSE] |>
       dplyr::arrange(date) |>
       dplyr::mutate(
-        eu_ret = adj_close / dplyr::lag(adj_close) - 1,
-        ticker = tkr,
-        label  = unname(labels[tkr])
+        eu_ret        = adj_close / dplyr::lag(adj_close) - 1,
+        position_date = dplyr::lag(date),
+        ticker        = tkr,
+        label         = unname(labels[tkr])
       ) |>
       dplyr::filter(!is.na(eu_ret)) |>
-      dplyr::select(date, ticker, label, eu_ret) |>
-      dplyr::inner_join(regime_daily, by = "date")
+      dplyr::select(date, position_date, ticker, label, eu_ret)
+    d$key <- if (us || key_rule == "return_date") d$date else d$position_date
+    j <- dplyr::left_join(d, regime, by = dplyr::join_by(closest(key >= regime_date)))
+    age <- as.integer(j$key - j$regime_date)
+    status <- dplyr::case_when(
+      is.na(j$regime_date)  ~ "before_start",
+      j$key > regime_end    ~ "end",
+      age > max_age_days    ~ "stale",
+      TRUE                  ~ "kept"
+    )
+    kept <- status == "kept"
+    ahead <- !us & kept & !is.na(vix_session[match(j$regime_date, regime$regime_date)]) &
+      vix_session[match(j$regime_date, regime$regime_date)] >= j$position_date
+    report <- tibble::tibble(
+      ticker = tkr,
+      listing = if (us) "US" else "Europe",
+      n_returns = as.integer(nrow(j)),
+      n_kept = sum(kept),
+      n_dropped_before_start = sum(status == "before_start"),
+      n_dropped_end = sum(status == "end"),
+      n_dropped_stale = sum(status == "stale"),
+      n_lookahead = if (us) NA_integer_ else sum(ahead)
+    )
+    list(
+      data = j[kept, c("date", "ticker", "label", "eu_ret", regime_cols), drop = FALSE],
+      report = report
+    )
   })
+  out <- dplyr::bind_rows(lapply(parts, `[[`, "data"))
+  attr(out, "join_report") <- dplyr::bind_rows(lapply(parts, `[[`, "report"))
+  out
 }
 
-# The four US-listed funds whose price dates form the US trading calendar (#1288).
-EUR_US_FUND_TICKERS <- c("EWG", "EWQ", "FEZ", "VGK")
+#' Report lines for the as-of join of [eur_daily_from_prices()]
+#' @param report The `join_report` attribute of its result.
+#' @return One text line per fund.
+#' @noRd
+eur_join_report_message <- function(report) {
+  sprintf(
+    "%s (%s-listed): %d return days, %d kept; dropped %d before the first regime date, %d after the regime end, %d on a regime row older than the cap; look-ahead days: %s.",
+    report$ticker, report$listing, report$n_returns, report$n_kept,
+    report$n_dropped_before_start, report$n_dropped_end, report$n_dropped_stale,
+    ifelse(is.na(report$n_lookahead), "not applicable", as.character(report$n_lookahead))
+  )
+}
 
 #' Count EXSA.DE return days that fall on no US fund date
 #'
