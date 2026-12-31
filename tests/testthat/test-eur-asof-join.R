@@ -39,6 +39,8 @@ test_that("the venue home and the age cap are fixed in one place", {
   expect_false("EXSA.DE" %in% EUR_US_FUND_TICKERS)
   expect_true(all(EUR_US_FUND_TICKERS %in% EUR_ETF_TICKERS))
   expect_identical(EUR_REGIME_MAX_AGE_DAYS, 7L)
+  # the signature carries both homes as defaults
+  expect_snapshot(args(eur_daily_from_prices))
   # eur_params reads both homes instead of typing a second copy
   source(here::here("R/plan_european_overlay.R"), local = TRUE)
   tl <- plan_european_overlay()
@@ -97,6 +99,8 @@ test_that("a return day whose key is after the last regime date is dropped and c
   # 01-14 .. 01-17 have keys after 01-10: dropped, not carried on a stale regime
   expect_identical(e$n_dropped_end, 4L)
   expect_identical(e$n_kept, 3L)
+  # the whole report, one row per fund, as a reviewer reads it
+  expect_snapshot(as.data.frame(rep))
   # a US-listed fund: return day 01-13 has key 01-13 > 01-10, dropped
   u <- run(.px("USF", c("2020-01-09", "2020-01-10", "2020-01-13", "2020-01-14")), rg)
   expect_identical(format(u$date[u$ticker == "USF"]), "2020-01-10")

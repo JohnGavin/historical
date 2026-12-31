@@ -1,3 +1,25 @@
+# the venue home and the age cap are fixed in one place
+
+    Code
+      args(eur_daily_from_prices)
+    Output
+      function (prices, regime_daily, tickers, labels, us_tickers = EUR_US_FUND_TICKERS, 
+          max_age_days = EUR_REGIME_MAX_AGE_DAYS, key_rule = c("position_date", 
+              "return_date")) 
+      NULL
+
+# a return day whose key is after the last regime date is dropped and counted
+
+    Code
+      as.data.frame(rep)
+    Output
+        ticker listing n_returns n_kept n_dropped_before_start n_dropped_end
+      1    EUR  Europe         7      3                      0             4
+      2    USF      US         0      0                      0             0
+        n_dropped_stale n_lookahead
+      1               0           0
+      2               0          NA
+
 # a regime table with a repeated date or no rows aborts
 
     Code
