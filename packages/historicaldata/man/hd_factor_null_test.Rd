@@ -17,9 +17,9 @@ hd_factor_null_test(strategy_daily, rf_daily, factors_daily)
 \code{factor_name}, \code{value} (already in decimal form).}
 }
 \value{
-A \code{\link[tibble]{tibble}} with one row containing:
-\code{alpha_annual}, \code{alpha_tstat_hac}, \code{r_squared}, and
-one column per factor named \code{beta_<factor>}.
+A \code{\link[tibble]{tibble}} with one row: \code{alpha_annual}, \code{alpha_tstat_hac},
+\code{r_squared}, \code{n_obs} (rows the fit used), \code{n_dropped} (rows of
+\code{strategy_daily} lost at the joins or NA filter), then \code{beta_<factor>} per factor.
 }
 \description{
 Regresses excess strategy returns on Fama-French factors and estimates
