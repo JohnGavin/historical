@@ -36,8 +36,10 @@
 #   and answered (annotation_state `asked`), else `not_read`. A table published before
 #   slice 2 has no annotation_state: there `not_read` means class_source NA.
 #
-# Three outcomes for every check: mt_coverage() and mt_legacy_agreement() return a status
-#   word PASS / FAIL / INDETERMINATE (never a silent PASS on thin input).
+# Three outcomes for every check: mt_coverage() returns a status word PASS / FAIL /
+#   INDETERMINATE (never a silent PASS on thin input). The agreement check that compared the
+#   mapping with the published word (mt_legacy_agreement, #1111 slice 2) is retired: the
+#   mapping is the only home of the class word, and the weekly coverage check is the gate.
 
 MT_VOCAB_COLS <- c("kind", "column", "value", "parent", "definition")
 MT_VENUES_COLS <- c("venue", "venue_kind", "name", "source", "source_date")
@@ -73,10 +75,12 @@ MT_STATUS <- c("PASS", "FAIL", "INDETERMINATE")
 # class with any other subclass is MT_LEGACY_UNCLASSIFIED). Since slice 2 mt_legacy_hl_class()
 # is the ONLY writer of the published asset_class word.
 MT_LEGACY_HL <- data.frame(
-  asset_class = c("equity", "equity", "equity", "equity", "crypto", "commodity", "fx", "rates"),
+  asset_class = c("equity", "equity", "equity", "equity", "crypto", "commodity", "fx", "rates",
+                  "volatility"),
   asset_subclass = c("single_stock", "unspecified", "index", "private_company",
-                     "*", "*", "*", "*"),
-  word = c("stock", "equity", "equity_index", "pre_ipo", "crypto", "commodity", "fx", "rates"),
+                     "*", "*", "*", "*", "*"),
+  word = c("stock", "equity", "equity_index", "pre_ipo", "crypto", "commodity", "fx", "rates",
+           "volatility"),
   stringsAsFactors = FALSE
 )
 MT_LEGACY_UNCLASSIFIED <- "unclassified"
@@ -651,7 +655,7 @@ mt_coverage_warn <- function(cov) {
 }
 
 # The published class word for each row of a mapped table. A pair with no word (for
-# example volatility / index, a class the published words do not have) aborts (class
+# example other / unspecified, a class the published words do not have) aborts (class
 # mt_no_legacy_word) by default; on_missing = "unclassified" (the weekly job) gives it
 # MT_LEGACY_UNCLASSIFIED instead, so one market never stops the job.
 mt_legacy_hl_class <- function(master, vocab, on_missing = "abort") {
@@ -676,62 +680,4 @@ mt_legacy_hl_class <- function(master, vocab, on_missing = "abort") {
                    class = "mt_no_legacy_word")
   }
   w
-}
-
-# Does the mapping reproduce the class the weekly job published? Live rows decide (FAIL when
-# one differs, or has no class word at all); delisted rows that differ are a reported count.
-# INDETERMINATE: the table is
-# empty or lacks a column, or has no live market.
-# list(status, reason, n_live, live_differ (data frame), n_delisted_differ).
-mt_legacy_agreement <- function(master, vocab) {
-  res <- function(status, reason = "", n_live = NA_integer_, differ = NULL, n_del = NA_integer_) {
-    list(status = status, reason = reason, n_live = n_live,
-         live_differ = if (is.null(differ)) data.frame(venue_market_id = character(),
-                                                        published = character(),
-                                                        mapped = character(),
-                                                        stringsAsFactors = FALSE) else differ,
-         n_delisted_differ = n_del)
-  }
-  need <- c("venue_market_id", "listing_status", "published_class", "asset_class",
-            "asset_subclass")
-  if (!is.data.frame(master) || nrow(master) == 0L || !all(need %in% names(master))) {
-    return(res("INDETERMINATE", "the mapped table is empty or lacks a needed column"))
-  }
-  if (anyNA(master$listing_status) ||
-      any(master$listing_status == mt_word(vocab, "no_statement"))) {
-    return(res("INDETERMINATE", "listing_status is unspecified for some market"))
-  }
-  live <- master$listing_status == MT_LIVE
-  if (!any(live)) return(res("INDETERMINATE", "the table has no live market"))
-  # not mt_legacy_hl_class(): a pair with no word is a difference to report, not an abort
-  mapped <- .mt_legacy_word(master$asset_class, master$asset_subclass, vocab)
-  differ <- is.na(master$published_class) | is.na(mapped) | master$published_class != mapped
-  d <- data.frame(venue_market_id = master$venue_market_id[differ & live],
-                  published = master$published_class[differ & live],
-                  mapped = mapped[differ & live], stringsAsFactors = FALSE)
-  n_del <- sum(differ & !live)
-  if (nrow(d) > 0L) {
-    return(res("FAIL", sprintf("%d live market(s) differ", nrow(d)), sum(live), d, n_del))
-  }
-  res("PASS", "", sum(live), NULL, n_del)
-}
-
-# The gate target body: returns the agreement result on PASS and aborts otherwise (a FAIL
-# lists the markets that differ; an INDETERMINATE says why it cannot decide).
-mt_legacy_agreement_gate <- function(master, vocab) {
-  r <- mt_legacy_agreement(master, vocab)
-  if (r$status == "PASS") return(r)
-  if (r$status == "FAIL") {
-    cli::cli_abort(c("x" = "The mapping does not reproduce the published class for live markets",
-                     "i" = "{r$reason}",
-                     stats::setNames(.mt_esc(sprintf("%s: published %s, mapped %s",
-                                                     r$live_differ$venue_market_id,
-                                                     r$live_differ$published,
-                                                     r$live_differ$mapped)),
-                                     rep("i", nrow(r$live_differ)))),
-                   class = "mt_legacy_disagree")
-  }
-  cli::cli_abort(c("x" = "Cannot tell whether the mapping reproduces the published class",
-                   "i" = "{r$reason}"),
-                 class = "mt_legacy_indeterminate")
 }

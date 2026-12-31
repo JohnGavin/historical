@@ -2,7 +2,7 @@
 #
 # Chain: three committed files (file targets, so an edit to any of them rebuilds what reads
 # it) -> the vocabulary and the Hyperliquid mapping -> the published perp_markets table read
-# whole from Hugging Face -> the mapped table -> a coverage check and an agreement gate.
+# whole from Hugging Face -> the mapped table -> a coverage check.
 # Since slice 2 the weekly job (scripts/fetch_hl_market_reference.R) reads the same three
 # files to write the published asset_class, so the mapping file is the one home of a
 # Hyperliquid perpetual's class for the job and for these targets.
@@ -19,12 +19,11 @@
 #                                                   naming any unmapped value). Runs on every
 #                                                   build (cue "always"), so the warning shows
 #                                                   every time, not only when an input changed
-#   qa_mt_legacy_agrees                             aborts when a live market's class, read
-#                                                   back as the published class word, differs
-#                                                   from the published one; delisted differences
-#                                                   are a reported count. Kept until the first
-#                                                   clean weekly run of the slice-2 job, then
-#                                                   removed (before the VIX/DXY corrections)
+#
+# The agreement gate qa_mt_legacy_agrees (the mapping's class word against the published word)
+# is retired (#1111 slice 3): the mapping file is the only home of the word, so a market the
+# mapping classes differently from the last published table is reported by the weekly job
+# (class changes against the previously published table), not by an aborting target.
 #
 # Nothing in the cost-of-beta chain (hl_cob_*) reads a target of this plan, so editing the
 # mapping file rebuilds these targets and no hl_cob_* target. This plan reads
@@ -54,7 +53,6 @@ plan_market_taxonomy <- function() {
                                  mt_map_hl, mt_vocab, on_unmapped = "mark")),
     targets::tar_target(mt_coverage_hl,
                         mt_coverage_warn(mt_coverage(mt_hl_markets, mt_vocab)),
-                        cue = targets::tar_cue(mode = "always")),
-    targets::tar_target(qa_mt_legacy_agrees, mt_legacy_agreement_gate(mt_hl_markets, mt_vocab))
+                        cue = targets::tar_cue(mode = "always"))
   )
 }
