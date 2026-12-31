@@ -2,7 +2,7 @@
 
 Status: READ-ONLY static audit. No file under `R/`, `scripts/` or `packages/` was changed. Every verdict below comes from reading code at commit `efd2dfb00931ca49f71f2bba3211c3f3d3d395de`. I had no access to the built `docs/_targets` store, so **no row count in this document is newly measured**. Where a number appears it is quoted from the earlier runtime audit, [`audits/inner_join_audit_2026-09-24.md`](https://github.com/JohnGavin/historical/blob/efd2dfb00931ca49f71f2bba3211c3f3d3d395de/audits/inner_join_audit_2026-09-24.md) (#899), and is tagged **[M]**. That audit read the store at `main@952bd45`, five weeks and several merged PRs before this commit, so an [M] tag means "was true then", not "is true now".
 
-**Update 2026-11-09:** the static census below was followed by runtime measurement of every remaining site (see "Measured 2026-11-04" and "Measured 2026-11-09" at the end). Current tally (recounted from the allow-list on 2026-12-31, 61 sites): 2 CONFIRMED (`ecb_yield_spread`, row B7, reclassified from SAFE; `eur_daily`, #1288), 3 LATENT, 52 BENIGN, 0 INDETERMINATE, 4 AUDITED (#1046). The "CONFIRMED: none" line in "Counts by verdict" is superseded.
+**Update 2026-11-09:** the static census below was followed by runtime measurement of every remaining site (see "Measured 2026-11-04" and "Measured 2026-11-09" at the end). Current tally (recounted from the allow-list on 2026-12-31, 60 sites): 1 CONFIRMED (`ecb_yield_spread`, row B7, reclassified from SAFE), 3 LATENT, 52 BENIGN, 0 INDETERMINATE, 4 AUDITED (#1046). The `eur_daily` join (CONFIRMED in #1288) is gone: #1291 replaced it with an as-of join on the position date. The "CONFIRMED: none" line in "Counts by verdict" is superseded.
 
 Issue: [#657](https://github.com/JohnGavin/historical/issues/657). Format follows `docs/ticker-join-audit-865.md` and `docs/notes/unit-vocab-census-668.md`.
 
@@ -284,17 +284,17 @@ Not fixed, and why:
 
 Premise check against `main@13aa9be`: the census above and the 2026-11-04 measurements were already on main, so this pass did not start from zero. What was still open: the sites the census calls AT-RISK or INDETERMINATE that were never measured (C3, C4, C5, A5, A12 to A13 re-checks, B7, B11, B12, B14, B15 re-check), the lint-style guard, and a runtime check of the sites "carried" from the 2026-09-24 audit. Method as in #656: `tar_read_raw(..., store = "docs/_targets")` on the main-checkout store (1696 targets; read-only, no `tar_make()`), exact overlap window on the join key (`max` of the two minima to `min` of the two maxima), counts compared with the stored result where one exists. Store data end: factor, rf and `ltr` series 2026-02, stock series 2026-04.
 
-**Counts by classification** (61 live `inner_join(` sites, recounted from the allow-list on 2026-12-31: 54 in `R/`, 7 in `packages/historicaldata/R/`; one line each in `tests/testthat/inner_join_allowlist.tsv`; `plan_pit_max.R` and `pit_returns.R` were audited in #1046 and are listed `AUDITED`):
+**Counts by classification** (60 live `inner_join(` sites, recounted from the allow-list on 2026-12-31 after #1291 removed the `eur_daily` join: 53 in `R/`, 7 in `packages/historicaldata/R/`; one line each in `tests/testthat/inner_join_allowlist.tsv`; `plan_pit_max.R` and `pit_returns.R` were audited in #1046 and are listed `AUDITED`):
 
 | Class | Sites |
 |---|--:|
-| CONFIRMED (loses periods now) | 2 |
+| CONFIRMED (loses periods now) | 1 |
 | LATENT (can lose; 0 interior months now, or loss not reported) | 3 |
 | BENIGN | 52 |
 | INDETERMINATE | 0 |
 | AUDITED (#1046) | 4 |
 
-By consumer: 19 feed a published metric, 24 a published diagnostic, 16 nothing published, 2 are dead code.
+By consumer: 19 feed a published metric, 23 a published diagnostic, 16 nothing published, 2 are dead code.
 
 ### Findings
 
@@ -326,7 +326,7 @@ By consumer: 19 feed a published metric, 24 a published diagnostic, 16 nothing p
 | `plan_momentum_decomposition.R` | `momentum_comparison` | 202,726 of 202,726 | 0 |
 | `plan_etf_replication.R` x3, `plan_drif.R`, `plan_jst_trend.R`, `plan_european_overlay.R:410` | | etf a/b 119 vs 153 (2 trailing, 36 leading); `drif_vs_max` 691 of 691; 16 countries both sides; `eur_results` 15 rows per strategy | 0 inside windows |
 
-Carried forward from the 2026-09-24 and 2026-11-04 audits, not re-measured: `plan_managed_futures.R`, `plan_rafi.R` (row counts consistent: `mf_data` 240, `rafi_data` 752), `plan_guardian.R`, `momentum_decomposition.R:258`, `plan_european_overlay.R:351` and the `hd_factor_null_test()` callers. `eur_daily` (now `R/eur_etf_frozen.R`, #1246): its per-ticker side is the committed file `data/raw/eur_etf.parquet`; classified CONFIRMED on 2026-12-31 (#1288): 121 EXSA.DE return days on or before the regime end, 27 inside the test window, all on dates with no US fund price.
+Carried forward from the 2026-09-24 and 2026-11-04 audits, not re-measured: `plan_managed_futures.R`, `plan_rafi.R` (row counts consistent: `mf_data` 240, `rafi_data` 752), `plan_guardian.R`, `momentum_decomposition.R:258`, `plan_european_overlay.R:351` and the `hd_factor_null_test()` callers. `eur_daily` (now `R/eur_etf_frozen.R`, #1246): was classified CONFIRMED on 2026-12-31 (#1288): 121 EXSA.DE return days on or before the regime end, 27 inside the test window, all on dates with no US fund price. Fixed in #1291: the inner join is replaced by an as-of join on the fund's position date (no allow-list row), and days that cannot be paired are counted in the target's `join_report` instead of vanishing.
 
 ### The two inferred claims from #656
 
