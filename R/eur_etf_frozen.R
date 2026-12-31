@@ -145,3 +145,55 @@ eur_daily_from_prices <- function(prices, regime_daily, tickers, labels) {
       dplyr::inner_join(regime_daily, by = "date")
   })
 }
+
+# The four US-listed funds whose price dates form the US trading calendar (#1288).
+EUR_US_FUND_TICKERS <- c("EWG", "EWQ", "FEZ", "VGK")
+
+#' Count EXSA.DE return days that fall on no US fund date
+#'
+#' EXSA.DE trades in Frankfurt, and the regime table the inner join in
+#' [eur_daily_from_prices()] uses is built on US trading days. This counts the
+#' EXSA.DE return days (every row but the first, which has no return) on or before
+#' `regime_end` whose date is not a date of any of EWG, EWQ, FEZ or VGK. It reads
+#' only the committed price table, so it can be rerun without the targets store.
+#' It counts one cause (no US trading that day); whether those days are ALL of the
+#' join loss is a separate measurement against `regime_daily` and is not computed here.
+#'
+#' @param prices Output of [eur_validate_etf_prices()] (must hold EXSA.DE and the four US funds).
+#' @param regime_end Last date of `regime_daily` (a date, passed in; not read from the store).
+#' @param window_start,window_end The test window; days inside it and on or before
+#'   `regime_end` are counted in `n_in_window`.
+#' @return A list: `n_to_regime_end`, `n_in_window` (integers), and the three dates used.
+#' @noRd
+eur_exsa_non_us_days <- function(prices, regime_end, window_start, window_end) {
+  need <- c("EXSA.DE", EUR_US_FUND_TICKERS)
+  missing_tkr <- setdiff(need, unique(prices$ticker))
+  if (length(missing_tkr) > 0L) {
+    cli::cli_abort(c(
+      "x" = "Cannot build the US calendar: no rows for {.val {missing_tkr}}.",
+      "i" = "Counting against an incomplete calendar would give a wrong count."
+    ), class = "eur_etf_missing_ticker")
+  }
+  us_dates <- unique(prices$date[prices$ticker %in% EUR_US_FUND_TICKERS])
+  exsa <- sort(prices$date[prices$ticker == "EXSA.DE"])
+  ret_days <- exsa[-1L]  # the first row has no return
+  lost <- ret_days[ret_days <= regime_end & !ret_days %in% us_dates]
+  list(
+    n_to_regime_end = length(lost),
+    n_in_window     = sum(lost >= window_start & lost <= window_end),
+    regime_end      = regime_end,
+    window_start    = window_start,
+    window_end      = window_end
+  )
+}
+
+#' One-line report of [eur_exsa_non_us_days()]
+#' @param x Its return value.
+#' @noRd
+eur_exsa_non_us_days_message <- function(x) {
+  sprintf(
+    "EXSA.DE return days on no US fund date: %d on or before %s, %d inside %s..%s.",
+    x$n_to_regime_end, format(x$regime_end), x$n_in_window,
+    format(x$window_start), format(x$window_end)
+  )
+}
