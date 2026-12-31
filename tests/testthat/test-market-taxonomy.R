@@ -1,10 +1,13 @@
 testthat::local_edition(3)
 source(here::here("R", "market_taxonomy.R"))
+source(here::here("scripts", "fetch_hl_market_reference.R"))
 
-# R/market_taxonomy.R and data/market_taxonomy/*.csv (#870, #1111), slice 1. NO network and
-# no job: the published table is a committed fixture (tests/testthat/fixtures/hyperliquid/
-# perp_markets_funds.csv, see its README) or a few hand-built rows. Agreement with the weekly
-# job's own constants and output is in test-market-taxonomy-agreement.R.
+# R/market_taxonomy.R and data/market_taxonomy/*.csv (#870, #1111). NO network: the published
+# table is a committed fixture (tests/testthat/fixtures/hyperliquid/perp_markets_funds.csv, see
+# its README) or a few hand-built rows. Since #870 slice 2 the weekly job
+# (scripts/fetch_hl_market_reference.R) takes every class from the mapping file; the blocks
+# "A3", "the job's table on fixtures" and "the funds" keep that true on committed fixtures
+# (they moved here from test-market-taxonomy-agreement.R, retired in slice 3 with its gate).
 
 .dir <- here::here("data", "market_taxonomy")
 .vocab_p <- file.path(.dir, "vocab.csv")
@@ -17,6 +20,49 @@ source(here::here("R", "market_taxonomy.R"))
                           colClasses = "character", na.strings = "")
 .funds$is_delisted <- .funds$is_delisted == "TRUE"
 .funds$dex <- sub(":.*$", "", .funds$coin)
+
+# The weekly job's own output on fixtures: the ten parsed page rows, a core market, a builder
+# exchange the mapping has a default for (hyna), every annotated market of perp_annotations.json,
+# a live market no source describes and a delisted one.
+.fxdir <- here::here("tests", "testthat", "fixtures", "hyperliquid")
+.spec_md <- paste(readLines(file.path(.fxdir, "trade_xyz_specification_index.md"), warn = FALSE,
+                            encoding = "UTF-8"), collapse = "\n")
+.spec <- hl_parse_spec_index(.spec_md)
+.ann <- jsonlite::read_json(file.path(.fxdir, "perp_annotations.json"), simplifyVector = FALSE)
+.t_spec <- as.POSIXct("2026-11-22 10:00:00", tz = "UTC")
+.job_table <- function() {
+  coins <- c(.spec$coin, "BTC", "OLDCORE", "hyna:ADA", names(.ann), "xyz:XYZ100", "xyz:GONE")
+  api <- data.frame(dex = ifelse(grepl(":", coins, fixed = TRUE), sub(":.*$", "", coins), ""),
+                    coin = coins,
+                    is_delisted = coins %in% c("OLDCORE", "xyz:GONE"),
+                    max_leverage = 10, stringsAsFactors = FALSE)
+  t0 <- hl_join_market_reference(api, .spec, .t_spec)$table
+  post <- function(body) .ann[[body$coin]]
+  suppressMessages(hl_classify_markets(t0, list(vocab = .vocab, map = .map), post)$table)
+}
+.job <- .job_table()
+
+# The deleted job constants and functions (A3). None may be defined or read under R/ or
+# scripts/ (a mention in a comment is allowed: the job's header explains what replaced them).
+.deleted <- c("HL_CATEGORY_TO_CLASS", "HL_ANNOTATION_TO_CLASS", "HL_LEVERAGED_ETF_RE",
+              "hl_category_to_class", "HL_ASSET_CLASSES", "HL_CLASS_UNCLASSIFIED",
+              "HL_ANNOTATION_PREFIX", "hl_asset_class_coverage", "hl_asset_class_check_main",
+              "hl_read_class_map", "hl_annotate_classes", "HL_CLASS_MAP_FILE", "HL_CLASS_MAP_COLS",
+              "hl_asset_class_map.csv")
+# Uses of `names` in the code (comments stripped) of every .R file under `dirs`: "file: name".
+.code_uses <- function(names, dirs = here::here(c("R", "scripts"))) {
+  files <- list.files(dirs, pattern = "\\.[Rr]$", full.names = TRUE, recursive = TRUE)
+  hits <- character()
+  for (f in files) {
+    code <- sub("#.*$", "", readLines(f, warn = FALSE))
+    for (nm in names) {
+      # the whole name only: MT_HL_ANNOTATION_PREFIX is not HL_ANNOTATION_PREFIX
+      re <- paste0("(^|[^A-Za-z0-9_.])", gsub(".", "[.]", nm, fixed = TRUE), "($|[^A-Za-z0-9_])")
+      if (any(grepl(re, code))) hits <- c(hits, paste0(basename(f), ": ", nm))
+    }
+  }
+  hits
+}
 
 # A temporary copy of a committed file with its lines changed by `fn`.
 .edit <- function(path, fn) {
@@ -410,50 +456,64 @@ test_that("volatility is a published word: an index reads it, a fund of it still
   expect_true("volatility" %in% MT_LEGACY_HL$word)
 })
 
-test_that("the agreement check: live rows decide, delisted differences are a count", {
-  m <- .apply_pub(rbind(
-    .pub("BTC", asset_class = "crypto", class_source = "mapping: m"),
-    .pub("xyz:TSLA", category = "stock", asset_class = "stock", class_source = "page: u"),
-    .pub("xyz:OLD", category = "stock", asset_class = "other", class_source = "page: u",
-         is_delisted = TRUE)))
-  r <- mt_legacy_agreement(m, .vocab)
-  expect_equal(r$status, "PASS")
-  expect_equal(r$n_delisted_differ, 1L)
-  # planted: a live market published as `stock` whose page category is `index`
-  bad <- m; bad$published_class[2] <- "equity_index"
-  r2 <- mt_legacy_agreement(bad, .vocab)
-  expect_equal(r2$status, "FAIL")
-  expect_equal(r2$live_differ$venue_market_id, "xyz:TSLA")
-  expect_snapshot(error = TRUE, mt_legacy_agreement_gate(bad, .vocab))
-  expect_equal(mt_legacy_agreement_gate(m, .vocab)$status, "PASS")
-  # cannot decide: empty, or no live market
-  expect_equal(mt_legacy_agreement(m[0, ], .vocab)$status, "INDETERMINATE")
-  nl <- m; nl$listing_status <- "delisted"
-  expect_equal(mt_legacy_agreement(nl, .vocab)$status, "INDETERMINATE")
-  expect_error(mt_legacy_agreement_gate(nl, .vocab), class = "mt_legacy_indeterminate")
+test_that("A3: no deleted job constant is defined or read under R/ or scripts/", {
+  expect_identical(.code_uses(.deleted), character())
+  for (nm in .deleted[!grepl(".", .deleted, fixed = TRUE)]) {
+    expect_false(exists(nm, inherits = TRUE), info = nm)
+  }
+  expect_false(file.exists(here::here("scripts", "hl_asset_class_map.csv")))
+  # planted: a file that reads one is found
+  d <- withr::local_tempdir()
+  writeLines(c("# HL_ASSET_CLASSES in a comment is fine", "x <- HL_ASSET_CLASSES"),
+             file.path(d, "planted.R"))
+  expect_identical(.code_uses(.deleted, d), "planted.R: HL_ASSET_CLASSES")
 })
 
-test_that("the agreement check reports a pair with no class word; it does not abort", {
-  m <- .apply_pub(rbind(
-    .pub("BTC", asset_class = "crypto", class_source = "mapping: m"),
-    .pub("xyz:OLD", category = "stock", asset_class = "stock", class_source = "page: u",
-         is_delisted = TRUE)))
-  # planted: a market mapped to a pair with no published word (other / unspecified)
-  live <- m
-  live$asset_class[1] <- "other"; live$asset_subclass[1] <- "unspecified"
-  r <- mt_legacy_agreement(live, .vocab)
-  expect_equal(r$status, "FAIL")
-  expect_equal(r$live_differ$venue_market_id, "BTC")
-  expect_true(is.na(r$live_differ$mapped))
-  expect_error(mt_legacy_agreement_gate(live, .vocab), class = "mt_legacy_disagree")
-  # a delisted market of that kind is only counted; the status is unchanged
-  gone <- m
-  gone$asset_class[2] <- "other"; gone$asset_subclass[2] <- "unspecified"
-  r2 <- mt_legacy_agreement(gone, .vocab)
-  expect_equal(r2$status, "PASS")
-  expect_equal(r2$n_delisted_differ, 1L)
-  # the public word reader still aborts on such a pair
-  expect_error(mt_legacy_hl_class(live, .vocab), class = "mt_no_legacy_word")
+test_that("no mapping row's source_note names a deleted job constant", {
+  expect_false(any(vapply(.deleted, function(nm) any(grepl(nm, .map$source_note, fixed = TRUE)),
+                          logical(1))))
+})
+
+test_that("the job's table on fixtures: the targets' path reads back as its class on every row", {
+  expect_gte(nrow(.job), 20L)
+  # fixture sanity: all four class_source shapes occur, and every job class word is covered
+  expect_true(any(is.na(.job$class_source)))
+  src <- mt_source_hyperliquid(.job, .vocab)
+  m <- mt_apply(src, .map, .vocab)
+  expect_equal(mt_legacy_hl_class(m, .vocab), .job$asset_class)
+  expect_gte(length(unique(.job$asset_class)), 8L)
+  expect_snapshot(print(table(m$asset_class, m$asset_subclass)))
+  # a live market no source describes was asked and the exchange said nothing: unspecified;
+  # a delisted one never asked is not_read
+  expect_equal(m$asset_class[m$venue_market_id == "xyz:XYZ100"], "unspecified")
+  expect_equal(m$asset_class[m$venue_market_id == "xyz:GONE"], "not_read")
+  # planted: one mapping row's subclass changed is red against the job's published words
+  bad <- .map
+  bad$asset_subclass[bad$match_field == "page_category" & bad$match_value == "stock"] <- "index"
+  mb <- mt_apply(src, bad, .vocab)
+  expect_false(identical(mt_legacy_hl_class(mb, .vocab), .job$asset_class))
+})
+
+test_that("class_source shapes: exactly the job's prefixes plus NA are accepted", {
+  seen <- unique(sub("^([^:]+: ).*$", "\\1", .job$class_source[!is.na(.job$class_source)]))
+  expect_setequal(seen, MT_HL_CLASS_SOURCE_PREFIXES)
+  bad <- .job
+  bad$class_source[1] <- "guess: x"
+  expect_error(mt_source_hyperliquid(bad, .vocab), class = "mt_source_malformed")
+  # market class derived from the exchange code is the job's own reading of the coin
+  src <- mt_source_hyperliquid(.job, .vocab)
+  expect_equal(src$market_class, hl_classify_coin(.job$coin))
+})
+
+test_that("the funds: the mapping reads back as the published class for every fund", {
+  m <- mt_apply(mt_source_hyperliquid(.funds, .vocab), .map, .vocab)
+  expect_equal(mt_legacy_hl_class(m, .vocab), .funds$asset_class)
+  expect_setequal(unique(.funds$asset_class), c("other", "leveraged_etf"))
+  # planted: a leverage rule that never matches turns every leveraged fund into `other`
+  no_lev <- .map
+  no_lev$match_value[no_lev$asset_subclass == "leveraged_fund"] <- "NEVERMATCHES"
+  m2 <- mt_apply(mt_source_hyperliquid(.funds, .vocab), no_lev, .vocab)
+  expect_false(identical(mt_legacy_hl_class(m2, .vocab), .funds$asset_class))
 })
 
 test_that("a coverage result that is not PASS warns; PASS is silent; the value comes back", {
@@ -508,8 +568,7 @@ test_that("the plan returns exactly its targets; the three files are file target
   tg <- plan_market_taxonomy()
   nm <- vapply(tg, function(t) t$settings$name, character(1))
   expect_equal(nm, c("mt_vocab_file", "mt_venues_file", "mt_map_hl_file", "mt_vocab", "mt_map_hl",
-                     "mt_hl_markets_raw", "mt_hl_markets", "mt_coverage_hl",
-                     "qa_mt_legacy_agrees"))
+                     "mt_hl_markets_raw", "mt_hl_markets", "mt_coverage_hl"))
   fmt <- stats::setNames(vapply(tg, function(t) t$settings$format, character(1)), nm)
   expect_equal(unname(fmt[c("mt_vocab_file", "mt_venues_file", "mt_map_hl_file")]), rep("file", 3))
   # the file targets name files that exist
