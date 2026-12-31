@@ -26,6 +26,28 @@ source(here::here("scripts", "fetch_hl_market_reference.R"))
 # The live markets published with no class at all (no source described them).
 .no_class_live <- .fx$coin[is.na(.fx$class_source) & !.fx$is_delisted]
 
+# #1111 slice 3: one market of the pinned table changed on purpose. mkts:BVIV was published with
+# no class; the mapping now has a market row for it (volatility / index, a hand-entered row with
+# its source and issue #1292 in the note), so it is classed, not asked about, and its published
+# word is `volatility`. Every other row is still the published one. This fixture is re-pinned
+# after the next weekly run; until then each assertion below that would differ names BVIV.
+.bviv <- "mkts:BVIV"
+.bviv_note <- .tax$map$source_note[.tax$map$match_field == "market_id" &
+                                     .tax$map$match_value == .bviv]
+# The no-class live markets the job still has to ask the exchange about.
+.open_live <- setdiff(.no_class_live, .bviv)
+# The fixture's classes, with BVIV's word and class_source as the mapping now gives them.
+.expected_class <- function() {
+  w <- .fx$asset_class
+  w[.fx$coin == .bviv] <- "volatility"
+  w
+}
+.expected_source <- function() {
+  s <- .fx$class_source
+  s[.fx$coin == .bviv] <- paste0(MT_HL_MAPPING_PREFIX, .bviv_note)
+  s
+}
+
 # A stub post_fn: the recorded word for a market published from an annotation, `no_class_reply`
 # for a live market published with no class, and an abort for any other market (it must never
 # be asked about). `override` = coin -> reply, used first.
@@ -48,19 +70,24 @@ source(here::here("scripts", "fetch_hl_market_reference.R"))
 .expect_a1 <- function(x) {
   t <- x$table
   expect_equal(t$coin, .fx$coin)
-  differ <- which(t$asset_class != .fx$asset_class)
-  expect_identical(t$asset_class, .fx$asset_class,
+  # every row's word is the published one, except mkts:BVIV (slice 3: unclassified -> volatility)
+  want <- .expected_class()
+  differ <- which(t$asset_class != want)
+  expect_identical(t$asset_class, want,
                    info = paste(sprintf("%s: published %s, new %s", t$coin[differ],
-                                        .fx$asset_class[differ], t$asset_class[differ]),
+                                        want[differ], t$asset_class[differ]),
                                 collapse = "; "))
   expect_identical(t$underlying, .fx$underlying)
   # class_source: the same shape on every row, and in full for page: and annotation: rows. The
   # mapping: rows are the exchange defaults (segment rows), whose source_note the slice-2
   # rewrite did not touch, so they are equal in full too (old -> new pairs are identical).
+  # mkts:BVIV is the one row that gains a class_source: its market row's note.
   shape <- function(x) ifelse(is.na(x), NA_character_, sub("^([a-z]+: ).*$", "\\1", x))
-  expect_identical(shape(t$class_source), shape(.fx$class_source))
-  expect_identical(t$class_source, .fx$class_source)
-  expect_length(suppressMessages(hl_report_class_changes(t, .fx)), 0L)
+  expect_identical(shape(t$class_source), shape(.expected_source()))
+  expect_identical(t$class_source, .expected_source())
+  # the class changes against the published table: exactly mkts:BVIV, and nothing else
+  expect_identical(suppressMessages(hl_report_class_changes(t, .fx)),
+                   "mkts:BVIV: unclassified -> volatility")
 }
 
 test_that("the fixture is the published table of the pinned commit: 587 rows, 14 live with no class", {
@@ -75,15 +102,19 @@ test_that("A1: every row's class, underlying and class_source unchanged; open ma
   asked <- new.env()
   x <- suppressMessages(hl_classify_markets(.inputs(), .tax, .stub(NULL, asked), old = .fx))
   .expect_a1(x)
-  # asked: every live market no mapping row classes, and nothing else
+  # asked: every live market no mapping row classes, and nothing else (mkts:BVIV has a market
+  # row now, so it is no longer asked about)
   live_ann <- .fx$coin[.is_ann & !.fx$is_delisted]
-  expect_setequal(asked$coins, c(live_ann, .no_class_live))
-  expect_equal(x$n_queried, length(live_ann) + length(.no_class_live))
+  expect_setequal(asked$coins, c(live_ann, .open_live))
+  expect_false(.bviv %in% asked$coins)
+  expect_equal(x$n_queried, length(live_ann) + length(.open_live))
   expect_length(x$failed, 0L)
   # the open markets were read and say nothing: asked, no word
-  open <- x$table[x$table$coin %in% .no_class_live, ]
+  open <- x$table[x$table$coin %in% .open_live, ]
   expect_equal(unique(open$annotation_state), "asked")
   expect_true(all(is.na(open$annotation_category)))
+  # mkts:BVIV: a mapping row classed it, so it was not asked
+  expect_equal(x$table$annotation_state[x$table$coin == .bviv], "not_needed")
   # a delisted annotation market keeps its word from the old-shape table (first-run bridge)
   gone_ann <- .fx$coin[.is_ann & .fx$is_delisted]
   if (length(gone_ann) > 0L) {
@@ -93,7 +124,7 @@ test_that("A1: every row's class, underlying and class_source unchanged; open ma
   }
   expect_true(all(x$table$annotation_state %in% MT_HL_STATE))
   expect_equal(sum(x$table$annotation_state == "not_needed"),
-               sum(!is.na(.fx$class_source) & !.is_ann))     # every page / mapping row
+               sum(!is.na(.fx$class_source) & !.is_ann) + 1L)   # every page / mapping row, + BVIV
 })
 
 test_that("A1: the open markets answering an unknown word give the same table, and are named", {
@@ -102,13 +133,13 @@ test_that("A1: the open markets answering an unknown word give the same table, a
                                             .stub(list(category = "zz_not_a_word"), asked),
                                             old = .fx))
   .expect_a1(x)
-  expect_setequal(names(x$unmapped), .no_class_live)
+  expect_setequal(names(x$unmapped), .open_live)      # BVIV has a market row: never asked
   expect_equal(unique(unname(x$unmapped)), "annotation_category: zz_not_a_word")
-  open <- x$table[x$table$coin %in% .no_class_live, ]
+  open <- x$table[x$table$coin %in% .open_live, ]
   expect_equal(unique(open$annotation_category), "zz_not_a_word")     # published, not lost
   cov <- mt_coverage(x$master, .tax$vocab)
   expect_equal(cov$status, "FAIL")
-  expect_setequal(sub(" \\(.*$", "", cov$unmapped), .no_class_live)
+  expect_setequal(sub(" \\(.*$", "", cov$unmapped), .open_live)
 })
 
 test_that("the real rule: a null reply this run for a market that had an annotation class unclassifies it", {
@@ -124,7 +155,7 @@ test_that("the real rule: a null reply this run for a market that had an annotat
   expect_equal(t$annotation_state[t$coin == victim], "asked")
   # every other row is unchanged
   keep <- t$coin != victim
-  expect_identical(t$asset_class[keep], .fx$asset_class[keep])
+  expect_identical(t$asset_class[keep], .expected_class()[keep])
 })
 
 test_that("planted: one changed mapping row is red against the published classes", {
@@ -132,7 +163,7 @@ test_that("planted: one changed mapping row is red against the published classes
   i <- bad$map$match_field == "page_category" & bad$map$match_value == "stock"
   bad$map$asset_subclass[i] <- "index"
   x <- suppressMessages(hl_classify_markets(.inputs(), bad, .stub(NULL, new.env()), old = .fx))
-  differ <- x$table$coin[x$table$asset_class != .fx$asset_class]
+  differ <- x$table$coin[x$table$asset_class != .expected_class()]
   expect_gt(length(differ), 0L)
   expect_true(all(.fx$category[match(differ, .fx$coin)] == "stock"))
 })
