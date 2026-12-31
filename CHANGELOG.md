@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-31 (checks that pass while broken: pinned actions, row counts, EXSA.DE join loss; Fixes [#1285](https://github.com/JohnGavin/historical/issues/1285), Refs [#1288](https://github.com/JohnGavin/historical/issues/1288), Refs [#578](https://github.com/JohnGavin/historical/issues/578))
+
+### Completed
+- **Pinned actions ([#1285](https://github.com/JohnGavin/historical/issues/1285)).** The three actions of the `dashboard-freshness` job in `.github/workflows/dashboard-freshness.yml` use the same commit SHAs as `dataset-cadence`. `test-dashboard-freshness-workflow.R` now checks every `uses:` line of the whole file through one function, with a control on an edited copy. Other workflows' unpinned refs are out of scope.
+- **Row count on `hd_factor_null_test()` ([#1288](https://github.com/JohnGavin/historical/issues/1288) item 2).** The output gains `n_obs` (`stats::nobs(fit)`) and `n_dropped` (`nrow(strategy_daily) - n_obs`) between `r_squared` and the `beta_*` columns, and the function aborts on duplicated dates in `strategy_daily` or `rf_daily`. `historicaldata` 0.9.0. Published outputs gain the columns at the next `scripts/build.sh` in the main checkout (`docs/_targets.R` imports the package).
+- **EXSA.DE join loss, cause measured ([#1288](https://github.com/JohnGavin/historical/issues/1288) item 1).** `eur_exsa_non_us_days()` in `R/eur_etf_frozen.R` counts, from the committed price file alone, EXSA.DE return days on no US fund date: 121 on or before the regime end 2026-04-10, 27 inside the test window. The inner-join allow-list row for `R/eur_etf_frozen.R` moves from INDETERMINATE to CONFIRMED. No fix (2026-12-30 freeze decision).
+- **Audit document ([#1288](https://github.com/JohnGavin/historical/issues/1288) item 3).** `docs/inner-join-audit-657.md` records the second #656 claim as cannot be re-derived and dropped, and its class and consumer tallies are recounted from the allow-list (61 sites).
+
 ## 2026-12-30 (data refresh group 1: verdict basis, frozen European funds, cocoa restore, FRED API, refresh check; Fixes [#1279](https://github.com/JohnGavin/historical/issues/1279), [#1253](https://github.com/JohnGavin/historical/issues/1253), [#1246](https://github.com/JohnGavin/historical/issues/1246), [#1227](https://github.com/JohnGavin/historical/issues/1227), [#863](https://github.com/JohnGavin/historical/issues/863))
 
 ### Completed
