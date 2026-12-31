@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-31 (European overlay: calendar join and misdated closes fixed; Refs [#1291](https://github.com/JohnGavin/historical/issues/1291))
+
+### Completed
+- **Owner decision 2026-12-31: fix.** This reverses the 2026-12-30 "left as published". It is a data-correctness fix (a join that lost days and a parser that paired closes with the wrong dates), not a response to the result: the published EXSA.DE figures change, the other four funds' do not.
+- **Parser ([#1291](https://github.com/JohnGavin/historical/issues/1291)).** `eur_parse_yahoo_chart()` turns each JSON null into `NA` before unlisting, so a null close is dropped with its own date and later dates keep their own close; unequal timestamp and close counts now abort (`eur_etf_length_mismatch`, snapshot) instead of being cut to the shorter.
+- **Prices.** `data/raw/eur_etf.parquet` re-fetched once (29,974 rows, to 2026-12-30). EXSA.DE loses exactly the 4 dates the old parse had paired with a wrong close and gains 4 tail dates; the other four funds lose no date and gain only 2026-12-30; returns agree to 2e-06 on common dates. Raw replies and their sha256 values: `docs/DATA_SOURCES.md`.
+- **Unfinished last bar (roborev 19477).** The 2026-12-31 bar of EWG, EWQ, FEZ and VGK was fetched mid-session. `eur_parse_yahoo_chart(resp, as_of)` drops a bar whose session had not ended at `as_of` (session length from the reply meta; no meta, nothing dropped); the parquet was rebuilt from the saved replies (`fetch_eur_etf.R --from-saved=<folder>`, no network): exactly those four rows removed, all others identical. `fetch_eur_etf.R` now refuses to fetch when a saved reply of the day exists (`eur_etf_raw_exists`). Tests red first, two snapshots added.
+- **Join.** `eur_daily_from_prices()` replaces the inner join on the US calendar with an as-of join: EXSA.DE (Europe-listed) takes the latest regime row on or before its previous trading day (removes the look-ahead); the US-listed funds (`EUR_US_FUND_TICKERS`) keep the same-date pairing. Days after the regime end or on a row older than `EUR_REGIME_MAX_AGE_DAYS` (7) are dropped and counted (`join_report`, one build message line per fund).
+- **Removed.** `eur_exsa_non_us_days()`, its test and snapshot; the `R/eur_etf_frozen.R` row of `tests/testthat/inner_join_allowlist.tsv` (audit tally now 60 sites, 1 CONFIRMED).
+- **Pages.** `docs/failures.qmd` (retired experiments) states the fix and the open timing question is closed; `docs/DATA_SOURCES.md` updated. The published numbers change after the next `scripts/build.sh --render` in the main checkout.
+
 ## 2026-12-31 (stablecoin trade collector: 870 s hold, gate counts dead runs and classes each hole; Refs [#1167](https://github.com/JohnGavin/historical/issues/1167))
 
 ### Completed

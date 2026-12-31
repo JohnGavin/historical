@@ -44,10 +44,95 @@ test_that("a reply with no adjusted close falls back to the regular close, one w
   expect_null(eur_parse_yahoo_chart(list()))
 })
 
-test_that("mismatched lengths are cut to the shorter, missing closes are dropped", {
-  out <- eur_parse_yahoo_chart(chart(ts0, c(1, NA, 3)))
-  expect_equal(out$close, c(1, 3))
-  expect_identical(out$date, as.Date("2020-01-01") + c(0L, 2L))
+test_that("a reply of unequal lengths aborts instead of being cut to the shorter (#1291)", {
+  expect_error(eur_parse_yahoo_chart(chart(ts0, c(1, 2, 3))),
+               class = "eur_etf_length_mismatch")
+  expect_snapshot(error = TRUE, eur_parse_yahoo_chart(chart(ts0, c(1, 2, 3))))
+})
+
+# A reply as Yahoo sends it: real JSON nulls, parsed the way fetch_eur_etf.R parses it.
+json_reply <- function(ts, adj, close = adj) {
+  txt <- sprintf(
+    '{"chart":{"result":[{"timestamp":[%s],"indicators":{"adjclose":[{"adjclose":[%s]}],"quote":[{"close":[%s]}]}}]}}',
+    paste(ts, collapse = ","), paste(adj, collapse = ","), paste(close, collapse = ",")
+  )
+  jsonlite::fromJSON(txt, simplifyVector = FALSE)
+}
+
+test_that("a null close is dropped WITH its date; later dates keep their own close (#1291)", {
+  r <- json_reply(ts0, c(10, "null", 12, 13))
+  # the fixture holds a real NULL, not an NA
+  expect_null(r$chart$result[[1]]$indicators$adjclose[[1]]$adjclose[[2]])
+  out <- eur_parse_yahoo_chart(r)
+  expect_identical(out$date, as.Date("2020-01-01") + c(0L, 2L, 3L))
+  expect_equal(out$close, c(10, 12, 13))
+})
+
+test_that("a null in the fallback regular close is also dropped with its date (#1291)", {
+  r <- json_reply(ts0, rep("null", 4L), close = c(5, "null", 7, 8))
+  out <- eur_parse_yahoo_chart(r)
+  expect_identical(out$date, as.Date("2020-01-01") + c(0L, 2L, 3L))
+  expect_equal(out$close, c(5, 7, 8))
+})
+
+test_that("a null in the last position does not shorten or shift the table (#1291)", {
+  out <- eur_parse_yahoo_chart(json_reply(ts0, c(10, 11, 12, "null")))
+  expect_identical(out$date, as.Date("2020-01-01") + 0:2)
+  expect_equal(out$close, c(10, 11, 12))
+})
+
+# ---- an unfinished last bar (#1291, review 19477) ----
+
+# A reply with the session length in its meta, as Yahoo sends it (US cash session
+# 14:30-21:00 UTC = 23400 s). Bars are stamped with their session open.
+session_s <- 23400L
+chart_meta <- function(ts, adj, quote_time = NULL, session = session_s) {
+  r <- chart(ts, adj)
+  m <- list(currentTradingPeriod = list(regular = list(
+    start = max(ts), end = max(ts) + session)))
+  if (!is.null(quote_time)) m$regularMarketTime <- quote_time
+  r$chart$result[[1]]$meta <- m
+  r
+}
+ts_us <- 1798641000L + 86400L * 0:3  # four consecutive session opens
+
+test_that("a bar whose session had not ended at as_of is dropped; a finished one is kept (#1291)", {
+  r <- chart_meta(ts_us, c(10, 11, 12, 13))
+  open <- eur_parse_yahoo_chart(r, as_of = max(ts_us) + 3600)
+  expect_identical(nrow(open), 3L)
+  expect_equal(open$close, c(10, 11, 12))
+  expect_identical(attr(open, "dropped_unfinished"), as.Date(as.POSIXct(max(ts_us), tz = "UTC")))
+  # exactly at the session end the bar is final
+  done <- eur_parse_yahoo_chart(r, as_of = max(ts_us) + session_s)
+  expect_identical(nrow(done), 4L)
+  expect_length(attr(done, "dropped_unfinished"), 0L)
+})
+
+test_that("with no as_of, or no session in the reply, nothing is dropped (no information)", {
+  r <- chart_meta(ts_us, c(10, 11, 12, 13))
+  expect_identical(nrow(eur_parse_yahoo_chart(r)), 4L)
+  expect_identical(nrow(eur_parse_yahoo_chart(chart(ts_us, c(10, 11, 12, 13)), as_of = max(ts_us) + 1)), 4L)
+})
+
+test_that("a bad as_of aborts, and the latest quote time is read from the replies", {
+  r <- chart_meta(ts_us, c(10, 11, 12, 13), quote_time = 500)
+  expect_error(eur_parse_yahoo_chart(r, as_of = "now"), class = "eur_etf_bad_as_of")
+  expect_snapshot(error = TRUE, eur_parse_yahoo_chart(r, as_of = "now"))
+  expect_identical(eur_latest_quote_time(list(r, chart_meta(ts_us, 1:4, quote_time = 900))), 900)
+  expect_error(eur_latest_quote_time(list(chart(ts_us, 1:4))), class = "eur_etf_no_quote_time")
+})
+
+# ---- raw replies are never overwritten (#1291, review 19477) ----
+
+test_that("an existing raw reply makes the fetch refuse before any request", {
+  d <- withr::local_tempdir()
+  expect_null(eur_refuse_existing_raw(d, c("AAA", "BBB")))
+  writeLines("{}", file.path(d, "BBB.json"))
+  expect_error(eur_refuse_existing_raw(d, c("AAA", "BBB")), class = "eur_etf_raw_exists")
+  expect_snapshot(error = TRUE, eur_refuse_existing_raw(d, c("AAA", "BBB")),
+                  transform = function(x) gsub(d, "<dir>", x, fixed = TRUE))
+  # the file is untouched
+  expect_identical(readLines(file.path(d, "BBB.json")), "{}")
 })
 
 # ---- the table check ----
@@ -120,15 +205,17 @@ test_that("returns are day-over-day changes of the adjusted close, joined to the
   p <- eur_validate_etf_prices(good_prices(), tickers)
   d <- unique(p$date)
   regime <- tibble::tibble(date = d[-1L], regime = "calm", exposure = 1, rf_lag = 0)
-  out <- eur_daily_from_prices(p, regime, tickers, labels)
+  # both funds US-listed here: same-date pairing (the as-of join is in test-eur-asof-join.R)
+  out <- eur_daily_from_prices(p, regime, tickers, labels, us_tickers = tickers)
   a <- out[out$ticker == "AAA", ]
   expect_equal(a$eu_ret, c(101 / 100 - 1, 102 / 101 - 1, 101 / 102 - 1, 103 / 101 - 1))
   expect_identical(unique(a$label), "Fund A")
   expect_identical(names(out), c("date", "ticker", "label", "eu_ret", "regime", "exposure", "rf_lag"))
-  # a date the regime table lacks is dropped (the first return day here)
+  # a day before the first regime row is dropped and counted (the first return day here)
   regime2 <- regime[-1L, ]
-  out2 <- eur_daily_from_prices(p, regime2, tickers, labels)
+  out2 <- eur_daily_from_prices(p, regime2, tickers, labels, us_tickers = tickers)
   expect_identical(nrow(out2[out2$ticker == "AAA", ]), 3L)
+  expect_identical(attr(out2, "join_report")$n_dropped_before_start[1], 1L)
 })
 
 # ---- the target ----
@@ -153,10 +240,13 @@ test_that("the target body reproduces the pipeline result on synthetic inputs", 
   d <- unique(good_prices()$date)
   env <- list2env(list(
     eur_etf_file = f,
-    eur_params = list(eu_tickers = tickers, eu_ticker_labels = labels),
+    eur_params = list(eu_tickers = tickers, eu_ticker_labels = labels, us_tickers = tickers,
+                      regime_max_age_days = EUR_REGIME_MAX_AGE_DAYS),
     rsc_regime = tibble::tibble(date = d, regime = "calm", exposure = 1, rf_lag = 0)
   ), envir = new.env(parent = globalenv()))
-  out <- eval(cmd, envir = env)
+  # the join report is announced, one line per fund
+  expect_message(out <- eval(cmd, envir = env), "AAA \\(US-listed\\)")
+  expect_identical(nrow(attr(out, "join_report")), 2L)
   expect_identical(sort(unique(out$ticker)), tickers)
   expect_identical(nrow(out), 8L)
 })

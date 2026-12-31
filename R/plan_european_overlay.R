@@ -110,6 +110,10 @@ plan_european_overlay <- function() {
         # Same switching cost as the US overlay (rsc_portfolio): one home.
         switch_cost = rsc_params$cost_per_trade,
         eu_tickers      = EUR_ETF_TICKERS,
+        # Listing venue and regime-row age cap (#1291): one home each, in
+        # R/eur_etf_frozen.R. A fund not in us_tickers is listed in Europe.
+        us_tickers          = EUR_US_FUND_TICKERS,
+        regime_max_age_days = EUR_REGIME_MAX_AGE_DAYS,
         eu_ticker_labels = c(
           EXSA.DE = "STOXX Europe 600",
           FEZ = "Euro Stoxx 50",
@@ -146,9 +150,16 @@ plan_european_overlay <- function() {
         select(date, regime, exposure, rf_lag) |>
         arrange(date)
 
+      # #1291: as-of join on the position date, not an inner join on the US
+      # calendar. The days it drops (after the regime end, or on a regime row
+      # older than the cap) are counted and announced, never silent.
       prices <- eur_read_frozen_etf(eur_etf_file, eur_params$eu_tickers)
-      eur_daily_from_prices(prices, regime_daily, eur_params$eu_tickers,
-                            eur_params$eu_ticker_labels)
+      out <- eur_daily_from_prices(prices, regime_daily, eur_params$eu_tickers,
+                                   eur_params$eu_ticker_labels,
+                                   us_tickers = eur_params$us_tickers,
+                                   max_age_days = eur_params$regime_max_age_days)
+      cli::cli_inform(eur_join_report_message(attr(out, "join_report")))
+      out
     }),
 
 
