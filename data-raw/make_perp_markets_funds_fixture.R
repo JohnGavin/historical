@@ -19,7 +19,7 @@
 #   Rscript data-raw/make_perp_markets_funds_fixture.R
 # and review the diff. Network: ONE file of our own public dataset, no token.
 
-HL_FUNDS_FIXTURE_COMMIT <- "f3489522622d6bd40839203745cfbe725d74c1ab"
+HL_FUNDS_FIXTURE_COMMIT <- "edfb9a033961c25b59da9e6517016dfe99f36c9b"
 HL_FUNDS_FIXTURE_URL <- paste0("https://huggingface.co/datasets/JohnGavin/finance-data/resolve/",
                                HL_FUNDS_FIXTURE_COMMIT, "/hyperliquid/perp_markets.parquet")
 HL_FUNDS_FIXTURE_COLS <- c("coin", "category", "definition", "asset_class", "class_source",

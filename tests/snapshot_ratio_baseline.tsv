@@ -169,7 +169,6 @@ tests/testthat/test-leaderboard-single-cost-567.R	5
 tests/testthat/test-leaderboard-unit-scale.R	3
 tests/testthat/test-lending-status.R	1
 tests/testthat/test-link-audit-file-issue.R	2
-tests/testthat/test-market-taxonomy-agreement.R	1
 tests/testthat/test-markov-diagonal-dominance.R	1
 tests/testthat/test-metrics-registry-no-all-na.R	1
 tests/testthat/test-no-namespaced-pkg-calls.R	1
