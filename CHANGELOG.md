@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-31 (Hyperliquid classes, slice 3: URNM, KRE and BVIV classed, the agreement gate retired; Refs [#1111](https://github.com/JohnGavin/historical/issues/1111), Refs [#1292](https://github.com/JohnGavin/historical/issues/1292))
+
+### Completed
+- **The 30 class changes explained** (`docs/notes/hl-class-changes-30-1111.md`). Between the weekly runs of 2026-12-20 and 2026-12-27 each of the 30 markets had a changed input: 22 xyz markets gained a page row (category and description), and 8 (7 io markets and xyz:OPENAI) gained an exchange annotation. None is unintended; acceptance A1 shows the move to the mapping alone changes no word. The 2026-12-25 entry's "must print 0" was wrong for a run that also met new page rows; the next run should print exactly one change (below).
+- **Three live markets had no class** (coverage FAIL on 2026-12-27). `xyz:URNM` and `xyz:KRE` get holdings rules on their descriptions (both `equity`); `mkts:BVIV` gets a market row at precedence 1 (`volatility` / `index`), hand-entered with the exchange page it was read from (`MANUAL: no source`, tracked in #1292; `docs/DATA_SOURCES.md` says one market is classed by hand). `xyz:URNM` holds shares and physical uranium; it is classed by its main holding (owner decision 2026-12-31), which reverses the 2026-12-24 choice of `unspecified`. The funds fixture is re-pinned to the 2026-12-27 dataset commit so KRE's description is committed.
+- **Published words.** URNM and KRE are funds, and funds publish as `other` whatever they hold, so their published word stays `other`. The one published word that changes is `mkts:BVIV`: `unclassified` to the new word `volatility` (`MT_LEGACY_HL`, any subclass; a volatility fund would still read `other`).
+- **Agreement gate retired.** Removed `qa_mt_legacy_agrees`, `mt_legacy_agreement()` and `mt_legacy_agreement_gate()`, their two test blocks and snapshot, and `test-market-taxonomy-agreement.R` (its snapshot file and ratchet row too); its non-gate tests moved into `test-market-taxonomy.R`. The gate could not coexist with the BVIV row (it compares the mapping with the published word), and the mapping is now the only home of the word. One target is removed from `docs/_targets.R`'s plan; run `scripts/build.sh` in the main checkout after the merge.
+- **`xyz:VIX` / `xyz:DXY`: no rows.** Both are delisted with no description in the 2026-12-27 table, so a row could only be typed from the ticker. The mapping note on the page category `index` says so.
+
+### Known Limitations
+- Not run on GitHub Actions. The next weekly run should show: `xyz:KRE`, `xyz:URNM` and `mkts:BVIV` absent from the coverage list, exactly one class change (`mkts:BVIV: unclassified -> volatility`), and every other listed change with a changed input. The A1 inputs fixture is still the 2026-12-24 table; re-pin it after that run (until then the A1 assertions that differ name `mkts:BVIV`).
+- Other non-equity markets the page rule classes as `equity_index` (for example a volatility or dollar index with a page row) are not corrected here; none is live today.
+
 ## 2026-12-31 (checks that pass while broken: pinned actions, row counts, EXSA.DE join loss; Fixes [#1285](https://github.com/JohnGavin/historical/issues/1285), Refs [#1288](https://github.com/JohnGavin/historical/issues/1288), Refs [#578](https://github.com/JohnGavin/historical/issues/578))
 
 ### Completed
