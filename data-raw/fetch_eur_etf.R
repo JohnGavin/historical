@@ -21,6 +21,7 @@ source(here::here("R/eur_etf_frozen.R"))
 MIN_ROWS <- 1000L
 FROM <- "2000-01-01"
 out_path <- here::here("data", "raw", "eur_etf.parquet")
+raw_dir <- here::here("data", "raw", "yahoo", format(Sys.time(), "%Y-%m-%d", tz = "UTC"))
 
 fetch_one <- function(tkr) {
   from_ts <- as.integer(as.POSIXct(FROM, tz = "UTC"))
@@ -29,7 +30,13 @@ fetch_one <- function(tkr) {
     "https://query1.finance.yahoo.com/v8/finance/chart/%s?period1=%d&period2=%d&interval=1d",
     utils::URLencode(tkr), from_ts, to_ts
   )
-  resp <- jsonlite::fromJSON(url, simplifyVector = FALSE)
+  # Keep the reply exactly as received (#1291): data/raw/yahoo/<UTC date>/<ticker>.json
+  # (git-ignored; the sha256 of each is recorded in docs/DATA_SOURCES.md).
+  body <- readLines(url, warn = FALSE, encoding = "UTF-8")
+  dir.create(raw_dir, recursive = TRUE, showWarnings = FALSE)
+  raw_path <- file.path(raw_dir, paste0(tkr, ".json"))
+  writeLines(body, raw_path, useBytes = TRUE)
+  resp <- jsonlite::fromJSON(paste(body, collapse = "\n"), simplifyVector = FALSE)
   result <- resp$chart$result[[1]]
   n_ts <- length(result$timestamp)
   n_adj <- length(result$indicators$adjclose[[1]]$adjclose)
@@ -41,13 +48,10 @@ fetch_one <- function(tkr) {
   }
   n_null <- sum(vapply(result$indicators$adjclose[[1]]$adjclose, is.null, logical(1)))
   if (n_null > 0L) {
-    # eur_parse_yahoo_chart() keeps the parsing the old eur_daily target used:
-    # a null close is dropped WITHOUT its date, so every later date is paired
-    # with the next price. The published results were computed that way, and the
-    # frozen file keeps them reproducible. See docs/DATA_SOURCES.md (#1246).
-    cli::cli_warn(c(
-      "!" = "{tkr}: {n_null} null adjusted close{?s} in the reply.",
-      "i" = "Parsed as the old target did (dates after the first null are shifted); see docs/DATA_SOURCES.md."
+    # eur_parse_yahoo_chart() drops a null close TOGETHER with its date, so every
+    # later date keeps its own price (#1291; the old parse shifted them).
+    cli::cli_inform(c(
+      "i" = "{tkr}: {n_null} null adjusted close{?s} in the reply, each dropped with its date."
     ))
   }
   px <- eur_parse_yahoo_chart(resp)
@@ -73,6 +77,9 @@ prices <- bind_rows(fetched) |>
   ungroup()
 prices <- eur_validate_etf_prices(as.data.frame(prices), EUR_ETF_TICKERS)
 arrow::write_parquet(prices, out_path)
+raw_files <- list.files(raw_dir, full.names = TRUE)
+shas <- vapply(raw_files, digest::digest, character(1), algo = "sha256", file = TRUE)
+cli::cli_inform(c("i" = "sha256 {basename(raw_files)}: {unname(shas)}"))
 cli::cli_inform(c(
   "v" = "Wrote {nrow(prices)} rows to {.file {out_path}}.",
   "i" = "{.val {EUR_ETF_TICKERS}}: first date {format(min(prices$date))}, last {format(max(prices$date))}."
