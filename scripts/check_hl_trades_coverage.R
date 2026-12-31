@@ -14,15 +14,27 @@
 #       connected; an unreadable one is INDETERMINATE.
 #       Slots count from the start of the window, clipped only by the recorded
 #       creation of the D1 database (plus 30 minutes for the cron to start), never by the
-#       first row found. A slot is due once now >= slot + 300 s + 360 s. A run killed for CPU
-#       time shows here as a missing connection (the kill itself is only visible on the
-#       Worker's Metrics page).
+#       first row found. A slot is due once now >= slot + 300 s + 900 s (the hold of 870 s plus
+#       30 s to flush; HL_TCOV_RUN_END_S, tied to HOLD_MS of worker.js by a test). A run killed
+#       for CPU time shows here as a run with no final row (see the rollback rule below).
 #   (a2) coverage: from the first due slot to the end of the last due one, the time in no
 #       connection (the union of the runs' connections, the run before the window included)
 #       is at most 1% of the span. Every gap over 30 s is listed with its from and to. Rows
 #       of D1 give each connection's opened and closed times; a published row gives only
 #       connected_at and connected_s, taken as one interval (the seconds are a sum, not a
 #       span, so a run with a reconnect storm of brief connections may be overstated).
+#       A run with chunks but no final row (died, or killed) covers from its first connection
+#       for the connected_s of its LAST chunk (not up to the flush time). Each uncovered second
+#       is classed R1a (no invocation was alive then: a lost, late or dead run) or R1b (an
+#       invocation was alive, from its first connection, or its start if it never connected, to
+#       its last flush, but no socket of it was open: an outage). Both are listed per UTC day. A day FAILs when it has uncovered time AND the
+#       candles show trades lost in the 15-minute bars that hold that time (the 0.5% rule of (b)
+#       stays the acceptance). The 1% share limit below stays as well.
+#   (a3) CPU rollback rule: invocations (by the header's `invocation`, so a died invocation whose
+#       slot was re-delivered and finished still counts one) that never wrote a final row, per UTC
+#       day. More than 2% of a day's invocations (a day with at least 200) on 2 consecutive days
+#       FAILs, saying to revert HOLD_MS to 330000. An invocation killed before its first flush
+#       leaves no row and is not seen here: the Worker's Metrics page shows those.
 #   (b) per pair: trades and summed size collected, against the official 15-minute candles
 #       (`n` and `v` of candleSnapshot, fetched now), lose at most 0.5%. Only closed bars
 #       lying wholly inside the collected span (first connection to newest flush) are judged.
@@ -68,8 +80,12 @@ HL_TCOV_HOURS <- 24L
 HL_TCOV_MAX_HOURS <- 336L
 HL_TCOV_SLOT_S <- 300
 HL_TCOV_BAR_S <- 900
-HL_TCOV_RUN_END_S <- 360          # a slot is due once now >= slot + HL_TCOV_SLOT_S + this: any run of it
-                                  # starts before slot + 300 and holds 330 s, plus 30 s to flush
+HL_TCOV_RUN_END_S <- 900          # a slot is due once now >= slot + HL_TCOV_SLOT_S + this: any run of it
+                                  # starts before slot + 300 and holds HOLD_MS (870 s, worker.js), plus 30 s
+                                  # to flush. A test keeps it equal to HOLD_MS / 1000 + 30.
+HL_TCOV_ROLLBACK_SHARE <- 0.02    # (a3): more than this share of a day's invocations with no final row ...
+HL_TCOV_ROLLBACK_MIN_RUNS <- 200L # ... on a day with at least this many invocations (a part day is not judged) ...
+HL_TCOV_ROLLBACK_DAYS <- 2L       # ... on this many consecutive days is the CPU-limit sign
 HL_TCOV_START_GRACE_S <- 1800     # after the database is created: cron propagation, first run
 HL_TCOV_MIN_HELD_S <- 300
 HL_TCOV_MAX_START_S <- 60         # a run counts for its slot only if it first connected this soon after run_time
@@ -193,7 +209,8 @@ hl_tcov_add_published <- function(res, rows, client, since, now_s, work_dir = te
   res$chunks <- rbind(res$chunks, data.frame(
     run_time = .book_ledger_times(good), invocation = good$invocation, chunk = good$chunk,
     flushed_at = as.numeric(good$flushed_at), dropped = good$dropped, final = good$final,
-    connected_s = good$connected_s, connected_at = as.numeric(good$connected_at), stringsAsFactors = FALSE
+    connected_s = good$connected_s, connected_at = as.numeric(good$connected_at), started_at = NA_real_,
+    stringsAsFactors = FALSE
   ))
   res$chunks <- res$chunks[order(res$chunks$run_time, res$chunks$invocation, res$chunks$chunk), , drop = FALSE]
   # A published row has one interval: connected_at for connected_s (final rows only; the seconds
@@ -261,6 +278,81 @@ hl_tcov_add_published <- function(res, rows, client, since, now_s, work_dir = te
     gt <- c(gt, to)
   }
   data.frame(from = gf, to = gt, seconds = gt - gf)
+}
+
+# One row per invocation (slot and invocation id) from the chunk rows: whether it wrote a final row,
+# when it was alive (from its first connection, or from its start if it never connected, to its last
+# flush: the seconds it takes to connect are not "alive", so a neighbour's start-up is not an outage) and, for one
+# with no final row, the interval its last chunk says it was connected: from its first connection for
+# the connected_s of that chunk. `conns` is the parsed connections (opened as epoch seconds).
+.tcov_invocations <- function(chunks, conns) {
+  key <- paste(chunks$run_time, chunks$invocation)
+  idx <- split(seq_len(nrow(chunks)), key)
+  first_open <- numeric()
+  if (!is.null(conns) && nrow(conns) > 0L) {
+    ok <- !is.na(conns$opened)
+    first_open <- tapply(conns$opened[ok], paste(conns$slot[ok], conns$invocation[ok]), min)
+  }
+  one <- function(k) {
+    ch <- chunks[idx[[k]], , drop = FALSE]
+    ch <- ch[order(ch$flushed_at, ch$chunk), , drop = FALSE]
+    last <- ch[nrow(ch), , drop = FALSE]
+    opened <- if (k %in% names(first_open)) as.numeric(first_open[[k]]) else NA_real_
+    given <- ch$started_at[!is.na(ch$started_at)]
+    alive_from <- if (!is.na(opened)) opened else if (length(given) > 0L) min(given) else min(ch$flushed_at)
+    final <- any(ch$final)
+    data.frame(
+      run_time = ch$run_time[1], invocation = ch$invocation[1], final = final,
+      alive_from = alive_from, alive_to = last$flushed_at,
+      open_from = if (final) NA_real_ else opened,
+      open_to = if (final) NA_real_ else opened + last$connected_s,
+      stringsAsFactors = FALSE
+    )
+  }
+  if (length(idx) == 0L) {
+    return(data.frame(
+      run_time = character(), invocation = character(), final = logical(), alive_from = numeric(),
+      alive_to = numeric(), open_from = numeric(), open_to = numeric(), stringsAsFactors = FALSE
+    ))
+  }
+  do.call(rbind, lapply(names(idx), one))
+}
+
+# The uncovered stretches `gaps` (from, to, seconds), cut at UTC midnight so each belongs to one day.
+.tcov_split_days <- function(gaps) {
+  out <- list()
+  for (i in seq_len(nrow(gaps))) {
+    from <- gaps$from[i]
+    to <- gaps$to[i]
+    while (from < to) {
+      cut <- (floor(from / 86400) + 1) * 86400
+      end <- min(to, cut)
+      out[[length(out) + 1L]] <- data.frame(from = from, to = end, seconds = end - from, day = .tcov_iso_day(from))
+      from <- end
+    }
+  }
+  if (length(out) == 0L) return(data.frame(from = numeric(), to = numeric(), seconds = numeric(), day = character()))
+  do.call(rbind, out)
+}
+
+# `days`: data.frame(day, invocations, unfinished). The CPU rollback rule (a3): TRUE when more than
+# `share` of the invocations of a day with at least `min_runs` of them have no final row, on `run`
+# consecutive calendar days. Returns list(days (with share, judged, over), rollback, over_days).
+hl_tcov_rollback <- function(days, share = HL_TCOV_ROLLBACK_SHARE, min_runs = HL_TCOV_ROLLBACK_MIN_RUNS,
+                             run = HL_TCOV_ROLLBACK_DAYS) {
+  days <- days[order(days$day), , drop = FALSE]
+  days$share <- if (nrow(days) > 0L) days$unfinished / days$invocations else numeric()
+  days$judged <- days$invocations >= min_runs
+  days$over <- days$judged & days$share > share
+  hit <- rep(FALSE, nrow(days))
+  if (nrow(days) >= run) {
+    d <- as.Date(days$day)
+    for (i in seq_len(nrow(days) - run + 1L)) {
+      at <- i:(i + run - 1L)
+      if (all(days$over[at]) && all(diff(as.numeric(d[at])) == 1)) hit[at] <- TRUE
+    }
+  }
+  list(days = days, rollback = any(hit), over_days = days$day[hit])
 }
 
 # `client` is list(d1_created() -> epoch seconds the database was created,
@@ -345,6 +437,11 @@ hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS, max_g
   gaps <- NULL
   span_s <- NA_real_
   uncovered_s <- NA_real_
+  n_inv <- 0L
+  n_unfinished <- 0L
+  invocation_days <- NULL
+  pieces <- NULL
+  alive <- NULL
   if (length(slots) > 0L && !is.null(conns)) {
     span_from <- first_slot
     span_to <- last_slot + HL_TCOV_SLOT_S
@@ -353,7 +450,10 @@ hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS, max_g
     use <- !is.na(conns$opened) & !is.na(conns$closed) &
       paste(sprintf("%.0f", hl_trades_time(conns$slot)), conns$invocation) %in% fin_key
     ivs <- conns[use, , drop = FALSE]
-    gaps <- .tcov_uncovered(span_from, span_to, ivs$opened, ivs$closed)
+    # a run with chunks but no final row covers from its first connection for the connected_s of its last chunk
+    inv <- .tcov_invocations(res$chunks, conns)
+    dead <- inv[!inv$final & !is.na(inv$open_from) & !is.na(inv$open_to) & inv$open_to > inv$open_from, , drop = FALSE]
+    gaps <- .tcov_uncovered(span_from, span_to, c(ivs$opened, dead$open_from), c(ivs$closed, dead$open_to))
     uncovered_s <- sum(gaps$seconds)
     if (uncovered_s / span_s > max_gap_share) {
       worst <- gaps[which.max(gaps$seconds), ]
@@ -363,13 +463,45 @@ hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS, max_g
         .tcov_iso(worst$from), .tcov_iso(worst$to), worst$seconds
       ))
     }
+    all_gaps <- gaps
     gaps <- gaps[gaps$seconds > HL_TCOV_GAP_REPORT_S, , drop = FALSE]
+
+    # (a3) invocations with no final row, per day, over the slots that are due
+    inv_slot <- floor(hl_trades_time(inv$run_time) / HL_TCOV_SLOT_S) * HL_TCOV_SLOT_S
+    due <- inv_slot >= first_slot & inv_slot <= last_slot
+    n_inv <- sum(due)
+    n_unfinished <- sum(due & !inv$final)
+    if (n_inv > 0L) {
+      day_of <- .tcov_iso_day(inv_slot[due])
+      invocation_days <- data.frame(
+        day = sort(unique(day_of)),
+        invocations = as.integer(table(day_of)[sort(unique(day_of))]),
+        unfinished = as.integer(tapply(!inv$final[due], day_of, sum)[sort(unique(day_of))]),
+        stringsAsFactors = FALSE
+      )
+      roll <- hl_tcov_rollback(invocation_days)
+      invocation_days <- roll$days
+      if (roll$rollback) {
+        fail <- c(fail, sprintf(
+          "(a3) more than %.0f%% of the invocations of %s never wrote a final row (CPU-limit sign): revert HOLD_MS to 330000 in worker.js",
+          100 * HL_TCOV_ROLLBACK_SHARE, paste(roll$over_days, collapse = " and ")
+        ))
+      }
+    }
+    pieces <- .tcov_split_days(all_gaps)
+    # R1a: the part of a stretch in no invocation's life; R1b: the rest (an invocation lived, its socket did not)
+    alive <- inv[!is.na(inv$alive_from) & !is.na(inv$alive_to), , drop = FALSE]
+    pieces$r1a <- vapply(seq_len(nrow(pieces)), function(i) {
+      sum(.tcov_uncovered(pieces$from[i], pieces$to[i], alive$alive_from, alive$alive_to)$seconds)
+    }, numeric(1))
   }
 
   # (b) pairs against candles
   first_bar <- ceiling(cov_start / HL_TCOV_BAR_S) * HL_TCOV_BAR_S
   last_bar <- floor(cov_end / HL_TCOV_BAR_S) * HL_TCOV_BAR_S - HL_TCOV_BAR_S
   pairs <- NULL
+  bars <- numeric()
+  candle_store <- new.env()
   if (last_bar < first_bar) {
     undecided <- c(undecided, "no closed 15-minute bar lies inside the collected span")
   } else {
@@ -379,6 +511,7 @@ hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS, max_g
         hl_tcov_candles(client$candles(coin, first_bar * 1000, (last_bar + HL_TCOV_BAR_S) * 1000 - 1), coin),
         error = function(e) e
       )
+      assign(coin, candles, envir = candle_store)
       if (inherits(candles, "error")) {
         return(data.frame(
           coin = coin, candle_n = NA_real_, collected = NA_real_, lost_trades_pct = NA_real_,
@@ -397,6 +530,39 @@ hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS, max_g
     if (all(pairs$status == "NO TRADES")) undecided <- c(undecided, "(b) no pair traded in the judged bars")
   }
 
+  # (a2) per day: the uncovered seconds, their class, and the candle loss in the bars that hold them
+  coverage_days <- NULL
+  if (!is.null(pieces) && nrow(pieces) > 0L) {
+    coverage_days <- do.call(rbind, lapply(sort(unique(pieces$day)), function(d) {
+      pc <- pieces[pieces$day == d, , drop = FALSE]
+      lost <- character()
+      hit <- unique(unlist(lapply(seq_len(nrow(pc)), function(i) {
+        seq(floor(pc$from[i] / HL_TCOV_BAR_S) * HL_TCOV_BAR_S, floor((pc$to[i] - 1e-6) / HL_TCOV_BAR_S) * HL_TCOV_BAR_S, by = HL_TCOV_BAR_S)
+      })))
+      hit <- intersect(hit, bars)
+      if (length(hit) > 0L) {
+        for (coin in res$coins) {
+          candles <- get0(coin, envir = candle_store)
+          if (!is.data.frame(candles)) next
+          one <- hl_tcov_pair(coin, res$trades, candles, hit)
+          if (one$status %in% c("PASS", "FAIL") && (one$lost_trades_pct > 0 || one$lost_size_pct > 0)) {
+            lost <- c(lost, sprintf("%s %.3f%% of trades", coin, one$lost_trades_pct))
+          }
+        }
+      }
+      data.frame(
+        day = d, uncovered_s = sum(pc$seconds), r1a_s = sum(pc$r1a), r1b_s = sum(pc$seconds - pc$r1a),
+        lost = paste(lost, collapse = ", "), stringsAsFactors = FALSE
+      )
+    }))
+    for (i in which(nzchar(coverage_days$lost))) {
+      fail <- c(fail, sprintf(
+        "(a2) %s: %.0f s in no connection (R1a %.0f s, R1b %.0f s) and the candles show trades lost in the bars that hold them: %s",
+        coverage_days$day[i], coverage_days$uncovered_s[i], coverage_days$r1a_s[i], coverage_days$r1b_s[i], coverage_days$lost[i]
+      ))
+    }
+  }
+
   # (c) live pushes
   live <- sum(res$trades$live & res$trades$coin == HL_TCOV_GATE_COIN)
   if (live < HL_TCOV_MIN_LIVE) {
@@ -406,7 +572,8 @@ hl_tcov_check <- function(client, now = Sys.time(), hours = HL_TCOV_HOURS, max_g
   }
   done(pairs, list(
     slots = length(slots), slots_held = n_good, live = live, trades = nrow(res$trades),
-    gaps = gaps, span_s = span_s, uncovered_s = uncovered_s,
+    gaps = gaps, span_s = span_s, uncovered_s = uncovered_s, coverage_days = coverage_days,
+    invocations = n_inv, unfinished_invocations = n_unfinished, invocation_days = invocation_days,
     sum_interval = !is.null(conns) && any(conns$src == "hf", na.rm = TRUE),
     dropped = sum(res$chunks$dropped[!duplicated(res$chunks[c("run_time", "invocation")], fromLast = TRUE)]),
     from = .tcov_iso(cov_start), to = .tcov_iso(cov_end)
@@ -507,6 +674,22 @@ hl_tcov_client <- function(account, token) {
         .tcov_iso(res$info$gaps$from[i]), .tcov_iso(res$info$gaps$to[i]), res$info$gaps$seconds[i]
       ))
     }
+  }
+  if (!is.null(res$info$coverage_days)) {
+    with(res$info$coverage_days, for (i in seq_along(day)) {
+      message(sprintf(
+        "(a2) %s: %.0f s in no connection: R1a (no invocation alive) %.0f s, R1b (invocation alive, socket down) %.0f s",
+        day[i], uncovered_s[i], r1a_s[i], r1b_s[i]
+      ))
+    })
+  }
+  if (!is.null(res$info$invocation_days)) {
+    with(res$info$invocation_days, for (i in seq_along(day)) {
+      message(sprintf(
+        "(a3) %s: %d of %d invocations never wrote a final row (%.1f%%)%s",
+        day[i], unfinished[i], invocations[i], 100 * share[i], if (!judged[i]) ", part day, not judged" else ""
+      ))
+    })
   }
   if (isTRUE(res$info$sum_interval)) {
     message("(a2) note: a published row gives connected_s as a sum, not a span; brief reconnects may overstate the cover")

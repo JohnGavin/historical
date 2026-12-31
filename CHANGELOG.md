@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-31 (stablecoin trade collector: 870 s hold, gate counts dead runs and classes each hole; Refs [#1167](https://github.com/JohnGavin/historical/issues/1167))
+
+### Completed
+- **Longer hold, cron unchanged ([#1167](https://github.com/JohnGavin/historical/issues/1167), PR A of two).** `HOLD_MS` 330000 to 870000 in `cloudflare/hl-trades-collector/worker.js`; the cron stays `*/5`. Two or three sockets are open at once (three for 270 s of every 300 s). One lost, late or dead run leaves no hole; two leave 30 s; three leave 330 s. The 14-day acceptance of 2026-12-17 to 12-31 failed on one 271 s hole with the old hold. `MAX_WRITES` 12 to 19 (14 periodic writes plus the 5 kept for the end), so a run makes at most 20 connects + 19 writes = 39 of the 50 subrequests.
+- **Run-length constants derived from the hold.** `HL_TCOV_RUN_END_S` and `TRADES_RUN_END_S` 360 to 900 (hold + 30 s), `HL_TDRAIN_SETTLE_S` 900 to 1200; `test-hl-trades-coverage.R` ties them to `HOLD_MS`. README and `docs/DATA_SOURCES.md` state 870 s; README sha256 updated.
+- **Gate.** A run with chunks but no final row covers from its first connection for the `connected_s` of its last chunk. Each uncovered second is classed R1a (no invocation alive) or R1b (an invocation alive, its socket down), listed per UTC day; a day fails when it has uncovered time and the candles show trades lost in the bars that hold it. New (a3) rule: invocations (by header `invocation`) with no final row; more than 2% of a day's on 2 consecutive days fails and says to revert `HOLD_MS` to 330000. The parser keeps the header's `started_at`.
+- **Tests.** Node: coverage model (cadence from `wrangler.toml`, hold from `worker.js`; k = 1 no hole, k = 2 a 30 s hole, the old hold a 270 s hole after one lost run), write budget tied to the hold, wall limit. R: unfinished-run cover, R1a and R1b classes, died invocation plus re-delivery counts one, rollback rule.
+
+### Known Limitations
+- PR B (cron change, trigger replacement) is not in this change. Left for [#1167](https://github.com/JohnGavin/historical/issues/1167): PR B after 3 days of observation, then the 14-day acceptance.
+- Merging deploys a live collector (Class C). Whether one socket holds 870 s, and whether 3 overlapping invocations stay inside the CPU limit, is only known after the deploy.
+
 ## 2026-12-31 (checks that pass while broken: pinned actions, row counts, EXSA.DE join loss; Fixes [#1285](https://github.com/JohnGavin/historical/issues/1285), Refs [#1288](https://github.com/JohnGavin/historical/issues/1288), Refs [#578](https://github.com/JohnGavin/historical/issues/578))
 
 ### Completed
