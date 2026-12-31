@@ -3,10 +3,12 @@ testthat::local_edition(3)
 # .github/workflows/dashboard-freshness.yml, job `dataset-cadence` (#863): the schedule that
 # runs scripts/check_dataset_cadence.R. The job cannot be run here; these are the facts a
 # wrong edit would break, read from the file itself. The older job in the same file
-# (`dashboard-freshness`) is covered only for its exit status (#1283): its "Check 1" step pipes
-# the check into `tee`, and without `shell: bash` + `set -o pipefail` tee's exit 0 hid the
-# check's own failure. Its unpinned action refs stay a separate follow-up. A repo-wide scan
-# below applies the same rule to every workflow step that pipes into `tee`.
+# (`dashboard-freshness`) is covered for two things. Its "Check 1" step pipes the check into
+# `tee`, and without `shell: bash` + `set -o pipefail` tee's exit 0 hid the check's own
+# failure (#1283). Its schedule-failure step comments on the one open issue with the exact
+# title, or opens it, rather than filing a new issue every failing week. Its unpinned action
+# refs stay a separate follow-up (#1285). A repo-wide scan below applies the same `tee` rule
+# to every workflow step that pipes into `tee`.
 
 .wf_path <- function() here::here(".github", "workflows", "dashboard-freshness.yml")
 .wf <- function() yaml::read_yaml(.wf_path())
