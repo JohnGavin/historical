@@ -44,10 +44,41 @@ test_that("a reply with no adjusted close falls back to the regular close, one w
   expect_null(eur_parse_yahoo_chart(list()))
 })
 
-test_that("mismatched lengths are cut to the shorter, missing closes are dropped", {
-  out <- eur_parse_yahoo_chart(chart(ts0, c(1, NA, 3)))
-  expect_equal(out$close, c(1, 3))
-  expect_identical(out$date, as.Date("2020-01-01") + c(0L, 2L))
+test_that("a reply of unequal lengths aborts instead of being cut to the shorter (#1291)", {
+  expect_error(eur_parse_yahoo_chart(chart(ts0, c(1, 2, 3))),
+               class = "eur_etf_length_mismatch")
+  expect_snapshot(error = TRUE, eur_parse_yahoo_chart(chart(ts0, c(1, 2, 3))))
+})
+
+# A reply as Yahoo sends it: real JSON nulls, parsed the way fetch_eur_etf.R parses it.
+json_reply <- function(ts, adj, close = adj) {
+  txt <- sprintf(
+    '{"chart":{"result":[{"timestamp":[%s],"indicators":{"adjclose":[{"adjclose":[%s]}],"quote":[{"close":[%s]}]}}]}}',
+    paste(ts, collapse = ","), paste(adj, collapse = ","), paste(close, collapse = ",")
+  )
+  jsonlite::fromJSON(txt, simplifyVector = FALSE)
+}
+
+test_that("a null close is dropped WITH its date; later dates keep their own close (#1291)", {
+  r <- json_reply(ts0, c(10, "null", 12, 13))
+  # the fixture holds a real NULL, not an NA
+  expect_null(r$chart$result[[1]]$indicators$adjclose[[1]]$adjclose[[2]])
+  out <- eur_parse_yahoo_chart(r)
+  expect_identical(out$date, as.Date("2020-01-01") + c(0L, 2L, 3L))
+  expect_equal(out$close, c(10, 12, 13))
+})
+
+test_that("a null in the fallback regular close is also dropped with its date (#1291)", {
+  r <- json_reply(ts0, rep("null", 4L), close = c(5, "null", 7, 8))
+  out <- eur_parse_yahoo_chart(r)
+  expect_identical(out$date, as.Date("2020-01-01") + c(0L, 2L, 3L))
+  expect_equal(out$close, c(5, 7, 8))
+})
+
+test_that("a null in the last position does not shorten or shift the table (#1291)", {
+  out <- eur_parse_yahoo_chart(json_reply(ts0, c(10, 11, 12, "null")))
+  expect_identical(out$date, as.Date("2020-01-01") + 0:2)
+  expect_equal(out$close, c(10, 11, 12))
 })
 
 # ---- the table check ----

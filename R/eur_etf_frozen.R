@@ -15,33 +15,49 @@ EUR_ETF_COLS <- c("date", "ticker", "adj_close")
 # The five funds (one home; eur_params$eu_tickers reads it).
 EUR_ETF_TICKERS <- c("EXSA.DE", "FEZ", "VGK", "EWG", "EWQ")
 
+#' A JSON list as a numeric vector, each JSON null kept as `NA`
+#'
+#' `unlist()` drops a `NULL`, which shifts every later value one place up. Each
+#' null is turned into `NA` first so a position keeps its own timestamp (#1291).
+#' @param x A list from `jsonlite::fromJSON(simplifyVector = FALSE)`, or `NULL`.
+#' @noRd
+eur_json_numeric <- function(x) {
+  if (length(x) == 0L) return(numeric(0))
+  as.numeric(unlist(lapply(x, function(v) if (is.null(v)) NA_real_ else v)))
+}
+
 #' Parse one Yahoo chart reply into dates and adjusted closes
 #'
 #' @param resp The reply parsed with `jsonlite::fromJSON(simplifyVector = FALSE)`.
 #' @return A tibble (`date`, `close`) without missing closes, or `NULL` when the
-#'   reply has no result or no usable price. Falls back to the unadjusted close
-#'   when the reply has no adjusted close at all (as the old target did).
+#'   reply has no result or no usable price. A null close is dropped together
+#'   with its own date. Falls back to the unadjusted close when the reply has no
+#'   adjusted close at all (as the old target did). Aborts (class
+#'   `eur_etf_length_mismatch`) when the timestamps and the closes differ in
+#'   length: the dates would not match the prices.
 #' @noRd
 eur_parse_yahoo_chart <- function(resp) {
   result <- tryCatch(resp$chart$result[[1]], error = function(e) NULL)
   if (is.null(result)) return(NULL)
-  ts_data <- unlist(result$timestamp)
-  adj <- result$indicators$adjclose[[1]]$adjclose
-  adj_close <- as.numeric(unlist(adj))
+  ts_data <- eur_json_numeric(result$timestamp)
+  adj_close <- eur_json_numeric(result$indicators$adjclose[[1]]$adjclose)
   if (length(adj_close) == 0L || all(is.na(adj_close))) {
     # Fall back to the regular close, as the old target did.
-    adj_close <- as.numeric(unlist(result$indicators$quote[[1]]$close))
+    adj_close <- eur_json_numeric(result$indicators$quote[[1]]$close)
     if (length(adj_close) == 0L) return(NULL)
   }
-  if (is.null(ts_data)) return(NULL)
-  # Yahoo may return mismatched lengths: truncate to the shorter (the old
-  # behaviour; data-raw/fetch_eur_etf.R refuses a reply where they differ).
-  n <- min(length(ts_data), length(adj_close))
+  if (length(ts_data) == 0L) return(NULL)
+  if (length(ts_data) != length(adj_close)) {
+    cli::cli_abort(c(
+      "x" = "The reply has {length(ts_data)} timestamp{?s} but {length(adj_close)} close{?s}.",
+      "i" = "The dates would not match the prices; nothing is parsed."
+    ), class = "eur_etf_length_mismatch")
+  }
   tibble::tibble(
-    date  = as.Date(as.POSIXct(ts_data[seq_len(n)], origin = "1970-01-01", tz = "UTC")),
-    close = as.numeric(adj_close[seq_len(n)])
+    date  = as.Date(as.POSIXct(ts_data, origin = "1970-01-01", tz = "UTC")),
+    close = adj_close
   ) |>
-    dplyr::filter(!is.na(close))
+    dplyr::filter(!is.na(close), !is.na(date))
 }
 
 #' Check the frozen price table; abort on anything unexpected

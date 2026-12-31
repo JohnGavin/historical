@@ -1,3 +1,12 @@
+# a reply of unequal lengths aborts instead of being cut to the shorter (#1291)
+
+    Code
+      eur_parse_yahoo_chart(chart(ts0, c(1, 2, 3)))
+    Condition
+      Error in `eur_parse_yahoo_chart()`:
+      x The reply has 4 timestamps but 3 closes.
+      i The dates would not match the prices; nothing is parsed.
+
 # a missing fund aborts (it is never dropped silently)
 
     Code
