@@ -1,8 +1,10 @@
 // Hyperliquid stablecoin trade collector, "Worker 1" of #1167 (Cloudflare Worker, cron trigger).
 //
 // Every 5 minutes (the cron trigger in wrangler.toml): open ONE websocket to Hyperliquid,
-// subscribe to the `trades` of the pairs in COINS, ping every 30 s, hold 330 s (30 s overlap
-// with the next run), close. A dropped or silent socket is reconnected (the new subscription
+// subscribe to the `trades` of the pairs in COINS, ping every 30 s, hold 870 s (HOLD_MS, inside the
+// 15-minute wall limit of a cron invocation), close. Runs start every 300 s, so 2 or 3 sockets are
+// open at once (3 for 270 s of every 300 s): one lost, late or dead run leaves no hole, two lost
+// leave one of 30 s. A dropped or silent socket is reconnected (the new subscription
 // snapshot reaches 30 trades back). Every data message is stored as the RAW TEXT the server
 // sent: nothing is parsed here beyond framing, the R code does that (scripts/parse_hl_trades.R).
 // Trades cannot be fetched again later, so a failed connection or write is recorded, never
@@ -10,7 +12,7 @@
 //
 // Request budget (free plan: 50 subrequests per invocation; an outbound websocket connect and
 // every D1 query count one each; messages on an open socket count nothing). Worst case:
-//   MAX_CONNECTS connect attempts (20) + MAX_WRITES D1 writes (12) = 32 subrequests.
+//   MAX_CONNECTS connect attempts (20) + MAX_WRITES D1 writes (19) = 39 subrequests.
 // The tests count the real calls on the worst path. Each stored row records `subrequests`,
 // the number made by its run up to and including that write.
 //
@@ -37,7 +39,7 @@ const WS_URL = "https://api.hyperliquid.xyz/ws";
 // that CASH is a stablecoin, and it had no trades then. Every row header records the pairs; the
 // parser and the checks read them from there.
 const COINS = ["@150", "@152", "@153", "@166", "@178", "@180", "@230", "@244", "@259", "@302"];
-const HOLD_MS = 330000;
+const HOLD_MS = 870000;
 const FLUSH_MS = 60000;
 const PING_MS = 30000;
 const IDLE_MS = 75000; // no message at all (not even a pong) for this long: the socket is dead
@@ -47,7 +49,9 @@ const STABLE_MS = 60000; // a connection that lived this long resets the reconne
 // reconnect after a stable connection is immediate.
 const RECONNECT_DELAYS_MS = [0, 1000, 5000, 15000, 30000];
 const MAX_CONNECTS = 20; // with the back-off below, instant refusals are retried to the run's end
-const MAX_WRITES = 12;
+// 14 periodic writes (one per FLUSH_MS in the 870 s hold: floor(870 / 60)) + FINAL_WRITES = 19. A test ties
+// the three constants to HOLD_MS and FLUSH_MS.
+const MAX_WRITES = 19;
 const FINAL_WRITES = 5; // writes kept back for the end: the last chunk, its retries, one split
 const FINAL_RETRY_DELAYS_MS = [1000, 5000, 15000]; // pauses between tries of the last chunk
 const CHUNK_BLOCK = 1000; // chunk numbers of a second invocation of one slot start here

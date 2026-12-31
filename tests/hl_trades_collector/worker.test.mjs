@@ -203,13 +203,13 @@ test("a run that cannot connect still writes a row saying so", async () => {
   }
 });
 
-test("worst case stays inside the budget: 20 connects and 12 writes", async () => {
+test("worst case stays inside the budget: 20 connects and 19 writes", async () => {
   const { s, env } = harness({ script: (ws, n) => { ws.emit("message", { data: trade("@166", n + 1) }); ws.emit("close", { code: 1006 }); } });
   await worker.scheduled(event, { ...env, HOLD_MS: 400, STABLE_MS: 10000, RECONNECT_DELAYS_MS: [0, 2], FLUSH_MS: 1, FLUSH_BYTES: 1 }, {});
   assert.equal(s.connects, 20, "MAX_CONNECTS reached");
-  assert.ok(s.attempts <= 12, `writes: ${s.attempts}`);
+  assert.ok(s.attempts <= 19, `writes: ${s.attempts}`);
   assert.equal(s.subrequests, s.connects + s.attempts);
-  assert.ok(s.subrequests <= 32 && s.subrequests <= LIMIT, `subrequests: ${s.subrequests}`);
+  assert.ok(s.subrequests <= 39 && s.subrequests <= LIMIT, `subrequests: ${s.subrequests}`);
   assert.equal(allTexts(s).length, 20, "nothing lost when the periodic writes run out");
   assert.equal(unframe(s.rows.at(-1).body).header.subrequests, s.subrequests);
 });
@@ -252,9 +252,102 @@ test("pending bytes past FLUSH_BYTES are written before the next tick", async ()
   assert.equal(unframe(s.rows[0].body).header.final, false);
 });
 
-test("the real timings: hold 330 s, flush 60 s, ping 30 s", () => {
-  for (const [name, value] of [["HOLD_MS", 330000], ["FLUSH_MS", 60000], ["PING_MS", 30000], ["MAX_CONNECTS", 20], ["MAX_WRITES", 12]]) {
+test("the real timings: hold 870 s, flush 60 s, ping 30 s", () => {
+  for (const [name, value] of [["HOLD_MS", 870000], ["FLUSH_MS", 60000], ["PING_MS", 30000], ["MAX_CONNECTS", 20], ["MAX_WRITES", 19]]) {
     assert.match(source, new RegExp(`^const ${name} = ${value};`, "m"));
+  }
+});
+
+// The constants as the shipped file states them (their one home), read as text.
+const constant = (name) => Number(source.match(new RegExp(`^const ${name} = (\\d+);`, "m"))[1]);
+
+test("the write budget covers every periodic flush of a full hold, and the whole run stays under 50 subrequests", () => {
+  const ticks = Math.floor(constant("HOLD_MS") / constant("FLUSH_MS")); // 14 flushes in 870 s
+  const periodic = constant("MAX_WRITES") - constant("FINAL_WRITES");
+  assert.ok(periodic >= ticks, `periodic writes ${periodic} < ${ticks} flush ticks of a full hold`);
+  assert.ok(constant("FINAL_WRITES") >= 5, "the final reserve (last chunk, its 3 retries, one split) is kept");
+  assert.ok(constant("MAX_CONNECTS") + constant("MAX_WRITES") <= LIMIT, "connects plus writes inside the free plan's 50");
+});
+
+test("a full-length run (scaled 1:1000) writes every periodic chunk and the final one", async () => {
+  // 870 ms hold, 60 ms flush, a message every 15 ms: 14 flush ticks, the same ratio as the real run
+  const { s, env } = harness({
+    script: (ws) => {
+      let i = 0;
+      const t = setInterval(() => ws.emit("message", { data: trade("@166", ++i) }), 15);
+      setTimeout(() => clearInterval(t), 900);
+    },
+  });
+  await worker.scheduled(event, { ...env, HOLD_MS: 870, FLUSH_MS: 60, PING_MS: 30, IDLE_MS: 1000 }, {});
+  const headers = s.rows.map((r) => unframe(r.body).header);
+  const periodic = headers.filter((h) => !h.final).length;
+  assert.ok(periodic >= 13, `periodic chunks written: ${periodic} (14 ticks; one tick of timer slack allowed)`);
+  assert.equal(headers.at(-1).final, true);
+  assert.ok(s.subrequests <= LIMIT, `subrequests: ${s.subrequests}`);
+});
+
+// The coverage model (#1167): cron starts every `cadence` seconds, each held `hold` seconds.
+// Dropping k consecutive starts (lost, late or dead invocations), what is the longest stretch with no
+// connection open? Steady state: a start at every multiple of `cadence`; the window is the middle one.
+function longestHole(cadence, hold, k, position) {
+  const starts = [];
+  for (let i = -20; i <= 20; i += 1) starts.push(i * cadence);
+  const dropped = new Set();
+  for (let j = 0; j < k; j += 1) dropped.add((position + j) * cadence);
+  const ivs = starts.filter((t) => !dropped.has(t)).map((t) => [t, t + hold]).sort((a, b) => a[0] - b[0]);
+  let longest = 0;
+  let reach = ivs[0][1];
+  for (const [from, to] of ivs.slice(1)) {
+    if (from > reach) longest = Math.max(longest, from - reach);
+    reach = Math.max(reach, to);
+  }
+  return longest;
+}
+const worstHole = (cadence, hold, k) => Math.max(...[-3, -2, -1, 0, 1, 2, 3].map((p) => longestHole(cadence, hold, k, p)));
+const wranglerCron = readFileSync(join(dir, "wrangler.toml"), "utf8").match(/^crons = \["([^"]+)"\]/m)[1];
+
+test("coverage model, shipped cadence and hold: 1 lost start leaves no hole, 2 leave 30 s, 3 leave 330 s", () => {
+  assert.equal(wranglerCron, "*/5 * * * *", "PR A keeps the 5-minute cron");
+  const cadence = 300;
+  const hold = constant("HOLD_MS") / 1000;
+  assert.equal(worstHole(cadence, hold, 0), 0, "no loss, no hole");
+  assert.equal(worstHole(cadence, hold, 1), 0, "k = 1: no hole");
+  assert.equal(worstHole(cadence, hold, 2), (2 + 1) * cadence - hold, "k = 2: a 30 s hole (the check can go red)");
+  assert.equal(worstHole(cadence, hold, 2), 30);
+  assert.equal(worstHole(cadence, hold, 3), 330);
+});
+
+test("coverage model: the old 330 s hold leaves a 270 s hole after ONE lost start (the 2026-12-29 gap)", () => {
+  assert.equal(worstHole(300, 330, 1), 270);
+});
+
+test("coverage model: 3 connections are open for 270 s of every 300 s, 2 for 30 s", () => {
+  const hold = constant("HOLD_MS") / 1000;
+  const counts = [];
+  for (let t = 0; t < 300; t += 1) {
+    let open = 0;
+    for (let i = -10; i <= 0; i += 1) if (i * 300 <= t && t < i * 300 + hold) open += 1;
+    counts.push(open);
+  }
+  assert.equal(counts.filter((n) => n === 3).length, 270);
+  assert.equal(counts.filter((n) => n === 2).length, 30);
+  assert.equal(Math.max(...counts), 3, "at most 3 of Hyperliquid's 10 connections per IP");
+});
+
+test("the 870 s hold sits inside the 15-minute wall limit of a cron invocation, with the final writes", () => {
+  const wall = 15 * 60;
+  const hold = constant("HOLD_MS") / 1000;
+  const retries = [1000, 5000, 15000].reduce((a, b) => a + b, 0) / 1000;
+  assert.ok(hold + retries + 9 <= wall, `hold ${hold} s + final retries ${retries} s must leave margin under ${wall} s`);
+});
+
+test("the README and docs/DATA_SOURCES.md state the hold the Worker has, not an old one", () => {
+  const hold = constant("HOLD_MS") / 1000;
+  const readme = readFileSync(join(dir, "README.md"), "utf8");
+  const sources = readFileSync(join(root, "docs", "DATA_SOURCES.md"), "utf8");
+  for (const [name, text] of [["README.md", readme], ["docs/DATA_SOURCES.md", sources]]) {
+    assert.ok(text.includes(`${hold} s`), `${name} must say the hold is ${hold} s`);
+    assert.ok(!/330 s/.test(text.split("\n").filter((l) => /websocket|hold/i.test(l)).join("\n")), `${name} still mentions a 330 s hold`);
   }
 });
 

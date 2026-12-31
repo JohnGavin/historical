@@ -2,9 +2,15 @@
 
 A Cloudflare Worker (a small program that Cloudflare runs for you) with a cron trigger.
 Every 5 minutes it opens one websocket (a connection the server pushes messages down) to
-Hyperliquid, subscribes to the trades of ten spot pairs, holds it for 330 s
-and stores every message, unparsed, in Cloudflare D1 (Cloudflare's free SQLite database),
-one row per 60 s. Trades cannot be fetched again later. Nothing runs on the laptop.
+Hyperliquid, subscribes to the trades of ten spot pairs, holds it for 870 s (inside the
+15-minute limit of a cron run), so 2 or 3 sockets are open at once, and stores every
+message, unparsed, in Cloudflare D1 (Cloudflare's free SQLite database), one row per 60 s.
+Trades cannot be fetched again later. Nothing runs on the laptop.
+
+Why 870 s (#1167, 14-day acceptance of 2026-12-31 failed on one 271 s hole): at a 300 s cadence a
+the old 5.5-minute hold left about a 270 s hole after ONE run that does not start, starts late or dies. With
+870 s one lost run leaves no hole (the neighbours overlap it), two lost leave 30 s (3 x 300 - 870),
+three leave 330 s. This is "PR A"; the cron stays `*/5`. A later PR may shorten the cadence.
 
 Nine of the ten are USD stablecoin pairs. The tenth, `@259` (CASH/USDC), was added at the
 owner's request: no evidence was found that CASH is a stablecoin, and on 2026-12-14 it had no
@@ -29,9 +35,9 @@ md5 of the row as it is now, and every trade in it is on Hugging Face with the s
 Anything that cannot be checked keeps the row. D1 therefore holds about 2 days (about 45 MB at
 the estimated 21 MB a day; free limit 500 MB, health alert at 300 MB).
 
-**Not yet proven.** Whether a free-plan cron run can hold an outbound websocket for 330 s
-inside the 10 ms CPU limit, and whether Hyperliquid accepts it from Cloudflare, is only known
-once deployed. The gate below decides.
+**Not yet proven.** Whether a free-plan cron run can hold an outbound websocket for 870 s
+inside the 10 ms CPU limit, with 2 or 3 sockets from the same Worker open at once, is only known
+once deployed. The gate below decides, and the rollback rule below says when to go back.
 
 There are no owner steps in the dashboard. The push-to-main job of
 `.github/workflows/cloudflare-workers.yml` runs `scripts/cf_worker_create.sh` (creates the
@@ -65,9 +71,11 @@ connections with their open and close times and close codes, `dropped`, `write_e
 ## Request budget (free plan: 50 subrequests per invocation)
 
 A websocket connect is one subrequest, as is each D1 write; messages on an open socket are
-not. Worst case 20 connects (`MAX_CONNECTS`) + 12 writes (`MAX_WRITES`) = 32. A quiet run is
-1 connect + 6 writes = 7. Rows: at most 12 a run, normally 6 (1,728 a day, deletions later the
-same again, against 100,000 row writes a day shared with the order-book collector).
+not. Worst case 20 connects (`MAX_CONNECTS`) + 19 writes (`MAX_WRITES`: 14 periodic, one per 60 s
+of the 870 s hold, plus 5 kept back for the end) = 39. A quiet run is 1 connect + 15 writes = 16.
+Rows: at most 19 a run, normally 15 (4,320 a day, deletions later the same again, against 100,000
+row writes a day shared with the order-book collector). Bytes do not grow with the hold: they scale
+with connection starts (98.9% are the 30-trade snapshots), and the cron is unchanged.
 
 ## Checks
 
@@ -88,9 +96,18 @@ same again, against 100,000 row writes a day shared with the order-book collecto
   a scheduled run before anything is deployed says NOT CHECKED. Pass needs all of: at least 99%
   of 5-minute slots connected 300 s or longer with nothing dropped; per pair, trades and size collected are
   within 0.5% of the official 15-minute candles; at least 100 `@166` trades arrived as live
-  pushes. PASS 0, FAIL 1, could not decide 3. A CPU-limit error is not visible to the script:
-  a killed run shows as a slot without a final row; read the Worker's Metrics page to
-  tell it apart.
+  pushes. PASS 0, FAIL 1, could not decide 3. A run that wrote chunks but no final row (died, or
+  killed by the CPU limit) counts as cover from its first connection for the seconds its last chunk
+  says it was connected. Each second in no connection is classed R1a (no invocation was alive:
+  lost, late or dead) or R1b (an invocation was alive but its socket was down: an outage), listed
+  per day; a day FAILs when it has such a second AND the candles show trades lost in the 15-minute
+  bars that hold it.
+
+  **CPU rollback rule.** The gate counts invocations (by the header's `invocation`) that never wrote
+  a final row, per day. More than 2% of a day's invocations (a day with at least 200) on 2
+  consecutive days is a FAIL that says: revert `HOLD_MS` to `330000` (a one-line PR). A killed run
+  that wrote no chunk at all leaves no trace in D1, so also read the Worker's Metrics page after the
+  merge. A run of the gate over 72 hours (`--hours=72`) is what can see 2 days.
 
 ## Stopping it
 
@@ -100,7 +117,7 @@ sets the trigger again, so remove this folder in the same change to stop for goo
 
 ## Committed file hash
 
-sha256 of `worker.js`: `8f723e77e32c8b2aa68d2ebb7a01624acc0eedaa128c4ba564f6fe0d4a21604c`
+sha256 of `worker.js`: `ab32b2e9568e616d054d602fa38f57666b90a89e1a8c08c127723476af3f043f`
 
 Recompute after any edit and update the line above; the test fails when they disagree:
 

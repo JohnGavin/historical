@@ -73,7 +73,8 @@ source(.tdrain_find("drain_hl_l2book_d1.R"), local = TRUE)
 HL_TDRAIN_DIR <- "spot_trades"
 HL_TDRAIN_RUNS_DIR <- "spot_trades_runs"
 HL_TDRAIN_RAW_DIR <- "spot_trades_raw"
-HL_TDRAIN_SETTLE_S <- 900            # a run lasts 330 s plus write retries
+HL_TDRAIN_SETTLE_S <- 1200           # a run lasts HOLD_MS (870 s, worker.js) plus a late start (60 s), the
+                                     # last chunk's retries (21 s) and a write; a test keeps this above that sum
 HL_TDRAIN_KEEP_S <- 48 * 3600        # must exceed the health check's window (24 h)
 HL_TDRAIN_MAX_SLOTS <- 1000L         # per drain (about 3.5 days), so a backlog is bounded
 HL_TDRAIN_GET_SLOTS <- 12L           # run_times per D1 read

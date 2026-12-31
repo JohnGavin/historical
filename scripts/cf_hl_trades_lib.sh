@@ -17,7 +17,9 @@ TRADES_MAX_AGE_S=3600
 # and dropped no message, and that first connected within TRADES_MAX_START_S of its run_time (a
 # late re-delivery of a slot that never ran on time does not count). A run belongs to the slot
 # floor(run_time / 300) * 300: Cloudflare fires the cron 48 s past the grid. A slot is due
-# once now >= slot + 300 + TRADES_RUN_END_S. TRADES_SLOT_ALLOWANCE is the stated allowance on
+# once now >= slot + 300 + TRADES_RUN_END_S. TRADES_RUN_END_S is derived from HOLD_MS of worker.js
+# (its one home): the hold in seconds plus 30 s to flush (870 + 30); a test keeps them equal.
+# TRADES_SLOT_ALLOWANCE is the stated allowance on
 # top of (100 - TRADES_MIN_SLOT_PCT)% for a just-redeployed Worker; a new one is covered by
 # TRADES_START_GRACE_S after the database was created. A test keeps TRADES_MIN_HELD_S,
 # TRADES_MAX_START_S, TRADES_MIN_SLOT_PCT, TRADES_START_GRACE_S and TRADES_RUN_END_S equal to
@@ -27,7 +29,7 @@ TRADES_MAX_START_S=60
 TRADES_MIN_SLOT_PCT=99
 TRADES_START_GRACE_S=1800
 TRADES_SLOT_ALLOWANCE=2
-TRADES_RUN_END_S=360
+TRADES_RUN_END_S=900
 TRADES_WINDOW_S=86400
 TRADES_FORMAT="hl-trades-v1"
 
