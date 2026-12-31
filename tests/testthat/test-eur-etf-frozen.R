@@ -81,6 +81,60 @@ test_that("a null in the last position does not shorten or shift the table (#129
   expect_equal(out$close, c(10, 11, 12))
 })
 
+# ---- an unfinished last bar (#1291, review 19477) ----
+
+# A reply with the session length in its meta, as Yahoo sends it (US cash session
+# 14:30-21:00 UTC = 23400 s). Bars are stamped with their session open.
+session_s <- 23400L
+chart_meta <- function(ts, adj, quote_time = NULL, session = session_s) {
+  r <- chart(ts, adj)
+  m <- list(currentTradingPeriod = list(regular = list(
+    start = max(ts), end = max(ts) + session)))
+  if (!is.null(quote_time)) m$regularMarketTime <- quote_time
+  r$chart$result[[1]]$meta <- m
+  r
+}
+ts_us <- 1798641000L + 86400L * 0:3  # four consecutive session opens
+
+test_that("a bar whose session had not ended at as_of is dropped; a finished one is kept (#1291)", {
+  r <- chart_meta(ts_us, c(10, 11, 12, 13))
+  open <- eur_parse_yahoo_chart(r, as_of = max(ts_us) + 3600)
+  expect_identical(nrow(open), 3L)
+  expect_equal(open$close, c(10, 11, 12))
+  expect_identical(attr(open, "dropped_unfinished"), as.Date(as.POSIXct(max(ts_us), tz = "UTC")))
+  # exactly at the session end the bar is final
+  done <- eur_parse_yahoo_chart(r, as_of = max(ts_us) + session_s)
+  expect_identical(nrow(done), 4L)
+  expect_length(attr(done, "dropped_unfinished"), 0L)
+})
+
+test_that("with no as_of, or no session in the reply, nothing is dropped (no information)", {
+  r <- chart_meta(ts_us, c(10, 11, 12, 13))
+  expect_identical(nrow(eur_parse_yahoo_chart(r)), 4L)
+  expect_identical(nrow(eur_parse_yahoo_chart(chart(ts_us, c(10, 11, 12, 13)), as_of = max(ts_us) + 1)), 4L)
+})
+
+test_that("a bad as_of aborts, and the latest quote time is read from the replies", {
+  r <- chart_meta(ts_us, c(10, 11, 12, 13), quote_time = 500)
+  expect_error(eur_parse_yahoo_chart(r, as_of = "now"), class = "eur_etf_bad_as_of")
+  expect_snapshot(error = TRUE, eur_parse_yahoo_chart(r, as_of = "now"))
+  expect_identical(eur_latest_quote_time(list(r, chart_meta(ts_us, 1:4, quote_time = 900))), 900)
+  expect_error(eur_latest_quote_time(list(chart(ts_us, 1:4))), class = "eur_etf_no_quote_time")
+})
+
+# ---- raw replies are never overwritten (#1291, review 19477) ----
+
+test_that("an existing raw reply makes the fetch refuse before any request", {
+  d <- withr::local_tempdir()
+  expect_null(eur_refuse_existing_raw(d, c("AAA", "BBB")))
+  writeLines("{}", file.path(d, "BBB.json"))
+  expect_error(eur_refuse_existing_raw(d, c("AAA", "BBB")), class = "eur_etf_raw_exists")
+  expect_snapshot(error = TRUE, eur_refuse_existing_raw(d, c("AAA", "BBB")),
+                  transform = function(x) gsub(d, "<dir>", x, fixed = TRUE))
+  # the file is untouched
+  expect_identical(readLines(file.path(d, "BBB.json")), "{}")
+})
+
 # ---- the table check ----
 
 test_that("a good table passes and comes back sorted", {

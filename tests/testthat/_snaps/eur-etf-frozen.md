@@ -7,6 +7,25 @@
       x The reply has 4 timestamps but 3 closes.
       i The dates would not match the prices; nothing is parsed.
 
+# a bad as_of aborts, and the latest quote time is read from the replies
+
+    Code
+      eur_parse_yahoo_chart(r, as_of = "now")
+    Condition
+      Error in `eur_parse_yahoo_chart()`:
+      x `as_of` must be one finite number of seconds since 1970.
+      i Got <character> of length 1.
+
+# an existing raw reply makes the fetch refuse before any request
+
+    Code
+      eur_refuse_existing_raw(d, c("AAA", "BBB"))
+    Condition
+      Error in `eur_refuse_existing_raw()`:
+      x Saved raw reply file(s) already exist in '<dir>': 'BBB.json'.
+      i They stand behind the committed price file and are never overwritten.
+      i To rebuild from them, run with `--from-saved`; to fetch again, move the folder away yourself first.
+
 # a missing fund aborts (it is never dropped silently)
 
     Code

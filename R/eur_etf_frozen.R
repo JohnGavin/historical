@@ -43,8 +43,23 @@ eur_json_numeric <- function(x) {
 #'   adjusted close at all (as the old target did). Aborts (class
 #'   `eur_etf_length_mismatch`) when the timestamps and the closes differ in
 #'   length: the dates would not match the prices.
+#' @param as_of Time, in seconds since 1970 (UTC), at which the reply was current
+#'   (`NULL`: keep every bar). A bar is stamped with its session open; its session
+#'   ends `regular$end - regular$start` seconds later (the session length in the
+#'   reply's `meta$currentTradingPeriod`). A bar whose session had not ended at
+#'   `as_of` is an intraday price, not a close, and is dropped (#1291). A reply
+#'   without a session length drops nothing: there is no information to decide.
+#'   Use the time the reply was fetched, not the reply's own `regularMarketTime`,
+#'   which can be hours old for a thinly traded fund.
+#' @return also carries attribute `dropped_unfinished`, the dates of the dropped bars.
 #' @noRd
-eur_parse_yahoo_chart <- function(resp) {
+eur_parse_yahoo_chart <- function(resp, as_of = NULL) {
+  if (!is.null(as_of) && !(is.numeric(as_of) && length(as_of) == 1L && is.finite(as_of))) {
+    cli::cli_abort(c(
+      "x" = "{.arg as_of} must be one finite number of seconds since 1970.",
+      "i" = "Got {.cls {class(as_of)}} of length {length(as_of)}."
+    ), class = "eur_etf_bad_as_of")
+  }
   result <- tryCatch(resp$chart$result[[1]], error = function(e) NULL)
   if (is.null(result)) return(NULL)
   ts_data <- eur_json_numeric(result$timestamp)
@@ -61,11 +76,66 @@ eur_parse_yahoo_chart <- function(resp) {
       "i" = "The dates would not match the prices; nothing is parsed."
     ), class = "eur_etf_length_mismatch")
   }
-  tibble::tibble(
+  reg <- tryCatch(result$meta$currentTradingPeriod$regular, error = function(e) NULL)
+  session_s <- suppressWarnings(as.numeric(c(reg$end, reg$start)))
+  session_len <- if (length(session_s) == 2L) session_s[1L] - session_s[2L] else NA_real_
+  unfinished <- if (is.null(as_of) || !is.finite(session_len) || session_len <= 0) {
+    rep(FALSE, length(ts_data))
+  } else {
+    !is.na(ts_data) & ts_data + session_len > as_of
+  }
+  out <- tibble::tibble(
     date  = as.Date(as.POSIXct(ts_data, origin = "1970-01-01", tz = "UTC")),
     close = adj_close
-  ) |>
+  )
+  dropped <- out$date[unfinished & !is.na(out$date)]
+  out <- out[!unfinished, , drop = FALSE] |>
     dplyr::filter(!is.na(close), !is.na(date))
+  attr(out, "dropped_unfinished") <- dropped
+  out
+}
+
+#' The latest quote time among several Yahoo chart replies
+#'
+#' The time a set of saved replies was current: used as `as_of` when the replies
+#' are re-parsed without a new fetch. Aborts (class `eur_etf_no_quote_time`) when
+#' no reply carries `meta$regularMarketTime`.
+#' @param resps A list of replies parsed with `simplifyVector = FALSE`.
+#' @return Seconds since 1970 (UTC), one number.
+#' @noRd
+eur_latest_quote_time <- function(resps) {
+  t <- vapply(resps, function(r) {
+    v <- tryCatch(r$chart$result[[1]]$meta$regularMarketTime, error = function(e) NULL)
+    if (is.null(v)) NA_real_ else as.numeric(v)
+  }, numeric(1))
+  if (all(is.na(t))) {
+    cli::cli_abort(c(
+      "x" = "No reply carries a {.field regularMarketTime}.",
+      "i" = "The time the replies were current cannot be read, so unfinished bars cannot be told."
+    ), class = "eur_etf_no_quote_time")
+  }
+  max(t, na.rm = TRUE)
+}
+
+#' Refuse to overwrite the saved raw replies of an earlier run
+#'
+#' The raw replies stand behind the committed file and are git-ignored, so a
+#' second run must never replace them (#1291). Call before any request.
+#' @param raw_dir Folder the replies are saved in.
+#' @param tickers The tickers whose `<ticker>.json` would be written.
+#' @return `NULL` invisibly when none exists; aborts (class `eur_etf_raw_exists`).
+#' @noRd
+eur_refuse_existing_raw <- function(raw_dir, tickers) {
+  paths <- file.path(raw_dir, paste0(tickers, ".json"))
+  found <- basename(paths)[file.exists(paths)]
+  if (length(found) > 0L) {
+    cli::cli_abort(c(
+      "x" = "Saved raw reply file(s) already exist in {.path {raw_dir}}: {.file {found}}.",
+      "i" = "They stand behind the committed price file and are never overwritten.",
+      "i" = "To rebuild from them, run with {.code --from-saved}; to fetch again, move the folder away yourself first."
+    ), class = "eur_etf_raw_exists")
+  }
+  invisible(NULL)
 }
 
 #' Check the frozen price table; abort on anything unexpected
