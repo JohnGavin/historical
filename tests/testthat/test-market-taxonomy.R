@@ -347,11 +347,14 @@ test_that("funds are classed by what they hold: one pinned class per committed d
   cls <- stats::setNames(m$asset_class, m$venue_market_id)
   sub <- stats::setNames(m$asset_subclass, m$venue_market_id)
   # the equity funds
-  eq <- setdiff(names(cls), c("xyz:TLT", "xyz:URNM"))
+  eq <- setdiff(names(cls), "xyz:TLT")
   expect_true(all(cls[eq] == "equity"), info = paste(eq[cls[eq] != "equity"], collapse = " "))
   expect_equal(cls[["xyz:TLT"]], "rates")
-  # a mixed fund (shares and a physical good): read, but no rule decides its holdings
-  expect_equal(cls[["xyz:URNM"]], "unspecified")
+  # a mixed fund (shares and a physical good) is classed by its main holding, equity: owner
+  # decision 2026-12-31 (#1111), reversing the 2026-12-24 choice of `unspecified`. Its
+  # published word stays `other` like every fund's (checked in the funds block below).
+  expect_equal(cls[["xyz:URNM"]], "equity")
+  expect_equal(cls[["xyz:KRE"]], "equity")      # a regional-bank index fund, from its description
   # a leveraged or inverse fund is leveraged_fund, wherever its holdings put its class
   lev <- stats::setNames(.funds$asset_class == "leveraged_etf", .funds$coin)
   expect_equal(sub == "leveraged_fund", lev[names(sub)])
@@ -373,6 +376,37 @@ test_that("a fund of the page with no holdings match is unspecified, and coverag
   unread <- .pub("xyz:ODD")
   expect_equal(.cls(.apply_pub(unread))[["xyz:ODD"]], "not_read/unspecified")
   expect_equal(mt_coverage(.apply_pub(unread), .vocab)$status, "INDETERMINATE")
+})
+
+test_that("slice 3 (#1111): xyz:URNM, xyz:KRE and mkts:BVIV are classed; deleting a row brings the FAIL back", {
+  # why: the weekly run of 2026-12-27 listed exactly these three live markets with no class
+  # (coverage FAIL). BVIV was read and the exchange said nothing (state `asked`), as published.
+  bviv <- transform(.pub("mkts:BVIV"), annotation_state = "asked", annotation_category = NA_character_)
+  pub <- rbind(transform(.funds[.funds$coin %in% c("xyz:KRE", "xyz:URNM"), ],
+                         annotation_state = NA_character_, annotation_category = NA_character_),
+               bviv)
+  m <- .apply_pub(pub)
+  expect_equal(.cls(m)[["xyz:URNM"]], "equity/fund")
+  expect_equal(.cls(m)[["xyz:KRE"]], "equity/fund")
+  expect_equal(.cls(m)[["mkts:BVIV"]], "volatility/index")
+  expect_equal(m$instrument_type[m$venue_market_id == "mkts:BVIV"], "perpetual")
+  expect_equal(mt_coverage(m, .vocab)$status, "PASS")
+  # the published word: the two funds stay `other`; BVIV reads volatility (the one word that changes)
+  expect_equal(mt_legacy_hl_class(m, .vocab), c("other", "other", "volatility"))
+  # BVIV's row is hand-entered: it says so, names where the page was read and the tracking issue
+  note <- .map$source_note[.map$match_field == "market_id" & .map$match_value == "mkts:BVIV"]
+  expect_match(note, "^MANUAL: no source \\(mkts exchange market page https://markets\\.xyz/")
+  expect_match(note, "read 20[0-9]{2}-[0-9]{2}-[0-9]{2}; see #1292\\)")
+  expect_equal(.map$precedence[.map$match_field == "market_id"][1], 1L)
+  # planted: without its row each market is listed again, named, and coverage FAILs
+  for (id in c("xyz:URNM", "xyz:KRE", "mkts:BVIV")) {
+    key <- if (id == "mkts:BVIV") .map$match_value == id else
+      .map$match_value == if (id == "xyz:URNM") "\\buranium-mining equities\\b" else "\\bregional bank stocks\\b"
+    expect_equal(sum(key), 1L, info = id)
+    r <- mt_coverage(.apply_pub(pub, .map[!key, ]), .vocab)
+    expect_equal(r$status, "FAIL", info = id)
+    expect_equal(r$unspecified_class, id, info = id)
+  }
 })
 
 test_that("coverage: PASS / FAIL / INDETERMINATE, falsified by a planted market", {
