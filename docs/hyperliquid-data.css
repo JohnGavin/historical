@@ -1,0 +1,66 @@
+/* Styling of docs/hyperliquid-data.qmd (#1099). Colours come from Bootstrap theme variables, so the
+   page follows the darkly / cosmo toggle of hyperliquid.qmd; nothing is hard-coded per theme
+   except the series colours set in hyperliquid-data.js. */
+.hl-muted { opacity: 0.75; font-size: 0.85em; }
+.hl-selector { margin: 1rem 0 0.5rem; display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+.hl-notjudged { margin: 0.5rem 0 1rem; }
+.hl-top-tabs, .hl-inner-tabs { margin-top: 1rem; }
+.hl-inner-tabs { font-size: 0.95em; }
+
+.hl-card {
+  border: 1px solid var(--bs-border-color, #666); border-radius: 6px;
+  margin: 1rem 0; background: var(--bs-body-bg);
+}
+.hl-card-head {
+  display: flex; justify-content: space-between; align-items: center; gap: 1rem;
+  padding: 0.4rem 0.8rem; border-bottom: 1px solid var(--bs-border-color, #666); font-weight: 600;
+}
+.hl-card-body { padding: 0.8rem; }
+.hl-max {
+  border: 1px solid var(--bs-border-color, #666); background: transparent; color: inherit;
+  border-radius: 4px; padding: 0 0.5rem; cursor: pointer; line-height: 1.6;
+}
+.hl-max:hover, .hl-max:focus-visible { background: rgba(128, 128, 128, 0.25); }
+
+/* Maximised card: fills the window, scrolls inside itself; Escape or the button closes it. */
+.hl-card.hl-maximised {
+  position: fixed !important; inset: 0 !important; z-index: 2000 !important; margin: 0 !important;
+  border-radius: 0 !important; height: 100vh !important; max-height: none !important;
+  overflow: auto !important; background: var(--bs-body-bg) !important;
+}
+.hl-card.hl-maximised .hl-plot { height: 64vh; }
+.hl-card.hl-maximised .hl-scroll { max-height: 60vh; }
+body.hl-noscroll { overflow: hidden; }
+
+.hl-plot { width: 100%; height: 420px; min-height: 420px; }
+.hl-grain-label { font-size: 0.85em; opacity: 0.85; margin: 0.4rem 0 0.2rem; }
+.hl-scroll { max-height: 300px; overflow: auto; margin: 0.5rem 0; }
+
+/* dashboard-table-styling rule: shrink to content, left-aligned table, every cell right-justified,
+   one line per cell, equal-width digits. */
+.hl-table { border-collapse: collapse; margin: 0.5rem auto 0.5rem 0; font-size: 0.85em;
+            width: auto !important; max-width: 100%; table-layout: auto; }
+.hl-table th, .hl-table td {
+  padding: 0.3rem 0.8rem; border-bottom: 1px solid var(--bs-border-color, #666);
+  text-align: right !important; vertical-align: middle; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.hl-table tr.hl-detail td { white-space: normal; }
+.hl-metric td:first-child { font-weight: 600; }
+.hl-table thead th { position: sticky; top: 0; background: var(--bs-body-bg); }
+.hl-table tr.hl-row { cursor: pointer; }
+.hl-table tr.hl-row:hover { background: rgba(128, 128, 128, 0.18); }
+.hl-table tr.hl-detail td { font-style: italic; opacity: 0.9; }
+.st-FAIL, .st-incomplete { font-weight: 700; }
+.hl-term { text-decoration: underline dotted; cursor: help; }
+.hl-level { margin: 0.8rem 0 0.2rem; font-weight: 600; font-size: 0.9em; }
+.hl-caption { font-size: 0.85em; }
+.hl-caption b { font-weight: 700; }
+.hl-fact-missing { background: #b00020; color: #fff; padding: 0 0.3em; }
+
+/* The site stylesheet forces .tab-pane { min-height: 700px } (#349) for DT widgets; this page has no
+   DT widget, and a short tab (Quality) would leave a blank page below it. */
+#hl-root .tab-content, #hl-root .tab-pane { min-height: 0 !important; }
+#hl-error { border: 2px solid #b00020; padding: 0.6rem 0.8rem; margin: 1rem 0; font-weight: 600; }
+.st-NOT_RUN, .st-INDETERMINATE, .st-not_collected { font-style: italic; }
+.hl-diagram { overflow: auto; border: 1px solid var(--bs-border-color, #666); border-radius: 6px; padding: 0.5rem; background: #000; }

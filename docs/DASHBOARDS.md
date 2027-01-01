@@ -7,7 +7,7 @@
 > updates the relevant row here, and every feature proposes at least one
 > consolidation against this list.
 
-**Current count: 12 standalone dashboards** (11 after the #514 consolidation, plus `failures.qmd`, which replaces three separate failure lists and so adds one page while removing three sections; see the consolidation decision at the end). The causal-DAG is an embedded surface inside
+**Current count: 14 standalone dashboards** (11 after the #514 consolidation, plus `failures.qmd`, which replaces three separate failure lists and so adds one page while removing three sections; plus `hyperliquid.qmd`, which this inventory had left out, and `hyperliquid-data.qmd` (#1099); see the consolidation decisions at the end). The causal-DAG is an embedded surface inside
 `falsification.qmd`, not a standalone dashboard.
 
 ## Site structure (pipeline order)
@@ -17,7 +17,7 @@ The site explains the pipeline as its structure: **Data → Strategies → Costs
 | Nav group | Pages | Pipeline stage it answers |
 |---|---|---|
 | Overview | `index` (pipeline diagram + verdict table) | The whole pipeline in one screen |
-| Data | `index#datasets` | What data the strategies run on (table derived from `hd_datasets()`) |
+| Data | `index#datasets`, `hyperliquid-data` | What data the strategies run on (table derived from `hd_datasets()`); whether the published Hyperliquid stablecoin data is sound |
 | Strategies | `stock-backtest`, `macro-defense-rotation`, `momentum-prepeak` | Each idea, backtested |
 | Testing | `falsification`, `evidence` | Is it alpha, or luck and factor exposure? |
 | Verdict | `leaderboard` | Net-of-cost ranking and each strategy's Keep / Watch / Failed |
@@ -48,6 +48,8 @@ Shared CSS and JS live in `docs/vignette-shared.css` and `docs/vignette-shared.j
 | `bdbb-sol.qmd` | M/G/∞ queueing model (Varma 2026) on SOL/USD | Data-coverage table; rolling-diagnostics table; regime-distribution bar chart; tail-risk predictivity table | `bdbb_sol_dv`, `bdbb_sol_fit`, `bdbb_sol_metrics` |
 | ~~`negative-results.qmd`~~ | ~~Archive of failed strategies (detailed)~~ | ~~Failed-strategies scorecard; detailed failure cards; lessons-learned callouts; portfolio implications~~ | ~~`fals_summary` filtered Alpha t < 2.0~~ **→ merged into `falsification.qmd#failed-strategies` (#514 merge 3/3)** |
 | `quiz.qmd` | Educational: real vs synthetic equity curves | Quiz interface (side-by-side plotly); difficulty badges; results card; explanation panels | `quiz_json`, quiz-logic.js |
+| `hyperliquid.qmd` | What holding beta costs on Hyperliquid perpetual markets (listed here by #1099; it was missing from the inventory) | Cost-of-beta tables built from the Hyperliquid tables | targets store (`docs/_targets`), built by `scripts/build.sh` |
+| `hyperliquid-data.qmd` | Is the published Hyperliquid stablecoin data sound (#1099): the first tab, Stablecoins; later asset classes become sibling tabs | Pair selector; tabs Quality (check results, worst first), Peg (distance from the peg in bps, range slider, y clipped with outliers marked), Depeg days (drilldown day, 15-minute bar, trades), Volume (estimate), Liquidity proxy, Schema; relationship diagram | JSON files on Hugging Face (`hyperliquid/dashboard/stablecoins/`) written by `R/hl_dashboard/_targets.R`, run by `.github/workflows/hl-dashboard.yml`; read by the page at load, not by `docs/_targets` |
 
 ## Overlap Clusters
 
@@ -176,3 +178,14 @@ that repeated `vignette-shared.css` was removed from the page headers; the color
 include was dropped from every page because `docs/_quarto.yml` already injects it.
 Candidate to remove if redundant: the `Pages` card grid on `index.qmd`, now that the
 navigation bar lists the same pages.
+
+**Consolidation decision, #1099 (Hyperliquid stablecoin data page):** the count rises by one
+(`hyperliquid-data.qmd`; 13 real pages before it, because `hyperliquid.qmd` had not been listed).
+Why a page and not a tab of `hyperliquid.qmd`: that page is built from the targets store by
+`scripts/build.sh`, and this one reads published files at load, so a tab there would tie a weekly data
+refresh to a store build. Later asset classes (perpetuals, equities) become sibling top-level tabs of
+"Stablecoins" on this page, not further pages. No card is added to the `Pages` grid of `index.qmd`
+(the navigation bar's Data menu reaches the page). Follow-ups, not in this change: remove the `Pages`
+grid, and fold `hyperliquid.qmd` into this page as a second top-level tab once its inputs are published
+files (count back to 13). Candidate to fold: the Volume and Liquidity proxy tabs, which each hold one
+Metric table and one time series from the same two files.

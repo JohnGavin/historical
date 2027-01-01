@@ -80,9 +80,12 @@ hdb_check_literals <- function(a) {
   if (!"page" %in% names(a)) { message("usage: check-literals --page=FILE.qmd [--js=FILE.js]"); return(2L) }
   files <- c(a$page, a$js)
   if (!all(file.exists(files))) { message("INDETERMINATE: a file is missing: ", paste(files[!file.exists(files)], collapse = ", ")); return(3L) }
-  found <- rbind(
-    cbind(file = a$page, hl_dash_find_literals(readLines(a$page, warn = FALSE), js = FALSE)),
-    if (!is.null(a$js)) cbind(file = a$js, hl_dash_find_literals(readLines(a$js, warn = FALSE), js = TRUE)))
+  tag <- function(f, js) {
+    x <- hl_dash_find_literals(readLines(f, warn = FALSE), js = js)
+    if (nrow(x) == 0L) return(NULL)
+    cbind(file = f, x)
+  }
+  found <- rbind(tag(a$page, FALSE), if (!is.null(a$js)) tag(a$js, TRUE))
   if (is.null(found) || nrow(found) == 0L) { message("PASS: no hand-typed number in the page text or script"); return(0L) }
   for (i in seq_len(nrow(found))) message(sprintf("FAIL: %s:%d hand-typed number %s in: %s", found$file[i], found$line[i], found$literal[i], trimws(found$text[i])))
   1L

@@ -162,7 +162,10 @@ document.addEventListener('click', function(e) {
 // `pages` lists the file names that mark an entry as the current page.
 var HD_SITE_NAV = [
   { label: 'Overview', href: 'index.html', pages: ['index.html'] },
-  { label: 'Data', href: 'index.html#datasets', hash: '#datasets' },
+  { label: 'Data', items: [
+    { label: 'Datasets', href: 'index.html#datasets', hash: '#datasets' },
+    { label: 'Hyperliquid data: stablecoins', href: 'hyperliquid-data.html' }
+  ] },
   { label: 'Strategies', items: [
     { label: 'Stock backtests', href: 'stock-backtest.html' },
     { label: 'Macro defense rotation', href: 'macro-defense-rotation.html' },

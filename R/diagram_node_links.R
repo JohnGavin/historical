@@ -96,7 +96,38 @@ diagram_node_links <- function() {
     # most representative target in each plan.
     "Factors",    "R/plan_drif.R",                                12L,
     "Macro",      "R/plan_risk_state.R",                          23L,
-    "Market",     "R/plan_drif.R",                                12L
+    "Market",     "R/plan_drif.R",                                12L,
+
+    # ── Hyperliquid stablecoin data page (docs/hyperliquid-data.qmd, #1099) ──
+    # Tables, collector, checks, the page's own targets and files, and the page.
+    # tests/testthat/test-hl-dashboard-page.R checks that each line still holds its symbol.
+    "HLD_SD",     "scripts/hl_history_guard.R",                   79L,
+    "HLD_SH",     "scripts/hl_history_guard.R",                   79L,
+    "HLD_S15",    "scripts/hl_history_guard.R",                   79L,
+    "HLD_ST",     "docs/DATA_SOURCES.md",                         50L,
+    "HLD_STR",    "docs/DATA_SOURCES.md",                         50L,
+    "HLD_QR",     "R/hl_quality_results.R",                       22L,
+    "HLD_WK",     "cloudflare/hl-trades-collector/worker.js",     41L,
+    "HLD_DR",     "scripts/drain_hl_trades_d1.R",                334L,
+    "HLD_PC",     "scripts/check_hl_trades_pairs.R",              25L,
+    "HLD_TC",     "scripts/check_hl_trades_coverage.R",          364L,
+    "HLD_WKL",    ".github/workflows/hl-weekly.yml",             295L,
+    "HLD_Q7",     "R/hl_quality.R",                              435L,
+    "HLD_Q8",     "R/hl_quality.R",                              885L,
+    "HLD_QB",     "R/hl_quality_results.R",                      178L,
+    "HLD_TG",     "R/hl_dashboard/_targets.R",                    81L,
+    "HLD_JF",     "R/hl_dashboard.R",                            499L,
+    "HLD_WF",     ".github/workflows/hl-dashboard.yml",            1L,
+    "HLD_PG",     "docs/hyperliquid-data.qmd",                    48L,
+    "HLD_T1",     "docs/hyperliquid-data.qmd",                    68L,
+    "HLD_T2",     "docs/hyperliquid-data.qmd",                    78L,
+    "HLD_T3",     "docs/hyperliquid-data.qmd",                    89L,
+    "HLD_T4",     "docs/hyperliquid-data.qmd",                    99L,
+    "HLD_T5",     "docs/hyperliquid-data.qmd",                   109L,
+    "HLD_T6",     "docs/hyperliquid-data.qmd",                   119L,
+    "HLD_HW",     "docs/hyperliquid.qmd",                          2L,
+    "HLD_DB",     "docs/DASHBOARDS.md",                           52L,
+    "HLD_NAV",    "docs/vignette-shared.js",                     163L
   )
 }
 

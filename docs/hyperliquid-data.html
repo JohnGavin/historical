@@ -1,0 +1,1093 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.8.26">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>Hyperliquid data: stablecoins</title>
+<style>
+code{white-space: pre-wrap;}
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: min(4vw, 1.5em);}
+div.column{flex: auto; overflow-x: auto;}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+</style>
+
+
+<script src="hyperliquid-data_files/libs/clipboard/clipboard.min.js"></script>
+<script src="hyperliquid-data_files/libs/quarto-html/quarto.js" type="module"></script>
+<script src="hyperliquid-data_files/libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="hyperliquid-data_files/libs/quarto-html/axe/axe-check.js" type="module"></script>
+<script src="hyperliquid-data_files/libs/quarto-html/popper.min.js"></script>
+<script src="hyperliquid-data_files/libs/quarto-html/tippy.umd.min.js"></script>
+<script src="hyperliquid-data_files/libs/quarto-html/anchor.min.js"></script>
+<link href="hyperliquid-data_files/libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="hyperliquid-data_files/libs/quarto-html/quarto-syntax-highlighting-587c61ba64f3a5504c4d52d930310e48.css" rel="stylesheet" class="quarto-color-scheme" id="quarto-text-highlighting-styles">
+<link href="hyperliquid-data_files/libs/quarto-html/quarto-syntax-highlighting-dark-b758ccaa5987ceb1b75504551e579abf.css" rel="stylesheet" class="quarto-color-scheme quarto-color-alternate" id="quarto-text-highlighting-styles">
+<script src="hyperliquid-data_files/libs/bootstrap/bootstrap.min.js"></script>
+<link href="hyperliquid-data_files/libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="hyperliquid-data_files/libs/bootstrap/bootstrap-5aeb795fb1f1a222a51c230a0084b391.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="hyperliquid-data_files/libs/bootstrap/bootstrap-dark-fa40cdb917baf4fa3d1e593fe915e727.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<meta name="color-scheme" content="dark">
+<style>:root, html, body { color-scheme: dark; }</style>
+<link rel="stylesheet" href="vignette-shared.css">
+<link rel="stylesheet" href="hyperliquid-data.css">
+<script src="vignette-shared.js"></script>
+<script src="https://cdn.plot.ly/plotly-2.27.0.min.js" integrity="sha384-Hl48Kq2HifOWdXEjMsKo6qxqvRLTYqIGbvlENBmkHAxZKIGCXv43H6W1jA671RzC" crossorigin="anonymous"></script>
+
+
+</head>
+
+<body class="quarto-dark"><script id="quarto-html-before-body" type="application/javascript">
+    const toggleBodyColorMode = (bsSheetEl) => {
+      const mode = bsSheetEl.getAttribute("data-mode");
+      const bodyEl = window.document.querySelector("body");
+      if (mode === "dark") {
+        bodyEl.classList.add("quarto-dark");
+        bodyEl.classList.remove("quarto-light");
+      } else {
+        bodyEl.classList.add("quarto-light");
+        bodyEl.classList.remove("quarto-dark");
+      }
+    }
+    const toggleBodyColorPrimary = () => {
+      const bsSheetEl = window.document.querySelector("link#quarto-bootstrap:not([rel=disabled-stylesheet])");
+      if (bsSheetEl) {
+        toggleBodyColorMode(bsSheetEl);
+      }
+    }
+    const setColorSchemeToggle = (alternate) => {
+      const toggles = window.document.querySelectorAll('.quarto-color-scheme-toggle');
+      for (let i=0; i < toggles.length; i++) {
+        const toggle = toggles[i];
+        if (toggle) {
+          if (alternate) {
+            toggle.classList.add("alternate");
+          } else {
+            toggle.classList.remove("alternate");
+          }
+        }
+      }
+    };
+    const toggleColorMode = (alternate) => {
+      // Switch the stylesheets
+      const primaryStylesheets = window.document.querySelectorAll('link.quarto-color-scheme:not(.quarto-color-alternate)');
+      const alternateStylesheets = window.document.querySelectorAll('link.quarto-color-scheme.quarto-color-alternate');
+      manageTransitions('#quarto-margin-sidebar .nav-link', false);
+      if (alternate) {
+        // note: dark is layered on light, we don't disable primary!
+        enableStylesheet(alternateStylesheets);
+        for (const sheetNode of alternateStylesheets) {
+          if (sheetNode.id === "quarto-bootstrap") {
+            toggleBodyColorMode(sheetNode);
+          }
+        }
+      } else {
+        disableStylesheet(alternateStylesheets);
+        enableStylesheet(primaryStylesheets)
+        toggleBodyColorPrimary();
+      }
+      manageTransitions('#quarto-margin-sidebar .nav-link', true);
+      // Switch the toggles
+      setColorSchemeToggle(alternate)
+      // Hack to workaround the fact that safari doesn't
+      // properly recolor the scrollbar when toggling (#1455)
+      if (navigator.userAgent.indexOf('Safari') > 0 && navigator.userAgent.indexOf('Chrome') == -1) {
+        manageTransitions("body", false);
+        window.scrollTo(0, 1);
+        setTimeout(() => {
+          window.scrollTo(0, 0);
+          manageTransitions("body", true);
+        }, 40);
+      }
+    }
+    const disableStylesheet = (stylesheets) => {
+      for (let i=0; i < stylesheets.length; i++) {
+        const stylesheet = stylesheets[i];
+        stylesheet.rel = 'disabled-stylesheet';
+      }
+    }
+    const enableStylesheet = (stylesheets) => {
+      for (let i=0; i < stylesheets.length; i++) {
+        const stylesheet = stylesheets[i];
+        if(stylesheet.rel !== 'stylesheet') { // for Chrome, which will still FOUC without this check
+          stylesheet.rel = 'stylesheet';
+        }
+      }
+    }
+    const manageTransitions = (selector, allowTransitions) => {
+      const els = window.document.querySelectorAll(selector);
+      for (let i=0; i < els.length; i++) {
+        const el = els[i];
+        if (allowTransitions) {
+          el.classList.remove('notransition');
+        } else {
+          el.classList.add('notransition');
+        }
+      }
+    }
+    const isFileUrl = () => {
+      return window.location.protocol === 'file:';
+    }
+    const hasAlternateSentinel = () => {
+      let styleSentinel = getColorSchemeSentinel();
+      if (styleSentinel !== null) {
+        return styleSentinel === "alternate";
+      } else {
+        return false;
+      }
+    }
+    const setStyleSentinel = (alternate) => {
+      const value = alternate ? "alternate" : "default";
+      if (!isFileUrl()) {
+        window.localStorage.setItem("quarto-color-scheme", value);
+      } else {
+        localAlternateSentinel = value;
+      }
+    }
+    const getColorSchemeSentinel = () => {
+      if (!isFileUrl()) {
+        const storageValue = window.localStorage.getItem("quarto-color-scheme");
+        return storageValue != null ? storageValue : localAlternateSentinel;
+      } else {
+        return localAlternateSentinel;
+      }
+    }
+    const toggleGiscusIfUsed = (isAlternate, darkModeDefault) => {
+      const baseTheme = document.querySelector('#giscus-base-theme')?.value ?? 'light';
+      const alternateTheme = document.querySelector('#giscus-alt-theme')?.value ?? 'dark';
+      let newTheme = '';
+      if(authorPrefersDark) {
+        newTheme = isAlternate ? baseTheme : alternateTheme;
+      } else {
+        newTheme = isAlternate ? alternateTheme : baseTheme;
+      }
+      const changeGiscusTheme = () => {
+        // From: https://github.com/giscus/giscus/issues/336
+        const sendMessage = (message) => {
+          const iframe = document.querySelector('iframe.giscus-frame');
+          if (!iframe) return;
+          iframe.contentWindow.postMessage({ giscus: message }, 'https://giscus.app');
+        }
+        sendMessage({
+          setConfig: {
+            theme: newTheme
+          }
+        });
+      }
+      const isGiscussLoaded = window.document.querySelector('iframe.giscus-frame') !== null;
+      if (isGiscussLoaded) {
+        changeGiscusTheme();
+      }
+    };
+    const authorPrefersDark = true;
+    const darkModeDefault = authorPrefersDark;
+    let localAlternateSentinel = darkModeDefault ? 'alternate' : 'default';
+    // Dark / light mode switch
+    window.quartoToggleColorScheme = () => {
+      // Read the current dark / light value
+      let toAlternate = !hasAlternateSentinel();
+      toggleColorMode(toAlternate);
+      setStyleSentinel(toAlternate);
+      toggleGiscusIfUsed(toAlternate, darkModeDefault);
+      window.dispatchEvent(new Event('resize'));
+    };
+    // Switch to dark mode if need be
+    if (hasAlternateSentinel()) {
+      toggleColorMode(true);
+    } else {
+      toggleColorMode(false);
+    }
+  </script>
+
+<div id="quarto-content" class="page-columns page-rows-contents page-layout-full">
+
+<main class="content column-page" id="quarto-document-content">
+
+
+<header id="title-block-header" class="quarto-title-block default">
+<div class="quarto-title">
+<h1 class="title">Hyperliquid data: stablecoins</h1>
+</div>
+
+
+
+<div class="quarto-title-meta column-page">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<p>This page shows what the weekly quality run and the trade collector know about the stablecoin pairs on Hyperliquid’s spot market: which pairs were judged against the peg, how far each traded from it, and how complete the data is. It reports and does not trade. It reads JSON files that a scheduled job publishes to Hugging Face after each weekly run, so it is newer than the last time the site was built.</p>
+<p>Every number in this text is a <code>data-fact</code> filled from one facts file: <span data-fact="n_pairs"></span> pairs were judged, <span data-fact="n_not_judged"></span> more are collected but not judged, the peg limit is <span data-fact="peg_limit_bps"></span> bps, and the bars run through <span data-fact="data_through"></span>. The quality results come from weekly run <span data-fact="quality_run_id"></span>, judged <span data-fact="judged_at"></span> UTC (bar tables <span data-fact="bars_state"></span>); this page’s data was built by run <span data-fact="build_run_id"></span> at <span data-fact="built_at"></span> UTC from data revision <span data-fact="source_revision"></span>. A cell that cannot be known shows why, never a zero.</p>
+<div id="hl-root">
+<div id="hl-error" role="alert" hidden="">
+
+</div>
+<div class="hl-selector" role="group" aria-label="Pair selector">
+<p><label for="hl-pair"><strong>Pair</strong> (judged pairs only)</label> <select id="hl-pair" class="form-select form-select-sm" style="width:auto;display:inline-block"></select></p>
+</div>
+<details class="hl-notjudged" open="">
+<summary>
+Collected, not judged (<span data-fact="n_not_judged"></span> pairs): Q7’s reason for each
+</summary>
+<table class="hl-table" id="hl-notjudged-table">
+<thead>
+<tr>
+<th>
+Market
+</th>
+<th>
+Pair
+</th>
+<th>
+Q7 status
+</th>
+<th>
+Reason (from Q7)
+</th>
+</tr>
+</thead>
+<tbody>
+</tbody>
+</table>
+</details>
+<ul class="nav nav-tabs hl-top-tabs" role="tablist">
+<li class="nav-item">
+<a class="nav-link active" data-bs-toggle="tab" data-bs-target="#hl-stable" href="#hl-stable" role="tab">Stablecoins</a>
+</li>
+<li class="nav-item">
+<a class="nav-link disabled" tabindex="-1" aria-disabled="true" title="Later asset classes become sibling tabs here (docs/DASHBOARDS.md consolidation note)" href="">Other asset classes (later)</a>
+</li>
+</ul>
+<div class="tab-content">
+<div id="hl-stable" class="tab-pane fade show active" role="tabpanel">
+<ul class="nav nav-tabs hl-inner-tabs" role="tablist">
+<li class="nav-item">
+<a class="nav-link active" data-bs-toggle="tab" data-bs-target="#hl-t-quality" href="#hl-t-quality" role="tab">Quality</a>
+</li>
+<li class="nav-item">
+<a class="nav-link" data-bs-toggle="tab" data-bs-target="#hl-t-peg" href="#hl-t-peg" role="tab">Peg</a>
+</li>
+<li class="nav-item">
+<a class="nav-link" data-bs-toggle="tab" data-bs-target="#hl-t-depeg" href="#hl-t-depeg" role="tab">Depeg days</a>
+</li>
+<li class="nav-item">
+<a class="nav-link" data-bs-toggle="tab" data-bs-target="#hl-t-volume" href="#hl-t-volume" role="tab">Volume (estimate)</a>
+</li>
+<li class="nav-item">
+<a class="nav-link" data-bs-toggle="tab" data-bs-target="#hl-t-liq" href="#hl-t-liq" role="tab">Liquidity proxy (<span data-fixed="grain name">15-minute</span> high-low)</a>
+</li>
+<li class="nav-item">
+<a class="nav-link" data-bs-toggle="tab" data-bs-target="#hl-t-schema" href="#hl-t-schema" role="tab">Schema</a>
+</li>
+</ul>
+<div class="tab-content">
+<div id="hl-t-quality" class="tab-pane fade show active" role="tabpanel">
+<div id="card-quality" class="hl-card">
+<div class="hl-card-head">
+<span class="hl-card-title">Quality results for <span class="hl-pair-name"></span></span><button type="button" class="hl-max" aria-label="Maximise" title="Maximise (Escape closes)">⛶</button>
+</div>
+<div class="hl-card-body">
+<table class="hl-table hl-metric" id="q-metrics">
+<thead>
+<tr>
+<th>
+Metric
+</th>
+<th>
+Value
+</th>
+</tr>
+</thead>
+<tbody>
+</tbody>
+</table>
+<div class="hl-scroll">
+<table class="hl-table" id="q-table">
+<thead>
+<tr>
+<th>
+Check
+</th>
+<th>
+Table
+</th>
+<th>
+Grain
+</th>
+<th>
+Comparison
+</th>
+<th>
+Status
+</th>
+<th>
+Problems
+</th>
+<th>
+Reason
+</th>
+</tr>
+</thead>
+<tbody>
+</tbody>
+</table>
+</div>
+<div id="cap-quality" class="fig-caption hl-caption">
+
+</div>
+</div>
+</div>
+</div>
+<div id="hl-t-peg" class="tab-pane fade" role="tabpanel">
+<div id="card-peg" class="hl-card">
+<div class="hl-card-head">
+<span class="hl-card-title">Distance from the peg, <span class="hl-pair-name"></span></span><button type="button" class="hl-max" aria-label="Maximise" title="Maximise (Escape closes)">⛶</button>
+</div>
+<div class="hl-card-body">
+<table class="hl-table hl-metric" id="peg-metrics">
+<thead>
+<tr>
+<th>
+Metric
+</th>
+<th>
+Value
+</th>
+</tr>
+</thead>
+<tbody>
+</tbody>
+</table>
+<div id="peg-grain" class="hl-grain-label">
+
+</div>
+<div id="peg-plot" class="hl-plot">
+
+</div>
+<div id="cap-peg" class="fig-caption hl-caption">
+
+</div>
+</div>
+</div>
+</div>
+<div id="hl-t-depeg" class="tab-pane fade" role="tabpanel">
+<div id="card-depeg" class="hl-card">
+<div class="hl-card-head">
+<span class="hl-card-title">Days more than the peg limit from the peg, <span class="hl-pair-name"></span></span><button type="button" class="hl-max" aria-label="Maximise" title="Maximise (Escape closes)">⛶</button>
+</div>
+<div class="hl-card-body">
+<table class="hl-table hl-metric" id="depeg-metrics">
+<thead>
+<tr>
+<th>
+Metric
+</th>
+<th>
+Value
+</th>
+</tr>
+</thead>
+<tbody>
+</tbody>
+</table>
+<div class="hl-scroll">
+<table class="hl-table" id="depeg-table">
+<thead>
+<tr>
+<th>
+Day
+</th>
+<th>
+Grains out
+</th>
+<th>
+Worst deviation (bps)
+</th>
+<th>
+Class
+</th>
+<th>
+Trades
+</th>
+<th>
+Detail
+</th>
+</tr>
+</thead>
+<tbody>
+</tbody>
+</table>
+</div>
+<div id="cap-depeg" class="fig-caption hl-caption">
+
+</div>
+</div>
+</div>
+</div>
+<div id="hl-t-volume" class="tab-pane fade" role="tabpanel">
+<div id="card-volume" class="hl-card">
+<div class="hl-card-head">
+<span class="hl-card-title">Traded volume, an estimate, <span class="hl-pair-name"></span></span><button type="button" class="hl-max" aria-label="Maximise" title="Maximise (Escape closes)">⛶</button>
+</div>
+<div class="hl-card-body">
+<table class="hl-table hl-metric" id="vol-metrics">
+<thead>
+<tr>
+<th>
+Metric
+</th>
+<th>
+Value
+</th>
+</tr>
+</thead>
+<tbody>
+</tbody>
+</table>
+<div id="vol-plot" class="hl-plot">
+
+</div>
+<div id="cap-volume" class="fig-caption hl-caption">
+
+</div>
+</div>
+</div>
+</div>
+<div id="hl-t-liq" class="tab-pane fade" role="tabpanel">
+<div id="card-liq" class="hl-card">
+<div class="hl-card-head">
+<span class="hl-card-title">Liquidity proxy: <span data-fixed="grain name">15-minute</span> high-low range, <span class="hl-pair-name"></span></span><button type="button" class="hl-max" aria-label="Maximise" title="Maximise (Escape closes)">⛶</button>
+</div>
+<div class="hl-card-body">
+<table class="hl-table hl-metric" id="liq-metrics">
+<thead>
+<tr>
+<th>
+Metric
+</th>
+<th>
+Value
+</th>
+</tr>
+</thead>
+<tbody>
+</tbody>
+</table>
+<div id="liq-plot" class="hl-plot">
+
+</div>
+<div id="cap-liq" class="fig-caption hl-caption">
+
+</div>
+</div>
+</div>
+</div>
+<div id="hl-t-schema" class="tab-pane fade" role="tabpanel">
+<div id="card-schema" class="hl-card">
+<div class="hl-card-head">
+<span class="hl-card-title">Tables this page draws on: columns and missing values (<span data-fact="n_schema_tables"></span> tables)</span><button type="button" class="hl-max" aria-label="Maximise" title="Maximise (Escape closes)">⛶</button>
+</div>
+<div class="hl-card-body">
+<table class="hl-table" id="schema-summary">
+<thead>
+<tr>
+<th>
+Table
+</th>
+<th>
+Columns
+</th>
+<th>
+Rows
+</th>
+<th>
+First bar
+</th>
+<th>
+Last bar
+</th>
+<th>
+Columns with missing values
+</th>
+<th>
+Largest missing share
+</th>
+</tr>
+</thead>
+<tbody>
+</tbody>
+</table>
+<div id="schema-details">
+
+</div>
+<div id="cap-schema" class="fig-caption hl-caption">
+
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<p class="hl-muted" id="hl-build-info">
+</p>
+</div>
+<section id="how-this-data-gets-here" class="level4">
+<h4 class="anchored" data-anchor-id="how-this-data-gets-here">How this data gets here</h4>
+<p>The graph below shows where each number on this page comes from, from the Hugging Face tables and the trade collector to the tabs above. Solid nodes are code and files that exist; dashed nodes are the pieces this page added. Click a node for the source line; hover it for what it does. Its links come from one table, <code>R/diagram_node_links.R</code>, and the graph is drawn by the browser.</p>
+<div class="hl-diagram">
+<pre class="mermaid" id="hl-dag" style="background:transparent">flowchart LR
+  subgraph HF["Hugging Face tables"]
+    HLD_SD[("spot_daily")]
+    HLD_SH[("spot_hourly")]
+    HLD_S15[("spot_15m")]
+    HLD_ST[("spot_trades day files")]
+    HLD_STR[("spot_trades_runs ledger")]
+    HLD_QR[("quality_results")]
+  end
+  subgraph COL["Trade collection"]
+    HLD_WK["Worker: COINS pairs"]
+    HLD_DR["drain to Hugging Face"]
+    HLD_PC["weekly check of COINS"]
+    HLD_TC["daily coverage gate"]
+  end
+  subgraph CHK["Quality checks, weekly run"]
+    HLD_WKL["Quality report step"]
+    HLD_Q7["Q7 peg outliers"]
+    HLD_Q8["Q8 trades vs bars"]
+    HLD_QB["hl_qr_build"]
+  end
+  subgraph NEW["Added for this page"]
+    HLD_TG["dashboard targets"]
+    HLD_JF["JSON files and manifest"]
+    HLD_WF["hl-dashboard workflow"]
+    HLD_PG["this page: Stablecoins tabset"]
+  end
+  subgraph TABS["Tabs"]
+    HLD_T1["Quality"]
+    HLD_T2["Peg"]
+    HLD_T3["Depeg days"]
+    HLD_T4["Volume estimate"]
+    HLD_T5["Liquidity proxy"]
+    HLD_T6["Schema"]
+  end
+  HLD_HW["hyperliquid.qmd: cost of beta"]
+  HLD_DB["DASHBOARDS.md inventory"]
+  HLD_NAV["site nav: Data menu"]
+  HLD_WK --&gt; HLD_DR --&gt; HLD_ST
+  HLD_DR --&gt; HLD_STR
+  HLD_PC -.guards.-&gt; HLD_WK
+  HLD_ST --&gt; HLD_TC
+  HLD_STR --&gt; HLD_TC
+  HLD_SD --&gt; HLD_Q7
+  HLD_SH --&gt; HLD_Q7
+  HLD_S15 --&gt; HLD_Q7
+  HLD_S15 --&gt; HLD_Q8
+  HLD_ST --&gt; HLD_Q8
+  HLD_STR --&gt; HLD_Q8
+  HLD_WK -.pairs.-&gt; HLD_Q7
+  HLD_Q7 --&gt; HLD_QB
+  HLD_Q8 --&gt; HLD_QB
+  HLD_WKL --&gt; HLD_QB --&gt; HLD_QR
+  HLD_QR --&gt; HLD_TG
+  HLD_SD --&gt; HLD_TG
+  HLD_SH --&gt; HLD_TG
+  HLD_S15 --&gt; HLD_TG
+  HLD_ST --&gt; HLD_TG
+  HLD_STR --&gt; HLD_TG
+  HLD_WK -.members.-&gt; HLD_TG
+  HLD_TG --&gt; HLD_JF
+  HLD_WF --&gt; HLD_TG
+  HLD_WF --&gt; HLD_JF
+  HLD_JF --&gt; HLD_PG
+  HLD_PG --&gt; HLD_T1 &amp; HLD_T2 &amp; HLD_T3 &amp; HLD_T4 &amp; HLD_T5 &amp; HLD_T6
+  HLD_QR -.same data.-&gt; HLD_HW
+  HLD_SD -.same tables.-&gt; HLD_HW
+  HLD_DB -.lists.-&gt; HLD_PG
+  HLD_NAV -.links.-&gt; HLD_PG
+  classDef done fill:#999999,stroke:#CC0000,color:#000000;
+  classDef added fill:#555555,stroke:#CC0000,color:#ffffff,stroke-dasharray: 5 3;
+  class HLD_SD,HLD_SH,HLD_S15,HLD_ST,HLD_STR,HLD_QR,HLD_WK,HLD_DR,HLD_PC,HLD_TC,HLD_WKL,HLD_Q7,HLD_Q8,HLD_QB,HLD_HW,HLD_DB,HLD_NAV done;
+  class HLD_TG,HLD_JF,HLD_WF,HLD_PG,HLD_T1,HLD_T2,HLD_T3,HLD_T4,HLD_T5,HLD_T6 added;
+  click HLD_SD "https://github.com/JohnGavin/historical/blob/main/scripts/hl_history_guard.R#L79" "spot_daily: one of the bar tables of HL_HIST_TABLES." _blank
+  click HLD_SH "https://github.com/JohnGavin/historical/blob/main/scripts/hl_history_guard.R#L79" "spot_hourly: hourly bars of the same markets." _blank
+  click HLD_S15 "https://github.com/JohnGavin/historical/blob/main/scripts/hl_history_guard.R#L79" "spot_15m: fifteen-minute bars; they start later than the daily ones, so the page zooms to them for recent dates only." _blank
+  click HLD_ST "https://github.com/JohnGavin/historical/blob/main/docs/DATA_SOURCES.md#L50" "spot_trades: one file per day; days before the collector started hold only a snapshot of the latest trades." _blank
+  click HLD_STR "https://github.com/JohnGavin/historical/blob/main/docs/DATA_SOURCES.md#L50" "spot_trades_runs: the ledger, one row per stored chunk; it says what the collector covered." _blank
+  click HLD_QR "https://github.com/JohnGavin/historical/blob/main/R/hl_quality_results.R#L22" "quality_results.parquet: check rows, depeg-day rows and table-column rows; HLQ_RESULTS_COLS is its schema." _blank
+  click HLD_WK "https://github.com/JohnGavin/historical/blob/main/cloudflare/hl-trades-collector/worker.js#L41" "COINS: the one machine-readable list of the stablecoin pairs; the judged ones are the members of this page." _blank
+  click HLD_DR "https://github.com/JohnGavin/historical/blob/main/scripts/drain_hl_trades_d1.R#L334" "hl_trades_drain_run: moves the collector's stored trades into the day files and the ledger." _blank
+  click HLD_PC "https://github.com/JohnGavin/historical/blob/main/scripts/check_hl_trades_pairs.R#L25" "hl_pairs_listed reads COINS; a weekly check compares it with the exchange's spot list." _blank
+  click HLD_TC "https://github.com/JohnGavin/historical/blob/main/scripts/check_hl_trades_coverage.R#L364" "hl_tcov_check: the daily coverage gate, at most a small share of trades lost per pair." _blank
+  click HLD_WKL "https://github.com/JohnGavin/historical/blob/main/.github/workflows/hl-weekly.yml#L295" "The weekly run's Quality report step writes quality_results.parquet." _blank
+  click HLD_Q7 "https://github.com/JohnGavin/historical/blob/main/R/hl_quality.R#L435" "hl_q7_peg_outliers: bars further from the peg than the limit; PASS or FAIL only for one-to-one pairs, others INDETERMINATE with a reason." _blank
+  click HLD_Q8 "https://github.com/JohnGavin/historical/blob/main/R/hl_quality.R#L885" "hl_q8_trades_vs_bars: collected trades against each bar's trade count; the drilldown's complete and incomplete labels use its coverage rule." _blank
+  click HLD_QB "https://github.com/JohnGavin/historical/blob/main/R/hl_quality_results.R#L178" "hl_qr_build: turns the check results into one typed table." _blank
+  click HLD_TG "https://github.com/JohnGavin/historical/blob/main/R/hl_dashboard/_targets.R#L81" "The dashboard's own targets file: a throw-away store per run, every error read back." _blank
+  click HLD_JF "https://github.com/JohnGavin/historical/blob/main/R/hl_dashboard.R#L499" "hl_dash_write: the JSON files and manifest.json (name, rows, bytes, sha256)." _blank
+  click HLD_WF "https://github.com/JohnGavin/historical/blob/main/.github/workflows/hl-dashboard.yml#L1" "The workflow that runs after the weekly run and publishes the data files only; it never pushes to main." _blank
+  click HLD_PG "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid-data.qmd#L48" "This page: a tabset per asset class; the first is Stablecoins." _blank
+  click HLD_T1 "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid-data.qmd#L68" "Quality: the checks of the chosen pair, worst first." _blank
+  click HLD_T2 "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid-data.qmd#L78" "Peg: distance from the peg in bps with a range slider." _blank
+  click HLD_T3 "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid-data.qmd#L89" "Depeg days: Q7's days, opening to bars and trades." _blank
+  click HLD_T4 "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid-data.qmd#L99" "Volume (estimate): base volume times close, labelled an estimate." _blank
+  click HLD_T5 "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid-data.qmd#L109" "Liquidity proxy: the high-low range of the fifteen-minute bars." _blank
+  click HLD_T6 "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid-data.qmd#L119" "Schema: columns, types, rows and missing share per table." _blank
+  click HLD_HW "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid.qmd#L2" "The Hyperliquid cost-of-beta page: same styling, a different question." _blank
+  click HLD_DB "https://github.com/JohnGavin/historical/blob/main/docs/DASHBOARDS.md#L52" "docs/DASHBOARDS.md: the inventory this page was placed against." _blank
+  click HLD_NAV "https://github.com/JohnGavin/historical/blob/main/docs/vignette-shared.js#L163" "HD_SITE_NAV: the one home of the site's page list; Data is a menu." _blank
+</pre>
+</div>
+<script type="module">
+import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs";
+mermaid.initialize({startOnLoad: false, securityLevel: "loose", theme: "dark", themeVariables: {background: "#000", primaryColor: "#999", lineColor: "#C00", primaryTextColor: "#000"}});
+await mermaid.run({nodes: [document.getElementById("hl-dag")]});
+</script>
+</section>
+<section id="related-pages" class="level4">
+<h4 class="anchored" data-anchor-id="related-pages">Related pages</h4>
+<ul>
+<li><strong><a href="hyperliquid.html">Hyperliquid: what holding beta costs</a></strong>: the perpetual-market page; this page answers a different question (is the stablecoin data sound) and shares its styling.</li>
+<li><strong><a href="index.html#datasets">Site data catalogue</a></strong>: the dataset table the Data menu entry sits beside.</li>
+</ul>
+</section>
+
+</main>
+<!-- /main column -->
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    // Ensure there is a toggle, if there isn't float one in the top right
+    if (window.document.querySelector('.quarto-color-scheme-toggle') === null) {
+      const a = window.document.createElement('a');
+      a.classList.add('top-right');
+      a.classList.add('quarto-color-scheme-toggle');
+      a.href = "";
+      a.onclick = function() { try { window.quartoToggleColorScheme(); } catch {} return false; };
+      const i = window.document.createElement("i");
+      i.classList.add('bi');
+      a.appendChild(i);
+      window.document.body.appendChild(a);
+    }
+    setColorSchemeToggle(hasAlternateSentinel())
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+     var links = window.document.querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+        }
+      }
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          let top = null;
+          let height = null;
+          let parent = null;
+          if (lineIds.length > 0) {
+              //compute the position of the single el (top and bottom and make a div)
+              const el = window.document.getElementById(lineIds[0]);
+              top = el.offsetTop;
+              height = el.offsetHeight;
+              parent = el.parentElement.parentElement;
+            if (lineIds.length > 1) {
+              const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+              const bottom = lastEl.offsetTop + lastEl.offsetHeight;
+              height = bottom - top;
+            }
+            if (top !== null && height !== null && parent !== null) {
+              // cook up a div (if necessary) and position it 
+              let div = window.document.getElementById("code-annotation-line-highlight");
+              if (div === null) {
+                div = window.document.createElement("div");
+                div.setAttribute("id", "code-annotation-line-highlight");
+                div.style.position = 'absolute';
+                parent.appendChild(div);
+              }
+              div.style.top = top - 2 + "px";
+              div.style.height = height + 4 + "px";
+              div.style.left = 0;
+              let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+              if (gutterDiv === null) {
+                gutterDiv = window.document.createElement("div");
+                gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+                gutterDiv.style.position = 'absolute';
+                const codeCell = window.document.getElementById(targetCell);
+                const gutter = codeCell.querySelector('.code-annotation-gutter');
+                gutter.appendChild(gutterDiv);
+              }
+              gutterDiv.style.top = top - 2 + "px";
+              gutterDiv.style.height = height + 4 + "px";
+            }
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+</div> <!-- /content -->
+<script src="hyperliquid-data.js"></script>
+
+
+
+
+</body></html>
