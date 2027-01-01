@@ -7,15 +7,28 @@
 hd_download(dataset = NULL, force = FALSE)
 }
 \arguments{
-\item{dataset}{Dataset name(s). If NULL, downloads all registered datasets.}
+\item{dataset}{Dataset name(s). If NULL, downloads every registered
+\verb{hf://} dataset except the \verb{hl_*} tables.}
 
 \item{force}{If TRUE, re-download even if cached file exists.}
 }
 \value{
-Invisibly, paths to cached files.
+Invisibly, a named character vector of cached file paths. An
+unknown name, a dataset without an \verb{hf://} address and a failed download
+give \code{NA} for that name (a warning says why for a failed download).
 }
 \description{
-Downloads Parquet files from HF for offline use.
+Downloads Parquet files from Hugging Face for offline use. Each \verb{hf://}
+address is fetched from its \verb{https://huggingface.co/.../resolve/...} URL,
+into a temporary file inside the cache folder that is renamed on success, so
+a failed or interrupted download leaves no file behind.
+}
+\details{
+With \code{dataset = NULL} every registered dataset that has an \verb{hf://} address is
+downloaded except the \verb{hl_*} Hyperliquid tables (about 400 MB together,
+#1169); those are downloaded only when named. Datasets without an \verb{hf://}
+address (\code{alphavantage_daily}, \code{jst_macrohistory}) are skipped: use their own
+helpers.
 }
 \seealso{
 Other infrastructure: 
