@@ -248,7 +248,7 @@ hd_ohlcv_single <- function(ticker, dataset, from, to, local, collect) {
     hd_dataset_source(dataset, local)
   }
 
-  lf <- duckplyr::read_parquet_duckdb(source_path) |>
+  lf <- hd_read_parquet(source_path) |>
     dplyr::filter(ticker %in% !!ticker) |>
     dplyr::arrange(ticker, date)
 
@@ -374,7 +374,7 @@ hd_lazy <- function(dataset = "equity_daily", local = FALSE) {
 
   path <- hd_dataset_source(dataset, local)
 
-  lf <- duckplyr::read_parquet_duckdb(path)
+  lf <- hd_read_parquet(path)
 
   # Backward-compat alias: cached parquets written before #325 use 'adjusted'
   # (the old yfinance column name from fetch_equity.py).  New parquets use
@@ -423,7 +423,7 @@ hd_macro <- function(series_id, from = NULL, to = NULL,
     hd_dataset_source("macro_daily", local)
   }
 
-  lf <- duckplyr::read_parquet_duckdb(source_path) |>
+  lf <- hd_read_parquet(source_path) |>
     dplyr::filter(series_id %in% !!series_id) |>
     dplyr::arrange(series_id, date)
 
@@ -461,7 +461,7 @@ hd_macro <- function(series_id, from = NULL, to = NULL,
 hd_macro_series <- function(local = FALSE) {
   source_path <- hd_dataset_source("macro_daily", local)
 
-  duckplyr::read_parquet_duckdb(source_path) |>
+  hd_read_parquet(source_path) |>
     dplyr::distinct(series_id) |>
     dplyr::arrange(series_id) |>
     dplyr::collect() |>
@@ -486,7 +486,7 @@ hd_factors <- function(dataset = "FF3", frequency = "daily",
                        collect = TRUE) {
   source_path <- hd_dataset_source("factors", local)
 
-  lf <- duckplyr::read_parquet_duckdb(source_path) |>
+  lf <- hd_read_parquet(source_path) |>
     dplyr::filter(dataset == !!dataset, frequency == !!frequency) |>
     dplyr::arrange(date)
 

@@ -157,25 +157,43 @@ local({
   }, error = function(e) NA_integer_)
 
   # Dataset registry table (rendered in the Datasets page): one row per entry of
-  # hd_datasets(); coverage (distinct tickers / series / factors and first year)
-  # is read from the parquet files. "—" means the query failed, not zero.
+  # hd_datasets(); coverage (distinct keys and first year) is read from the
+  # parquet files. The key is the first of ticker, series_id, factor_name, coin,
+  # dex in the schema; the date column is the entry's own `date_column`. Only the
+  # first four characters of its minimum are shown: the minimum of a text column
+  # is a truncated statistic (#1169), so a year is all that can be trusted.
+  # "n/a" = the entry has no such column (or no published file at all);
+  # "\u2014" = the query failed, which includes a registered file that is not
+  # published (fundamentals: HTTP 404, #1263). Never zero.
   ds_all <- tryCatch(hd_datasets(), error = function(e) NULL)
   dataset_rows <- NULL
   if (!is.null(ds_all)) {
     dataset_rows <- do.call(rbind, lapply(names(ds_all), function(nm) {
       ds <- ds_all[[nm]]
-      key <- intersect(c("ticker", "series_id", "factor_name"), ds$schema)[1]
-      coverage <- tryCatch({
-        if (is.na(ds$url) || is.na(key) || !"date" %in% ds$schema ||
-            !grepl("hf://", ds$url, fixed = TRUE)) stop("no coverage query")
-        r <- duckplyr::read_parquet_duckdb(ds$url) |>
-          dplyr::summarise(n = dplyr::n_distinct(!!rlang::sym(key)),
-                           first = min(date, na.rm = TRUE)) |>
-          dplyr::collect()
-        unit <- c(ticker = "tickers", series_id = "series", factor_name = "factors")[[key]]
-        paste0(format(r$n[[1]], big.mark = ","), " ", unit, ", from ",
-               substr(as.character(r$first[[1]]), 1L, 4L))
-      }, error = function(e) "\u2014")
+      key <- intersect(c("ticker", "series_id", "factor_name", "coin", "dex"), ds$schema)[1]
+      dcol <- ds$date_column
+      has_file <- !is.na(ds$url) && grepl("hf://", ds$url, fixed = TRUE)
+      coverage <- if (!has_file || (is.na(key) && is.na(dcol))) {
+        "n/a"
+      } else {
+        tryCatch({
+          src <- hd_read_parquet(ds$url)
+          r <- if (!is.na(key) && !is.na(dcol)) {
+            dplyr::summarise(src, n = dplyr::n_distinct(!!rlang::sym(key)),
+                             first = min(!!rlang::sym(dcol), na.rm = TRUE))
+          } else if (!is.na(key)) {
+            dplyr::summarise(src, n = dplyr::n_distinct(!!rlang::sym(key)))
+          } else {
+            dplyr::summarise(src, first = min(!!rlang::sym(dcol), na.rm = TRUE))
+          }
+          r <- dplyr::collect(r)
+          unit <- c(ticker = "tickers", series_id = "series", factor_name = "factors",
+                    coin = "coins", dex = "venues")
+          n_txt <- if (is.na(key)) "n/a" else paste0(format(r$n[[1]], big.mark = ","), " ", unit[[key]])
+          from_txt <- if (is.na(dcol)) "n/a" else substr(as.character(r$first[[1]]), 1L, 4L)
+          paste0(n_txt, ", from ", from_txt)
+        }, error = function(e) "\u2014")
+      }
       what <- sub("\\. .*$", "", ds$description)
       if (isTRUE(ds$survivorship_biased)) what <- paste0(what, " (survivorship-biased)")
       data.frame(dataset = nm, frequency = ds$frequency, coverage = coverage,
@@ -322,7 +340,7 @@ if (is.null(dataset_rows) || nrow(dataset_rows) == 0L) {
   )
   DT::datatable(
     tbl,
-    caption = hd_caption("Datasets in the registry. Every figure is read from hd_datasets() and the parquet files at render time."),
+    caption = hd_caption("Datasets in the registry. Every figure is read from hd_datasets() and the parquet files at render time. \"n/a\" means the registry declares no such column or file; \"—\" means the file could not be read at render time (or is not published)."),
     rownames = FALSE,
     options = list(dom = "t", paging = FALSE, ordering = FALSE, autoWidth = FALSE)
   )

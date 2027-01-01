@@ -31,7 +31,7 @@
 #'
 #' - `expected_update_days`: an integer (days between refreshes, taken from
 #'   the dataset's documented schedule), the string `"archived"` (no refresh
-#'   by decision, see `docs/DATA_SOURCING_LESSONS.md`; not judged for age),
+#'   by decision; not judged for age; the reason for each is listed below),
 #'   the string `"no-scheduled-refresh"` (nothing refreshes it today: a recorded
 #'   fact, not a decision that it should stay so; the entry then carries the
 #'   field `no_scheduled_refresh_reason`, a non-empty string stating only
@@ -61,10 +61,24 @@
 #' `.github/workflows/crypto-volume-daily.yml` refreshes it once a day
 #' (06:41 UTC). The 14 `hl_*` Hyperliquid tables are 7 because
 #' `.github/workflows/hl-weekly.yml` runs weekly. No other dataset has a
-#' documented refresh schedule today: the eight datasets `factors`, `metadata`,
-#' `macro_vintages`, `metadata_amendments`, `jst_macrohistory`,
-#' `alphavantage_daily`, `fundamentals` and `kraken_ohlcvt` are marked
-#' `"no-scheduled-refresh"`, each with its reason.
+#' documented refresh schedule today: the five datasets `factors`, `metadata`,
+#' `macro_vintages`, `metadata_amendments` and `kraken_ohlcvt` are marked
+#' `"no-scheduled-refresh"`, each with its reason, and five are `"archived"`.
+#'
+#' Why each `"archived"` entry is archived (a decision, each one line to revert;
+#' owner decisions of #1282):
+#'
+#' - `equity_daily` and `macro_daily`: the source snapshots are frozen
+#'   (`docs/DATA_SOURCING_LESSONS.md`).
+#' - `jst_macrohistory`: a fixed release (Release 6, 1870-2020); a new release is
+#'   a deliberate change of the registry URL, not a refresh.
+#' - `alphavantage_daily`: not a snapshot; `hd_alphavantage()` fetches it on
+#'   demand, so an age is not applicable.
+#' - `fundamentals`: the pilot file is not published on Hugging Face (HTTP 404,
+#'   checked 2027-01-01). `scripts/fetch_fundamentals_edgar.R` writes it to
+#'   `data/dist/fundamentals.parquet`; read it with `HD_CACHE_DIR` pointed at that
+#'   folder and `hd_fundamentals(local = TRUE)`. Whether to publish it is a
+#'   separate owner choice (a public upload, #1258).
 #'
 #' ## Solana volumes (#871)
 #'
@@ -198,7 +212,7 @@ hd_core_datasets <- function() {
       frequency = "append-only",
       expected_update_days = "no-scheduled-refresh",
       no_scheduled_refresh_reason =
-        "No workflow under .github/workflows/ refreshes it.",
+        "Written only by scripts/enrich_metadata.py in the run that rewrites metadata; moves with metadata, whose upload is manual (issue #1258).",
       date_column = NA_character_,
       description = "PIT log of all metadata changes: computed fields, enrichments, corrections"
     ),
@@ -210,9 +224,7 @@ hd_core_datasets <- function() {
                  "pop", "unemp", "stir", "ltrate", "xrusd", "debtgdp",
                  "tloans", "tmort", "crisisJST", "money", "narrowm"),
       frequency = "annual",
-      expected_update_days = "no-scheduled-refresh",
-      no_scheduled_refresh_reason =
-        "No workflow under .github/workflows/ refreshes it. The source is a free download from macrohistory.net, read with hd_jst().",
+      expected_update_days = "archived",
       date_column = NA_character_,
       description = paste0(
         "Jorda-Schularick-Taylor Macrohistory Database (Release 6): ",
@@ -226,9 +238,7 @@ hd_core_datasets <- function() {
       schema = c("date", "open", "high", "low", "close",
                  "adjusted_close", "volume", "ticker"),
       frequency = "daily",
-      expected_update_days = "no-scheduled-refresh",
-      no_scheduled_refresh_reason =
-        "No workflow under .github/workflows/ refreshes it. It is not a parquet snapshot: hd_alphavantage(ticker) fetches it on demand.",
+      expected_update_days = "archived",
       date_column = "date",
       description = paste0(
         "US equities daily adjusted OHLCV via AlphaVantage API (not a parquet snapshot). ",
@@ -248,9 +258,7 @@ hd_core_datasets <- function() {
                  "xbrl_tag", "original_value", "latest_value", "restated",
                  "source"),
       frequency = "filing",
-      expected_update_days = "no-scheduled-refresh",
-      no_scheduled_refresh_reason =
-        "No workflow under .github/workflows/ refreshes it. Its pilot coverage is built by scripts/fetch_fundamentals_edgar.R.",
+      expected_update_days = "archived",
       date_column = NA_character_,
       description = paste0(
         "SEC EDGAR XBRL company-fundamentals revision triangle: one row ",
@@ -265,7 +273,11 @@ hd_core_datasets <- function() {
         "and 4 XBRL tags (Revenues, EarningsPerShareDiluted, ",
         "StockholdersEquity, NetCashProvidedByUsedInOperatingActivities) ",
         "via scripts/fetch_fundamentals_edgar.R. NOT a broad-universe ",
-        "dataset -- a ticker outside the pilot list returns zero rows."
+        "dataset -- a ticker outside the pilot list returns zero rows. ",
+        "NOT PUBLISHED: the file is not on Hugging Face (HTTP 404, checked ",
+        "2027-01-01). scripts/fetch_fundamentals_edgar.R writes it to ",
+        "data/dist/fundamentals.parquet; read it with HD_CACHE_DIR set to that ",
+        "folder and hd_fundamentals(local = TRUE)."
       )
     ),
     kraken_ohlcvt = list(
@@ -426,7 +438,7 @@ hd_tickers <- function(dataset = "equity_daily") {
     ))
   }
 
-  duckplyr::read_parquet_duckdb(hd_dataset_source(dataset)) |>
+  hd_read_parquet(hd_dataset_source(dataset)) |>
     dplyr::distinct(ticker) |>
     dplyr::arrange(ticker) |>
     dplyr::collect() |>

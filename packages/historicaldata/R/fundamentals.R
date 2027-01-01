@@ -125,7 +125,7 @@ hd_fundamentals <- function(ticker = NULL, xbrl_tag = NULL, as_of = NULL,
     cli::cli_abort("Unknown dataset: {.val fundamentals}. See {.fn hd_datasets}.")
   }
 
-  lf <- duckplyr::read_parquet_duckdb(hd_dataset_source("fundamentals", local))
+  lf <- hd_read_parquet(hd_dataset_source("fundamentals", local))
 
   # A parquet without `cik` predates #865; fail loudly rather than return an
   # output that cannot distinguish issuers sharing a recycled ticker.

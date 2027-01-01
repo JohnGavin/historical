@@ -42,7 +42,7 @@ series, not how often the source is refreshed.
 \itemize{
 \item \code{expected_update_days}: an integer (days between refreshes, taken from
 the dataset's documented schedule), the string \code{"archived"} (no refresh
-by decision, see \code{docs/DATA_SOURCING_LESSONS.md}; not judged for age),
+by decision; not judged for age; the reason for each is listed below),
 the string \code{"no-scheduled-refresh"} (nothing refreshes it today: a recorded
 fact, not a decision that it should stay so; the entry then carries the
 field \code{no_scheduled_refresh_reason}, a non-empty string stating only
@@ -73,10 +73,25 @@ it once a day. \code{crypto_volume_daily} is 1 because
 \code{.github/workflows/crypto-volume-daily.yml} refreshes it once a day
 (06:41 UTC). The 14 \verb{hl_*} Hyperliquid tables are 7 because
 \code{.github/workflows/hl-weekly.yml} runs weekly. No other dataset has a
-documented refresh schedule today: the eight datasets \code{factors}, \code{metadata},
-\code{macro_vintages}, \code{metadata_amendments}, \code{jst_macrohistory},
-\code{alphavantage_daily}, \code{fundamentals} and \code{kraken_ohlcvt} are marked
-\code{"no-scheduled-refresh"}, each with its reason.
+documented refresh schedule today: the five datasets \code{factors}, \code{metadata},
+\code{macro_vintages}, \code{metadata_amendments} and \code{kraken_ohlcvt} are marked
+\code{"no-scheduled-refresh"}, each with its reason, and five are \code{"archived"}.
+
+Why each \code{"archived"} entry is archived (a decision, each one line to revert;
+owner decisions of #1282):
+\itemize{
+\item \code{equity_daily} and \code{macro_daily}: the source snapshots are frozen
+(\code{docs/DATA_SOURCING_LESSONS.md}).
+\item \code{jst_macrohistory}: a fixed release (Release 6, 1870-2020); a new release is
+a deliberate change of the registry URL, not a refresh.
+\item \code{alphavantage_daily}: not a snapshot; \code{hd_alphavantage()} fetches it on
+demand, so an age is not applicable.
+\item \code{fundamentals}: the pilot file is not published on Hugging Face (HTTP 404,
+checked 2027-01-01). \code{scripts/fetch_fundamentals_edgar.R} writes it to
+\code{data/dist/fundamentals.parquet}; read it with \code{HD_CACHE_DIR} pointed at that
+folder and \code{hd_fundamentals(local = TRUE)}. Whether to publish it is a
+separate owner choice (a public upload, #1258).
+}
 }
 
 \subsection{Solana volumes (#871)}{

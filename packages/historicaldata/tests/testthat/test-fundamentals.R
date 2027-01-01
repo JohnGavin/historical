@@ -115,3 +115,26 @@ test_that("hd_fundamentals API stability snapshot", {
   expect_snapshot(names(result))
   expect_snapshot(nrow(result))
 })
+
+# The registry marks fundamentals "archived" because its hf:// file is not
+# published (#1282): the pilot file is read from a local folder instead, through
+# HD_CACHE_DIR and local = TRUE. The fixture holds a value no sample file has, so
+# a pass proves this file was read.
+test_that("hd_fundamentals(local = TRUE) reads a pilot file from HD_CACHE_DIR (#1282)", {
+  skip_if_not_installed("arrow")
+  cache_dir <- withr::local_tempdir()
+  withr::local_envvar(HD_CACHE_DIR = cache_dir, HD_USE_SAMPLE_DATA = "")
+  arrow::write_parquet(
+    tibble::tibble(
+      ticker = "ZZPILOT", cik = "0000000042", fiscal_period = "2020-FY",
+      period_end = as.Date("2020-12-31"), first_filed = as.Date("2021-02-15"),
+      xbrl_tag = "Revenues", original_value = 123456789.5,
+      latest_value = 123456789.5, restated = FALSE, source = "fixture"
+    ),
+    file.path(cache_dir, "fundamentals.parquet")
+  )
+  res <- hd_fundamentals("ZZPILOT", local = TRUE)
+  expect_identical(nrow(res), 1L)
+  expect_equal(res$original_value, 123456789.5)
+  expect_identical(res$source, "fixture")
+})

@@ -60,7 +60,7 @@ hd_kraken_ohlcvt <- function(ticker = NULL, interval_min = 60L,
     ds$url
   }
 
-  lf <- duckplyr::read_parquet_duckdb(source_path) |>
+  lf <- hd_read_parquet(source_path) |>
     dplyr::filter(interval_min == !!as.integer(interval_min))
 
   if (!is.null(ticker)) {

@@ -65,33 +65,30 @@
         ..$ schema                     : chr [1:9] "ticker" "field" "old_value" "new_value" ...
         ..$ frequency                  : chr "append-only"
         ..$ expected_update_days       : chr "no-scheduled-refresh"
-        ..$ no_scheduled_refresh_reason: chr "No workflow under .github/workflows/ refreshes it."
+        ..$ no_scheduled_refresh_reason: chr "Written only by scripts/enrich_metadata.py in the run that rewrites metadata; moves with metadata, whose upload"| __truncated__
         ..$ date_column                : chr NA
         ..$ description                : chr "PIT log of all metadata changes: computed fields, enrichments, corrections"
-       $ jst_macrohistory     :List of 7
-        ..$ url                        : chr "https://www.macrohistory.net/app/download/9834512469/JSTdatasetR6.dta"
-        ..$ schema                     : chr [1:27] "iso" "year" "eq_tr" "bond_tr" ...
-        ..$ frequency                  : chr "annual"
-        ..$ expected_update_days       : chr "no-scheduled-refresh"
-        ..$ no_scheduled_refresh_reason: chr "No workflow under .github/workflows/ refreshes it. The source is a free download from macrohistory.net, read with hd_jst()."
-        ..$ date_column                : chr NA
-        ..$ description                : chr "Jorda-Schularick-Taylor Macrohistory Database (Release 6): 18 countries, 1870-2020, annual returns for equity, "| __truncated__
-       $ alphavantage_daily   :List of 7
-        ..$ url                        : chr NA
-        ..$ schema                     : chr [1:8] "date" "open" "high" "low" ...
-        ..$ frequency                  : chr "daily"
-        ..$ expected_update_days       : chr "no-scheduled-refresh"
-        ..$ no_scheduled_refresh_reason: chr "No workflow under .github/workflows/ refreshes it. It is not a parquet snapshot: hd_alphavantage(ticker) fetches it on demand."
-        ..$ date_column                : chr "date"
-        ..$ description                : chr "US equities daily adjusted OHLCV via AlphaVantage API (not a parquet snapshot). Use hd_alphavantage(ticker) to "| __truncated__
-       $ fundamentals         :List of 7
-        ..$ url                        : chr "hf://datasets/JohnGavin/finance-data/fundamentals.parquet"
-        ..$ schema                     : chr [1:10] "ticker" "cik" "fiscal_period" "period_end" ...
-        ..$ frequency                  : chr "filing"
-        ..$ expected_update_days       : chr "no-scheduled-refresh"
-        ..$ no_scheduled_refresh_reason: chr "No workflow under .github/workflows/ refreshes it. Its pilot coverage is built by scripts/fetch_fundamentals_edgar.R."
-        ..$ date_column                : chr NA
-        ..$ description                : chr "SEC EDGAR XBRL company-fundamentals revision triangle: one row per (ticker, xbrl_tag, fiscal_period), carrying "| __truncated__
+       $ jst_macrohistory     :List of 6
+        ..$ url                 : chr "https://www.macrohistory.net/app/download/9834512469/JSTdatasetR6.dta"
+        ..$ schema              : chr [1:27] "iso" "year" "eq_tr" "bond_tr" ...
+        ..$ frequency           : chr "annual"
+        ..$ expected_update_days: chr "archived"
+        ..$ date_column         : chr NA
+        ..$ description         : chr "Jorda-Schularick-Taylor Macrohistory Database (Release 6): 18 countries, 1870-2020, annual returns for equity, "| __truncated__
+       $ alphavantage_daily   :List of 6
+        ..$ url                 : chr NA
+        ..$ schema              : chr [1:8] "date" "open" "high" "low" ...
+        ..$ frequency           : chr "daily"
+        ..$ expected_update_days: chr "archived"
+        ..$ date_column         : chr "date"
+        ..$ description         : chr "US equities daily adjusted OHLCV via AlphaVantage API (not a parquet snapshot). Use hd_alphavantage(ticker) to "| __truncated__
+       $ fundamentals         :List of 6
+        ..$ url                 : chr "hf://datasets/JohnGavin/finance-data/fundamentals.parquet"
+        ..$ schema              : chr [1:10] "ticker" "cik" "fiscal_period" "period_end" ...
+        ..$ frequency           : chr "filing"
+        ..$ expected_update_days: chr "archived"
+        ..$ date_column         : chr NA
+        ..$ description         : chr "SEC EDGAR XBRL company-fundamentals revision triangle: one row per (ticker, xbrl_tag, fiscal_period), carrying "| __truncated__
        $ kraken_ohlcvt        :List of 7
         ..$ url                        : chr "hf://datasets/JohnGavin/finance-data/kraken_ohlcvt.parquet"
         ..$ schema                     : chr [1:10] "ticker" "pair" "interval_min" "time" ...

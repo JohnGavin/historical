@@ -23,7 +23,7 @@ hd_search <- function(pattern, dataset = NULL, collect = TRUE) {
   # regexp_matches and LOWER are DuckDB functions that duckplyr has no R
   # translation for; dd$<fn>() calls them directly inside the lazy pipeline.
   # The pattern travels as a value, never as SQL text.
-  lf <- duckplyr::read_parquet_duckdb(hd_dataset_source("metadata")) |>
+  lf <- hd_read_parquet(hd_dataset_source("metadata")) |>
     dplyr::filter(
       dd$regexp_matches(ticker, !!pattern) |
         dd$regexp_matches(dd$lower(long_name), dd$lower(!!pattern))
@@ -54,7 +54,7 @@ hd_search <- function(pattern, dataset = NULL, collect = TRUE) {
 hd_summary <- function(collect = TRUE) {
   ds <- hd_datasets()[["metadata"]]
 
-  lf <- duckplyr::read_parquet_duckdb(ds$url) |>
+  lf <- hd_read_parquet(ds$url) |>
     dplyr::summarise(
       n_tickers = dplyr::n(),
       total_obs = sum(total_obs, na.rm = TRUE),
@@ -87,7 +87,7 @@ hd_summary <- function(collect = TRUE) {
 #' @family discovery
 #' @export
 hd_exchanges <- function(dataset = NULL) {
-  lf <- duckplyr::read_parquet_duckdb(hd_dataset_source("metadata"))
+  lf <- hd_read_parquet(hd_dataset_source("metadata"))
   if (!is.null(dataset)) {
     lf <- dplyr::filter(lf, dataset == !!dataset)
   }
@@ -125,7 +125,7 @@ hd_ticker_meta <- function(tickers, collect = TRUE) {
   tickers <- as.character(tickers)
   ds <- hd_datasets()[["metadata"]]
 
-  lf <- duckplyr::read_parquet_duckdb(ds$url) |>
+  lf <- hd_read_parquet(ds$url) |>
     dplyr::filter(ticker %in% !!tickers) |>
     dplyr::select(ticker, long_name, currency, exchange, market_cap, volume_avg,
                   yield_pct, beta_3yr, start_date, end_date, total_obs) |>
@@ -151,7 +151,7 @@ hd_ticker_meta <- function(tickers, collect = TRUE) {
 hd_ticker_info <- function(ticker, collect = TRUE) {
   ds <- hd_datasets()[["metadata"]]
 
-  lf <- duckplyr::read_parquet_duckdb(ds$url) |>
+  lf <- hd_read_parquet(ds$url) |>
     dplyr::filter(ticker == !!ticker)
 
   if (collect) {

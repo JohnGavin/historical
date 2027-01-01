@@ -10,7 +10,7 @@ utils::globalVariables(c(
 # Stops with a clear error when the file has neither the expected column.
 .hd_priced_lazy <- function(dataset, ds, call = rlang::caller_env()) {
   price_col <- if ("adjusted_close" %in% ds$schema) "adjusted_close" else "close"
-  lf <- duckplyr::read_parquet_duckdb(hd_dataset_source(dataset))
+  lf <- hd_read_parquet(hd_dataset_source(dataset))
   aliased <- .hd_alias_adjusted_close(lf, lf |> utils::head(0) |> dplyr::collect() |> names())
   if (!price_col %in% aliased$col_names) {
     cli::cli_abort(
