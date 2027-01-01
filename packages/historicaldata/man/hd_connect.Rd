@@ -14,6 +14,8 @@ Returns a DBI connection to an ephemeral DuckDB instance.
 DuckDB 0.10+ understands \verb{hf://datasets/...} URLs, but the httpfs extension
 serves them, so it is installed and loaded here. A clean CI runner without it
 failed every \verb{hf://} read (run 52810402149 of dashboard-freshness.yml).
+When the extension cannot be installed or loaded the connection is closed and
+an error is raised: a connection that cannot read \verb{hf://} is not returned.
 }
 \seealso{
 Other infrastructure: 

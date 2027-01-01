@@ -23,7 +23,7 @@ hd_top_by <- function(dataset, metric, n = 10, desc = TRUE) {
     cli::cli_abort("Invalid metric: {metric}. Valid: {paste(valid_metrics, collapse = ', ')}")
   }
 
-  df <- duckplyr::read_parquet_duckdb(hd_dataset_source("metadata")) |>
+  df <- hd_read_parquet(hd_dataset_source("metadata")) |>
     dplyr::filter(dataset == !!dataset) |>
     dplyr::collect()
   df <- df |> dplyr::filter(!is.na(.data[[metric]]))
@@ -95,7 +95,7 @@ hd_top_by <- function(dataset, metric, n = 10, desc = TRUE) {
 hd_most_volatile <- function(dataset = "equity_daily", n = 5, window_days = 21) {
   ds <- hd_datasets()[[dataset]]
   if (is.null(ds)) cli::cli_abort("Unknown dataset: {dataset}")
-  raw <- duckplyr::read_parquet_duckdb(hd_dataset_source(dataset)) |> dplyr::collect()
+  raw <- hd_read_parquet(hd_dataset_source(dataset)) |> dplyr::collect()
   price_col <- .pick_price_col(names(raw))
   .rolling_vol_rank(raw, price_col, window_days, n)
 }

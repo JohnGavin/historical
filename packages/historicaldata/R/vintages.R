@@ -21,7 +21,7 @@ utils::globalVariables(c("pub_date", ".release_n", "value", "final_value"))
 hd_macro_vintages <- function(series_id, from = NULL, to = NULL, release = "all") {
   ds <- hd_datasets()[["macro_vintages"]]
 
-  lf <- duckplyr::read_parquet_duckdb(ds$url)
+  lf <- hd_read_parquet(ds$url)
 
   if (!missing(series_id) && !is.null(series_id)) {
     lf <- lf |> dplyr::filter(series_id %in% !!series_id)

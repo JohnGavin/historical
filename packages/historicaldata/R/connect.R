@@ -4,6 +4,8 @@
 #' DuckDB 0.10+ understands `hf://datasets/...` URLs, but the httpfs extension
 #' serves them, so it is installed and loaded here. A clean CI runner without it
 #' failed every `hf://` read (run 52810402149 of dashboard-freshness.yml).
+#' When the extension cannot be installed or loaded the connection is closed and
+#' an error is raised: a connection that cannot read `hf://` is not returned.
 #'
 #' @return DBI connection object
 #' @family infrastructure
@@ -20,14 +22,78 @@ hd_connect <- function() {
       invisible(DBI::dbExecute(con, "LOAD httpfs"))
     },
     error = function(e) {
-      cli::cli_warn(c(
-        "!" = "httpfs extension not loaded: {conditionMessage(e)}",
-        "i" = "Non-HF HTTPS sources (local servers, custom Parquet URLs) will fail. hf:// still works."
-      ))
-      NULL
+      DBI::dbDisconnect(con, shutdown = TRUE)
+      cause <- gsub("\\s+", " ", conditionMessage(e))
+      cli::cli_abort(c(
+        "The httpfs extension could not be installed or loaded.",
+        "x" = "{cause}",
+        "i" = "Every {.val hf://} and other remote read needs it."
+      ), call = NULL)
     }
   )
   con
+}
+
+# Once-per-session record of the httpfs set-up done on duckplyr's connection.
+# The flag is set only after both statements succeeded, so a failure is retried.
+.hd_httpfs_state <- local({
+  s <- new.env(parent = emptyenv())
+  s$done <- FALSE
+  s
+})
+
+#' Make sure the httpfs extension is loaded on the connection duckplyr reads through
+#'
+#' DuckDB cannot read `hf://` (or any remote) Parquet until httpfs is installed
+#' and loaded; a fresh machine fails every remote read with 'Extension "httpfs"
+#' not found' (run 52810402149). Done once per `state`, with exactly the two
+#' statements the raw-SQL matcher treats as built in. The executor argument is
+#' deliberately named `dbExecute` (the matcher keys on the call name) and is
+#' injectable for tests, as in `cdc_ensure_httpfs()` of
+#' `scripts/check_dataset_cadence.R`.
+#'
+#' @param dbExecute Function taking one statement string.
+#' @param state Environment holding the `done` flag.
+#' @return `TRUE`, invisibly.
+#' @noRd
+hd_ensure_httpfs <- function(dbExecute = function(sql) duckplyr::db_exec(sql),
+                             state = .hd_httpfs_state) {
+  if (isTRUE(state$done)) return(invisible(TRUE))
+  tryCatch(
+    {
+      dbExecute("INSTALL httpfs")
+      dbExecute("LOAD httpfs")
+    },
+    error = function(e) {
+      cause <- gsub("\\s+", " ", conditionMessage(e))
+      cli::cli_abort(c(
+        "The httpfs extension could not be installed or loaded.",
+        "x" = "{cause}",
+        "i" = "Every {.val hf://} and other remote read needs it."
+      ), call = NULL)
+    }
+  )
+  state$done <- TRUE
+  invisible(TRUE)
+}
+
+#' Lazily read one Parquet file or URL, loading httpfs first for a remote source
+#'
+#' The one reader for the package: every accessor reads through here so a
+#' remote `hf://` source never reaches DuckDB before httpfs is loaded (#1284).
+#'
+#' @param src A local path or a URL (`scheme://...`).
+#' @param ensure Function run first for a remote source.
+#' @param reader Function that opens the Parquet source.
+#' @return A lazy duckplyr data frame.
+#' @noRd
+hd_read_parquet <- function(src, ensure = hd_ensure_httpfs,
+                            reader = duckplyr::read_parquet_duckdb) {
+  if (is.character(src) && length(src) == 1L && !is.na(src) &&
+        grepl("^[A-Za-z0-9]+://", src)) {
+    ensure()
+  }
+  reader(src)
 }
 
 #' Create a DuckDB connection over local cached Parquet files

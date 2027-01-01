@@ -15,7 +15,7 @@ hd_amendments <- function(ticker = NULL, collect = TRUE) {
     return(dplyr::tibble())
   }
 
-  lf <- duckplyr::read_parquet_duckdb(ds$url)
+  lf <- hd_read_parquet(ds$url)
   if (!is.null(ticker)) lf <- lf |> dplyr::filter(ticker == !!ticker)
 
   if (collect) dplyr::collect(lf) else lf
@@ -49,7 +49,7 @@ hd_metadata_amendments <- function(ticker = NULL, field = NULL, collect = TRUE) 
     ))
   }
 
-  lf <- duckplyr::read_parquet_duckdb(ds$url)
+  lf <- hd_read_parquet(ds$url)
   if (!is.null(ticker)) lf <- lf |> dplyr::filter(ticker == !!ticker)
   if (!is.null(field))  lf <- lf |> dplyr::filter(field == !!field)
   lf <- lf |> dplyr::arrange(dplyr::desc(amended_at), ticker, field)

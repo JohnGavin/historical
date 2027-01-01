@@ -426,7 +426,7 @@ hd_tickers <- function(dataset = "equity_daily") {
     ))
   }
 
-  duckplyr::read_parquet_duckdb(hd_dataset_source(dataset)) |>
+  hd_read_parquet(hd_dataset_source(dataset)) |>
     dplyr::distinct(ticker) |>
     dplyr::arrange(ticker) |>
     dplyr::collect() |>
