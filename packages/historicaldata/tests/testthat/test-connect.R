@@ -59,10 +59,7 @@ test_that("hd_connect() closes its connection and aborts when httpfs cannot be s
     },
     .package = "DBI"
   )
-  expect_error(
-    historicaldata::hd_connect(),
-    "httpfs extension could not be installed or loaded.*no network to download"
-  )
+  expect_snapshot(historicaldata::hd_connect(), error = TRUE)
   # The connection hd_connect() opened was the one the executor saw, and it is closed.
   expect_false(is.null(seen))
   expect_false(DBI::dbIsValid(seen))
