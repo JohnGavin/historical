@@ -342,6 +342,21 @@
       wb.appendChild(row([cell(r.check, '', help), cell(r.scope), cell(r.grain), cell(r.comparison), cell(r.status, 'st-' + r.status.replace(' ', '_')),
                           cell(r.n_problem === null ? '' : r.n_problem, 'num'), cell(r.reason)]));
     });
+    var wbad = function (st) { return whole.filter(function (r) { return r.status === st; }).map(function (r) { return r.check + ' on ' + r.scope; }); };
+    var wfail = wbad('FAIL'), windet = wbad('INDETERMINATE'), wnot = wbad('NOT RUN');
+    var wpart = function (label, a) { return a.length ? n0(a.length) + ' ' + label + ' (' + a.join(', ') + ')' : ''; };
+    var wparts = [wpart('FAIL', wfail), wpart('INDETERMINATE', windet), wpart('NOT RUN', wnot)].filter(function (x) { return x; });
+    caption('cap-quality-whole', {
+      what: 'Every whole-table check result the weekly run stored, worst first. Each one holds for every pair and is counted here, never in a pair\'s rows above.',
+      vars: 'one row per check and table; Problems counts what the check flagged; no units.',
+      labels: 'FAIL = a problem was found; INDETERMINATE = the check could not decide (the reason says why); NOT RUN = it did not run, which is never a pass.',
+      concl: whole.length === 0 ? 'no whole-table check result was stored.' :
+             wparts.length ? wparts.join('; ') + ', of ' + n0(whole.length) + ' whole-table rows. Read the reason, not only the status.' :
+             'none of the ' + n0(whole.length) + ' whole-table rows failed, was indeterminate or did not run.',
+      source: ['quality_results.parquet on Hugging Face, weekly run ', S.facts.quality_run_id, ', judged ', S.facts.judged_at, ' UTC.'],
+      see: 'the card above for this pair\'s own rows.',
+      gloss: [glossTerm('indeterminate', 'INDETERMINATE'), ' is a third outcome: the check could not be answered.']
+    });
     var fails = rows.filter(function (r) { return r.status === 'FAIL'; }).map(function (r) { return r.check + ' on ' + r.scope; });
     caption('cap-quality', {
       what: 'Every check result the weekly run stored for this pair, worst first (FAIL, INDETERMINATE, NOT RUN, shown, PASS). Checks that apply to a whole table, not one pair, are in the next card and are not counted here.',

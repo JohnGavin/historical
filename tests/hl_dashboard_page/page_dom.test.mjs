@@ -162,6 +162,14 @@ test('M1: a table-only check row (a failing gate) is in the whole-table card, no
   await select('@1');                                        // leave pair 1 selected, as the tests below expect
 });
 
+test('roborev 19644: a whole-table GATE FAIL is named in the whole-table card caption, counted 1, and not in the pair caption', async () => {
+  await select('@1');
+  const cap = document.querySelector('#cap-quality-whole').textContent;
+  assert.match(cap, /1 FAIL \(GATE on spot_15m\)/, cap);
+  assert.match(cap, /of 1 whole-table rows/, cap);
+  assert.doesNotMatch(document.querySelector('#cap-quality').textContent, /GATE/);
+});
+
 test('L6: the share of days beyond the limit is labelled with the whole history it is computed over', async () => {
   const cap = document.querySelector('#cap-peg').textContent;
   const label = document.querySelector('#peg-metrics tbody').children.map((r) => r.children[0].textContent).find((t) => /beyond the limit/.test(t));
