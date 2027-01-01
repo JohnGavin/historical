@@ -50,6 +50,24 @@ test_that("a failed httpfs set-up aborts with the cause and is retried", {
   expect_length(calls, 2L)
 })
 
+test_that("hd_connect() closes its connection and aborts when httpfs cannot be set up", {
+  seen <- NULL
+  testthat::local_mocked_bindings(
+    dbExecute = function(conn, statement, ...) {
+      seen <<- conn
+      stop("no network to download the extension")
+    },
+    .package = "DBI"
+  )
+  expect_error(
+    historicaldata::hd_connect(),
+    "httpfs extension could not be installed or loaded.*no network to download"
+  )
+  # The connection hd_connect() opened was the one the executor saw, and it is closed.
+  expect_false(is.null(seen))
+  expect_false(DBI::dbIsValid(seen))
+})
+
 test_that("no reader outside connect.R calls read_parquet_duckdb() directly", {
   r_dir <- test_path("..", "..", "R")
   skip_if_not(dir.exists(r_dir), "package R/ folder not reachable (installed-package run)")
