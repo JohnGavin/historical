@@ -201,6 +201,9 @@ var HD_SITE_NAV = [
     return fileOf(entry.href) === file;
   }
 
+  // Every link and every menu title, with what decides whether it is the current one, so a change of the
+  // address (#datasets) can refresh all of them, the entries inside a menu and the menu's own title too.
+  var refs = [];
   function link(entry, file, hash) {
     var a = document.createElement('a');
     a.href = entry.href;
@@ -209,7 +212,17 @@ var HD_SITE_NAV = [
       a.className = 'hd-current';
       a.setAttribute('aria-current', 'page');
     }
+    refs.push({ el: a, entry: entry });
     return a;
+  }
+  function refresh() {
+    var file = currentFile(), hash = window.location.hash;
+    refs.forEach(function (r) {
+      var cur = r.items ? r.items.some(function (it) { return isCurrent(it, file, hash); }) : isCurrent(r.entry, file, hash);
+      r.el.classList.toggle('hd-current', cur);
+      if (r.items) return;
+      if (cur) r.el.setAttribute('aria-current', 'page'); else r.el.removeAttribute('aria-current');
+    });
   }
 
   function build() {
@@ -238,6 +251,7 @@ var HD_SITE_NAV = [
       s.textContent = entry.label;
       var active = entry.items.some(function (it) { return isCurrent(it, file, hash); });
       if (active) { s.className = 'hd-current'; }
+      refs.push({ el: s, items: entry.items });
       d.appendChild(s);
       var menu = document.createElement('div');
       menu.className = 'hd-sitenav-menu';
@@ -272,13 +286,7 @@ var HD_SITE_NAV = [
         nav.querySelectorAll('details[open]').forEach(function (o) { o.open = false; });
       }
     });
-    window.addEventListener('hashchange', function () {
-      nav.querySelectorAll('a.hd-sitenav-top').forEach(function (a) {
-        var entry = HD_SITE_NAV.filter(function (x) { return x.href === a.getAttribute('href'); })[0];
-        var cur = entry && isCurrent(entry, currentFile(), window.location.hash);
-        a.classList.toggle('hd-current', !!cur);
-      });
-    });
+    window.addEventListener('hashchange', refresh);
   }
   document.addEventListener('DOMContentLoaded', build);
 })();

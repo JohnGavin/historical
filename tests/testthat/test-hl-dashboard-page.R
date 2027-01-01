@@ -13,12 +13,12 @@ testthat::local_edition(3)
   list(status = attr(out, "status") %||% 0L, out = out)
 }
 
-test_that("the page's node tests pass (grain swap, missing fact, maximise guard, drilldown labels, ?data= origin)", {
+test_that("the page's node tests pass (pure functions; the page run against a stand-in browser; the site menu)", {
   node <- Sys.which("node")
   testthat::skip_if(!nzchar(node), "node is not on PATH (nodejs is in the dev shell in flake.nix)")
-  test_file <- file.path(.hdf_root(), "tests", "hl_dashboard_page", "page.test.mjs")
-  expect_true(file.exists(test_file))
-  out <- suppressWarnings(system2(node, c("--test", shQuote(test_file)), stdout = TRUE, stderr = TRUE))
+  test_files <- file.path(.hdf_root(), "tests", "hl_dashboard_page", c("page.test.mjs", "page_dom.test.mjs", "nav.test.mjs"))
+  expect_true(all(file.exists(test_files)))
+  out <- suppressWarnings(system2(node, c("--test", shQuote(test_files)), stdout = TRUE, stderr = TRUE))
   expect_equal(attr(out, "status") %||% 0L, 0L, info = paste(out, collapse = "\n"))
   expect_node_summary(out)
 })
@@ -43,9 +43,20 @@ test_that("every data-fact key of the rendered page, and every facts key the scr
   used <- unique(sub("^S\\.facts\\.", "", regmatches(js, gregexpr("S\\.facts\\.[a-z_0-9]+", js))[[1L]]))
   expect_gt(length(used), 5L)
   expect_setequal(setdiff(used, names(jsonlite::fromJSON(facts_file))), character())
-  # ... and every file it names in getJson() is one of the files the build must write.
-  named <- unique(regmatches(js, gregexpr("'(facts|members|peg_summary|grain_windows|quality|depeg_days|schema|hover)'", js))[[1L]])
-  expect_gt(length(named), 0L)
+  # ... and every file it names in getJson() is a file the build wrote: the eight fixed names, each one
+  # listed as required, and the three per-pair families, whose name the script builds piece by piece.
+  init <- regmatches(js, regexpr("\\[('[a-z_]+',? ?)+\\]\\.map\\(function \\(k\\) \\{ return getJson\\(k \\+ '\\.json'\\)", js))
+  expect_length(init, 1L)
+  fixed <- paste0(regmatches(init, gregexpr("(?<=')[a-z_]+(?=')", init, perl = TRUE))[[1L]], ".json")
+  expect_setequal(fixed, HL_DASH_REQUIRED_FILES)
+  built <- list.files(out)
+  expect_true(all(fixed %in% built), info = paste(setdiff(fixed, built), collapse = ", "))
+  families <- c("'peg_' + S.pair.key + '_' + grain + '.json'", "'liq_' + S.pair.key + '.json'",
+                "'trades_' + S.pair.key + '_' + month + '.json'")
+  for (f in families) expect_true(grepl(f, js, fixed = TRUE), info = f)
+  expect_true(any(grepl("^peg_150_(1d|1h|15m)\\.json$", built)))
+  expect_true("liq_150.json" %in% built)
+  expect_true(any(grepl("^trades_150_[0-9]{4}-[0-9]{2}\\.json$", built)))
 })
 
 test_that("no number is typed into the page's text or script, and a planted one is found", {

@@ -140,3 +140,50 @@ test('the peg chart clips at the limit of the axis and keeps the true value of a
   const wide = P.fitRange([{ x: ['2026-03-01'], y: [5000] }], '2026-03-01', '2026-03-02', 50, 300);
   assert.equal(wide[1], 300);
 });
+
+// ---- fixes for the review findings on PR #1301 (roborev jobs 19630, 19632, 19633, 19639, 19640) ----
+
+test('H3: a day with some bars the collector did not cover is partial, never "all trades collected"', () => {
+  const s = {
+    t: ['2026-03-20T00:00:00Z', '2026-03-20T00:15:00Z', '2026-03-20T00:30:00Z'],
+    n_trades: [5, 2, 3], collected: [null, 2, 3], n_missing: [null, 0, 0],
+    state: ['not collected', 'complete', 'complete'], dev_max_bps: [1, 1, 1], range_bps: [0, 0, 0],
+  };
+  const [d] = P.dayRows([DEPEG[1]], WIN, s, '2026-03-19');
+  assert.equal(d.state, 'partial');
+  assert.match(d.label, /1 of 3 bars/);
+  assert.notEqual(d.label, 'all trades collected');
+  assert.equal(d.n_trades, 5);                       // only the covered bars are summed
+  // every bar covered: unchanged
+  const full = { ...s, collected: [3, 2, 3], state: ['complete', 'complete', 'complete'], n_missing: [0, 0, 0] };
+  assert.equal(P.dayRows([DEPEG[1]], WIN, full, '2026-03-19')[0].label, 'all trades collected');
+  // an incomplete day that is also partly uncovered says both
+  const inc = { ...s, state: ['not collected', 'incomplete', 'complete'], n_missing: [null, 1, 0] };
+  const di = P.dayRows([DEPEG[1]], WIN, inc, '2026-03-19')[0];
+  assert.equal(di.state, 'incomplete');
+  assert.match(di.label, /1 missing/);
+  assert.match(di.label, /1 of 3 bars/);
+});
+
+test('M7: when the 15-minute file cannot be loaded a flagged day says so, it does not say "no bars"', () => {
+  const rows = P.dayRows([DEPEG[1]], WIN, null, '2026-03-19', new Error('HTTP 503'));
+  assert.equal(rows[0].state, 'error');
+  assert.match(rows[0].label, /HTTP 503/);
+  assert.equal(P.dayRows([DEPEG[1]], WIN, null, '2026-03-19')[0].state, 'no bars');   // no error given: unchanged
+  // a day before the collector started needs no bars, so a failed load does not matter there
+  assert.equal(P.dayRows([DEPEG[0]], WIN, null, '2026-03-19', new Error('x'))[0].state, 'not collected');
+});
+
+test('L5: a dragged window keeps its time of day, and the default window holds the whole newest day', () => {
+  const w = P.rangeOf({ 'xaxis.range[0]': '2026-12-01 06:00:00', 'xaxis.range[1]': '2026-12-20 23:45:30.5' });
+  assert.equal(w.start, '2026-12-01 06:00:00');
+  assert.equal(w.end, '2026-12-20 23:45:30.5');
+  assert.equal(P.rangeOf({}), null);
+  const d = P.defaultWindowOf('2026-12-20', 3);
+  assert.equal(d.start, '2026-09-20');
+  assert.ok(Date.parse(d.end) >= Date.parse('2026-12-20T23:45:00Z'), d.end);      // the 23:45 bar of the last day is inside
+  assert.ok(Date.parse(d.end) < Date.parse('2026-12-21T01:00:00Z'), d.end);       // and not a day more
+  // the vertical fit reads the whole last day too, whatever the window's time of day
+  const r = P.fitRange([{ x: ['2026-12-20T23:45:00Z'], y: [200] }], '2026-12-01', '2026-12-20 12:00:00', 50, 300);
+  assert.ok(r[1] > 200, 'the last day is in the fitted range');
+});

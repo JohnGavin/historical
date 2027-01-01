@@ -10,6 +10,7 @@
   var HL_DEFAULT_BASE = 'https://huggingface.co/datasets/JohnGavin/finance-data/resolve/main/hyperliquid/dashboard/stablecoins/';
   var GRAIN_WORD = { '1d': 'daily', '1h': 'hourly', '15m': '15-minute' };
   var BAR_SECONDS = { '15m': 900 }; // the one grain whose bars open to trades
+  var MAX_TRADE_ROWS = 200;         // rows of one bar's trade table; the heading says how many of the bar's trades these are
 
   // ---- pure functions -------------------------------------------------------------------------
 
@@ -83,11 +84,11 @@
 
   // The vertical range for a window: what the data in it spans, widened to hold +-limit, capped at +-clip.
   function fitRange(series, x0, x1, limit, clip) {
-    var lo = Infinity, hi = -Infinity;
+    var lo = Infinity, hi = -Infinity, d0 = day10(x0), d1 = day10(x1);   // whole days, whatever time of day the window has
     series.forEach(function (s) {
       for (var i = 0; i < s.x.length; i++) {
         var v = s.y[i];
-        if (v === null || v === undefined || s.x[i] < x0 || s.x[i] > x1 + 'T99') continue;
+        if (v === null || v === undefined || day10(s.x[i]) < d0 || day10(s.x[i]) > d1) continue;
         if (v < lo) lo = v;
         if (v > hi) hi = v;
       }
@@ -102,6 +103,20 @@
     var d = new Date(day10(lastDay) + 'T00:00:00Z');
     d.setUTCMonth(d.getUTCMonth() - months);
     return d.toISOString().slice(0, 10);
+  }
+
+  // The window the page opens with: `months` back from the last day, to the end of that last day, so the
+  // bars of the newest day are inside it.
+  function defaultWindowOf(dataThrough, months) {
+    return { start: monthsBack(dataThrough, months), end: day10(dataThrough) + 'T23:59:59Z' };
+  }
+
+  // A dragged window from Plotly's relayout event, keeping the time of day (the axis must not be cut at
+  // midnight: the newest day's bars would fall off the edge). Callers that need days use day10().
+  function rangeOf(ev) {
+    var a = ev['xaxis.range[0]'], b = ev['xaxis.range[1]']; // data-fixed="plotly relayout event key"
+    if (a === undefined && ev['xaxis.range']) { a = ev['xaxis.range'][0]; b = ev['xaxis.range'][1]; }
+    return a === undefined || b === undefined ? null : { start: String(a), end: String(b) };
   }
 
   function columnsToRows(s, names) {
@@ -124,8 +139,10 @@
 
   // Level 2 of the drilldown: the days of `depeg` (rows of depeg_days.json for one pair) inside the window,
   // worst first, each with what the collector held of its 15-minute bars. `start` is the pair's collection
-  // start fact (a date, or "not started").
-  function dayRows(depeg, win, series15, start) {
+  // start fact (a date, or "not started"). `loadError` is the error of loading the 15-minute file, if it failed:
+  // a day that needs its bars then says so instead of "no bars". A day in which the collector covered only some
+  // of the bars is "partial" (or says so next to "incomplete"), never "all trades collected".
+  function dayRows(depeg, win, series15, start, loadError) {
     var inside = depeg.filter(function (r) { return r.day >= day10(win.start) && r.day <= day10(win.end); });
     inside.sort(function (a, b) { return b.max_dev_bps - a.max_dev_bps; });
     return inside.map(function (r) {
@@ -139,10 +156,16 @@
         row.state = 'not collected'; row.label = 'not collected: trade collection started ' + start;
         return row;
       }
+      if (loadError) {
+        row.state = 'error'; row.label = 'the bars of the finest grain could not be loaded: ' + (loadError.message || loadError);
+        return row;
+      }
       var bars = barRows(series15, r.day);
       row.n_bars = bars.length;
       if (bars.length === 0) { row.state = 'no bars'; row.label = 'no bars of this grain for this day'; return row; }
       var held = bars.filter(function (b) { return b.state !== 'not collected'; });
+      var uncovered = bars.length - held.length;
+      var note = uncovered + ' of ' + bars.length + ' bars not covered by the collector';
       var sum = function (k) { return held.reduce(function (a, b) { return a + (b[k] || 0); }, 0); };
       row.n_trades = sum('n_trades'); row.collected = sum('collected'); row.n_missing = sum('n_missing');
       if (held.length === 0) { row.state = 'not collected'; row.label = 'the collector did not cover these bars'; }
@@ -150,6 +173,10 @@
       else if (held.some(function (b) { return b.state === 'excess'; })) { row.state = 'excess'; row.label = 'more trades than the bars count'; }
       else if (row.n_trades === 0) { row.state = 'no trades'; row.label = 'no trades in the bars'; }
       else { row.state = 'complete'; row.label = 'all trades collected'; }
+      if (uncovered > 0 && held.length > 0) {
+        if (row.state === 'complete' || row.state === 'no trades') { row.label = note + '; the rest: ' + row.label; row.state = 'partial'; }
+        else row.label += '; ' + note;
+      }
       return row;
     });
   }
@@ -177,6 +204,7 @@
 
   var pure = { HL_DEFAULT_BASE: HL_DEFAULT_BASE, resolveBase: resolveBase, grainFor: grainFor, fillFacts: fillFacts,
                clipSeries: clipSeries, fitRange: fitRange, monthsBack: monthsBack, barRows: barRows, dayRows: dayRows,
+               rangeOf: rangeOf, defaultWindowOf: defaultWindowOf,
                tradeRows: tradeRows, shouldMaximise: shouldMaximise, spanDays: spanDays, NO_MAX: NO_MAX };
   if (typeof module !== 'undefined' && module.exports) module.exports = pure;
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -203,7 +231,8 @@
   function pct(v) { return v === null || v === undefined ? 'n/a' : (100 * v).toFixed(1) + '%'; }
 
   var S = { base: null, manifest: {}, cache: {}, facts: null, members: null, summary: null, windows: null,
-            quality: null, depeg: null, schema: null, hover: null, pair: null, window: null, plots: [] };
+            quality: null, depeg: null, schema: null, hover: null, pair: null, window: null, plots: [],
+            gen: 0 };   // counts the pair switches: an answer for an older pair is dropped
 
   function fail(msg, err) {
     console.error(msg, err || '');
@@ -263,8 +292,8 @@
   }
   function layout(o) {
     var t = theme();
-    return { paper_bgcolor: t.bg, plot_bgcolor: t.bg, font: { color: t.fg }, margin: { t: 30, r: 20, b: 40, l: 70 },
-             showlegend: true, legend: { orientation: 'h', y: 1.12 },
+    return { paper_bgcolor: t.bg, plot_bgcolor: t.bg, font: { color: t.fg }, margin: { t: 30, r: 20, b: 110, l: 70 },
+             showlegend: true, legend: { orientation: 'h', yanchor: 'top', y: -0.42 },
              xaxis: { type: 'date', gridcolor: t.grid, rangeslider: { visible: true, thickness: 0.08 }, range: o.xrange },
              yaxis: { title: { text: o.ytitle }, gridcolor: t.grid, zerolinecolor: t.grid, range: o.yrange },
              shapes: o.shapes || [] };
@@ -282,22 +311,15 @@
   new MutationObserver(restyleAll).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
   function track(div) { if (S.plots.indexOf(div) < 0) S.plots.push(div); }
-  function rangeOf(ev) {
-    var a = ev['xaxis.range[0]'], b = ev['xaxis.range[1]']; // data-fixed="plotly relayout event key"
-    if (a === undefined && ev['xaxis.range']) { a = ev['xaxis.range'][0]; b = ev['xaxis.range'][1]; }
-    return a === undefined || b === undefined ? null : { start: String(a).slice(0, 10), end: String(b).slice(0, 10) };
-  }
 
   // ---- tabs ----
   function currentWindows() { return S.windows.pairs.filter(function (p) { return p.id === S.pair.id; })[0]; }
-  function defaultWindow() {
-    var end = S.facts.data_through;
-    return { start: monthsBack(end, S.facts.default_window_months), end: end };
-  }
+  function defaultWindow() { return defaultWindowOf(S.facts.data_through, S.facts.default_window_months); }
   function seriesName(grain) { return 'peg_' + S.pair.key + '_' + grain + '.json'; }
 
   function renderQuality() {
-    var rows = S.quality.filter(function (r) { return r.id === S.pair.id; });
+    // this pair's market rows, and the table-level rows (a gate, a freshness check) that hold for every pair
+    var rows = S.quality.filter(function (r) { return r.id === S.pair.id || r.level === 'table'; });
     var cnt = {};
     rows.forEach(function (r) { cnt[r.status] = (cnt[r.status] || 0) + 1; });
     metric('q-metrics', [
@@ -314,7 +336,7 @@
     });
     var fails = rows.filter(function (r) { return r.status === 'FAIL'; }).map(function (r) { return r.check + ' on ' + r.scope; });
     caption('cap-quality', {
-      what: 'Every check result the weekly run stored for this pair, worst first (FAIL, INDETERMINATE, NOT RUN, shown, PASS).',
+      what: 'Every check result the weekly run stored for this pair, worst first (FAIL, INDETERMINATE, NOT RUN, shown, PASS), with the table-level results that hold for every pair.',
       vars: 'one row per check, table and comparison; Problems counts what the check flagged; no units.',
       labels: 'FAIL = a problem was found; INDETERMINATE = the check could not decide (the reason says why); NOT RUN = it did not run, which is never a pass; shown = listed, never decides. Hover a check for what it tests.',
       concl: fails.length ? fails.length + ' failing row(s): ' + fails.join(', ') + '. Read the reason, not only the status.' : 'no failing row for this pair.',
@@ -355,39 +377,41 @@
     }
   }
   function onWindow(w) {
-    var g = grainFor(w, currentWindows());
+    var g = grainFor(w, currentWindows()), gen = S.gen;
     pegState.busy = true;
     getJson(seriesName(g)).then(function (s) {
+      if (gen !== S.gen) return;                       // the pair changed while this file was loading
       if (g !== pegState.grain) drawPeg(g, s, w);
       else {
         var div = $('#peg-plot');
         var c1 = clipSeries(s.t, s.dev_close_bps, S.facts.peg_clip_bps), c2 = clipSeries(s.t, s.dev_max_bps, S.facts.peg_clip_bps);
         window.Plotly.relayout(div, { 'yaxis.range': fitRange([{ x: c1.x, y: c1.y }, { x: c2.x, y: c2.y }], w.start, w.end, S.facts.peg_limit_bps, S.facts.peg_clip_bps) });
-        $('#peg-grain').textContent = 'Window ' + w.start + ' to ' + w.end + ': drawing ' + GRAIN_WORD[g] + ' bars.';
+        $('#peg-grain').textContent = 'Window ' + day10(w.start) + ' to ' + day10(w.end) + ': drawing ' + GRAIN_WORD[g] + ' bars.';
       }
-      renderDepeg();
+      renderDepeg(gen);
     }).catch(function (e) { fail('Could not load ' + seriesName(g) + ': ' + e.message, e); })
       .then(function () { pegState.busy = false; });
   }
 
-  function renderPeg() {
+  function renderPeg(gen) {
     var sm = S.summary.filter(function (r) { return r.id === S.pair.id; })[0];
     var days = S.facts.summary_window_days;
     metric('peg-metrics', [
       ['Median distance from the peg, last ' + days + ' days (bps)', n1(sm.med_dev_bps)],
       ['99th percentile distance, last ' + days + ' days (bps)', n1(sm.p99_dev_bps)],
-      ['Traded days beyond the limit of ' + S.facts.peg_limit_bps + ' bps', pct(sm.share_out)],
+      ['Traded days beyond the limit of ' + S.facts.peg_limit_bps + ' bps (whole history)', pct(sm.share_out)],
       ['First and last daily bar', sm.first_bar + ' to ' + sm.last_bar],
       ['Finest grain and where it starts', GRAIN_WORD[sm.finest_grain] + ', from ' + day10(sm.finest_start)]]);
     S.window = defaultWindow();
     var g = grainFor(S.window, currentWindows());
     return getJson(seriesName(g)).then(function (s) {
+      if (gen !== S.gen) return;                       // another pair was chosen meanwhile: draw nothing
       drawPeg(g, s, S.window);
       caption('cap-peg', {
         what: 'How far each close, and the worst point inside each bar, sat from the peg. The slider starts at the last ' + S.facts.default_window_months + ' months; dragging it re-fits the vertical scale and swaps to finer bars when the window is narrow enough.',
         vars: ['x = time (UTC); y = distance from the peg in ', glossTerm('bps'), ' (positive = above); dashed lines = the +-' + S.facts.peg_limit_bps + ' bps limit of check Q7; the vertical range stops at +-' + S.facts.peg_clip_bps + ' bps.'],
         labels: 'line = close; dots = worst of the high and low; red crosses = points beyond the chart, drawn at its edge (hover shows the true value); only bars with trades are drawn.',
-        concl: 'median distance ' + n1(sm.med_dev_bps) + ' bps and 99th percentile ' + n1(sm.p99_dev_bps) + ' bps over the last ' + days + ' days; ' + pct(sm.share_out) + ' of traded days beyond the limit.',
+        concl: 'median distance ' + n1(sm.med_dev_bps) + ' bps and 99th percentile ' + n1(sm.p99_dev_bps) + ' bps over the last ' + days + ' days; over the whole history, ' + pct(sm.share_out) + ' of all ' + n0(sm.n_traded_days) + ' traded days were beyond the limit.',
         source: 'spot_daily, spot_hourly and spot_15m on Hugging Face, data through ' + S.facts.data_through + '; the limit is HLQ_PEG_LIMIT_BPS in R/hl_quality.R.',
         see: 'the Depeg days tab for the days beyond the limit; the Quality tab for the Q7 verdict.',
         gloss: [glossTerm('bps'), ', ', glossTerm('peg'), '.']
@@ -415,11 +439,12 @@
     getJson(name).then(function (f) {
       var rows = tradeRows([f], bar.t);
       clear(c);
-      c.appendChild(el('div', 'hl-level', 'Trades in the ' + bar.t.slice(11, 16) + ' bar (' + rows.length + ' shown; ' + bar.n_trades + ' counted, ' + (bar.collected === null ? 'n/a' : bar.collected) + ' collected)'));
+      var drawn = Math.min(rows.length, MAX_TRADE_ROWS);
+      c.appendChild(el('div', 'hl-level', 'Trades in the ' + bar.t.slice(11, 16) + ' bar (' + drawn + ' of ' + rows.length + ' shown; ' + bar.n_trades + ' counted, ' + (bar.collected === null ? 'n/a' : bar.collected) + ' collected)'));
       var t = el('table', 'hl-table');
       var hd = el('thead'); hd.appendChild(row(['Time (UTC)', 'Trade id', 'Price', 'Size', 'Side'].map(function (h) { return el('th', null, h); }))); t.appendChild(hd);
       var tb = el('tbody');
-      rows.slice(0, 200).forEach(function (r) { tb.appendChild(row([cell(ts(r.time)), cell(bigId(r.tid)), cell(r.px, 'num'), cell(r.sz, 'num'), cell(r.side === 'B' ? 'B (buy)' : 'A (sell)')])); });
+      rows.slice(0, MAX_TRADE_ROWS).forEach(function (r) { tb.appendChild(row([cell(ts(r.time)), cell(bigId(r.tid)), cell(r.px, 'num'), cell(r.sz, 'num'), cell(r.side === 'B' ? 'B (buy)' : 'A (sell)')])); });
       t.appendChild(tb); c.appendChild(t);
     }).catch(function (e) { clear(c); c.appendChild(el('em', null, 'could not load ' + name + ': ' + e.message)); });
   }
@@ -443,24 +468,31 @@
     }).catch(function (e) { clear(c); c.appendChild(el('em', null, 'could not load the bars: ' + e.message)); });
   }
 
-  function renderDepeg() {
+  function renderDepeg(gen) {
+    if (gen === undefined) gen = S.gen;
     var all = S.depeg.filter(function (r) { return r.id === S.pair.id; });
     var real = all.filter(function (r) { return r.class === 'real_depeg'; }).length;
     var start = S.facts['trade_collection_started__' + S.pair.key];
-    getJson(seriesName('15m')).catch(function () { return null; }).then(function (s15) {
-      var rows = dayRows(all, S.window, s15, start);
+    var loadError = null, name15 = seriesName('15m');
+    return getJson(name15).catch(function (e) {
+      loadError = e;                                   // shown on the flagged days, not read as "no bars"
+      console.error('Could not load ' + name15 + ': ' + e.message, e);
+      return null;
+    }).then(function (s15) {
+      if (gen !== S.gen) return;
+      var rows = dayRows(all, S.window, s15, start, loadError);
       metric('depeg-metrics', [
         ['Days flagged as a real depeg (all time)', n0(real)], ['Days flagged as a data error (all time)', n0(all.length - real)],
         ['Worst distance on any flagged day (bps)', all.length ? n1(Math.max.apply(null, all.map(function (r) { return r.max_dev_bps; }))) : 'none'],
         ['Trade collection started', start],
-        ['Days shown (inside the Peg tab\'s window ' + S.window.start + ' to ' + S.window.end + ')', n0(rows.length) + ' of ' + n0(all.length)]]);
+        ['Days shown (inside the Peg tab\'s window ' + day10(S.window.start) + ' to ' + day10(S.window.end) + ')', n0(rows.length) + ' of ' + n0(all.length)]]);
       var b = clear($('#depeg-table tbody'));
       if (rows.length === 0) b.appendChild(row([cell('no flagged day inside this window (Q7 ' + S.pair.status + ')'), cell(''), cell(''), cell(''), cell(''), cell('')]));
       rows.forEach(function (r) {
         var tr = row([cell(r.day), cell(r.grains), cell(n1(r.max_dev_bps), 'num'), cell(r.cls), cell(r.state, 'st-' + r.state.replace(' ', '_')), cell(r.label)], 'hl-row');
         tr.addEventListener('click', function () {
           expandRow(tr, function (c) {
-            if (r.state === 'not collected' || r.state === 'no bars') c.appendChild(el('em', null, r.label));
+            if (r.state === 'not collected' || r.state === 'no bars' || r.state === 'error') c.appendChild(el('em', null, r.label));
             else barsOf(r, c);
           });
         });
@@ -469,7 +501,7 @@
       caption('cap-depeg', {
         what: 'The days inside the Peg tab\'s window on which this pair traded more than the limit from the peg, worst first. A row opens to the ' + GRAIN_WORD['15m'] + ' bars of that day, and a bar to its trades.',
         vars: ['Day = UTC date; Grains out = the bar sizes beyond the limit; deviation in ', glossTerm('bps'), ' of the worst bar; State compares the trades the bars count with the trades the collector stored.'],
-        labels: 'real_depeg = the move shows in every grain that covers the day; data_error = in some only. complete = every counted trade was collected; incomplete = some are missing (the number is shown); not collected = the day is before the collector started.',
+        labels: 'real_depeg = the move shows in every grain that covers the day; data_error = in some only. complete = every counted trade was collected; incomplete = some are missing (the number is shown); partial = the collector covered only some of the day\'s bars; not collected = the day is before the collector started; error = the bars could not be loaded.',
         concl: real + ' real-depeg day(s) and ' + (all.length - real) + ' data-error day(s) for this pair in all; ' + rows.length + ' inside the window.',
         source: 'depeg_day rows of quality_results.parquet (run ' + S.facts.quality_run_id + '), the ' + GRAIN_WORD['15m'] + ' bars, and the trade files under spot_trades.',
         see: 'the Peg tab, whose slider sets the window shown here; the Quality tab for the Q8 verdict on the trades.',
@@ -486,6 +518,7 @@
     });
     var fit = function (a, b) { var r = fitRange(series, a, b, 0, Infinity); return [Math.max(0, r[0]), r[1]]; };
     var node = $('#' + div);
+    node._hlFit = fit;                                 // the handler below is bound once: it must read the series drawn NOW
     window.Plotly.react(node, traces, layout({ xrange: [xr.start, xr.end], ytitle: ytitle, yrange: fit(xr.start, xr.end) }),
                         { responsive: true, displaylogo: false, scrollZoom: true });
     track(node);
@@ -493,14 +526,15 @@
       node._hlBound = true;
       node.on('plotly_relayout', function (ev) {
         var w = rangeOf(ev);
-        if (w) window.Plotly.relayout(node, { 'yaxis.range': fit(w.start, w.end) });
+        if (w) window.Plotly.relayout(node, { 'yaxis.range': node._hlFit(w.start, w.end) });
       });
     }
   }
 
-  function renderVolume() {
+  function renderVolume(gen) {
     var sm = S.summary.filter(function (r) { return r.id === S.pair.id; })[0];
     return getJson(seriesName('1d')).then(function (s) {
+      if (gen !== S.gen) return;
       metric('vol-metrics', [['Estimated volume, last ' + S.facts.summary_window_days + ' days (quote token)', n0(sm.vol_est_recent)],
                               ['Median day with trades, whole history (quote token)', n0(sm.vol_est_median_day)],
                               ['Days with trades', n0(sm.n_traded_days)]]);
@@ -517,9 +551,10 @@
     });
   }
 
-  function renderLiq() {
+  function renderLiq(gen) {
     var sm = S.summary.filter(function (r) { return r.id === S.pair.id; })[0];
     return getJson('liq_' + S.pair.key + '.json').then(function (l) {
+      if (gen !== S.gen) return;
       metric('liq-metrics', [['Median ' + GRAIN_WORD['15m'] + ' high-low, last ' + S.facts.summary_window_days + ' days (bps)', n1(sm.liq_med_bps)],
                              ['Days drawn (from ' + day10(sm.finest_start) + ')', n0(l.t.length)]]);
       timePlot('liq-plot', [{ name: 'Median range (bps)', x: l.t, y: l.med, mode: 'lines+markers' }, { name: '90th percentile range (bps)', x: l.t, y: l.p90, mode: 'markers' }],
@@ -577,10 +612,12 @@
   function renderPair() {
     var id = $('#hl-pair').value;
     S.pair = S.members.judged.filter(function (m) { return m.id === id; })[0];
+    var gen = ++S.gen;                                 // every later step checks it: a slow answer for a pair left behind is dropped
     $$('.hl-pair-name').forEach(function (e) { e.textContent = S.pair.pair + ' (' + S.pair.id + ')'; });
     renderQuality();
-    return renderPeg().then(function () { return renderDepeg(); }).then(function () { return Promise.all([renderVolume(), renderLiq()]); })
-      .catch(function (e) { fail('Could not draw the page: ' + e.message, e); });
+    return renderPeg(gen).then(function () { return gen === S.gen ? renderDepeg(gen) : null; })
+      .then(function () { return gen === S.gen ? Promise.all([renderVolume(gen), renderLiq(gen)]) : null; })
+      .catch(function (e) { if (gen === S.gen) fail('Could not draw the page: ' + e.message, e); });
   }
 
   // ---- maximise: the button on each card, or a double click on its body; Escape or the button closes it ----
