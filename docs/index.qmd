@@ -340,7 +340,7 @@ if (is.null(dataset_rows) || nrow(dataset_rows) == 0L) {
   )
   DT::datatable(
     tbl,
-    caption = hd_caption("Datasets in the registry. Every figure is read from hd_datasets() and the parquet files at render time."),
+    caption = hd_caption("Datasets in the registry. Every figure is read from hd_datasets() and the parquet files at render time. \"n/a\" means the registry declares no such column or file; \"—\" means the file could not be read at render time (or is not published)."),
     rownames = FALSE,
     options = list(dom = "t", paging = FALSE, ordering = FALSE, autoWidth = FALSE)
   )
