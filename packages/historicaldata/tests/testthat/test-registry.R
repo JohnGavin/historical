@@ -35,9 +35,17 @@ test_that("every entry declares expected_update_days and date_column (#863)", {
       expect_true(col %in% e$schema, info = paste("date_column not in schema:", nm))
     }
   }
-  # The two archived datasets (docs/DATA_SOURCING_LESSONS.md) are marked so.
-  expect_identical(ds$equity_daily$expected_update_days, "archived")
-  expect_identical(ds$macro_daily$expected_update_days, "archived")
+  # The archived set is pinned: adding or dropping a name is a reviewed diff.
+  # equity_daily and macro_daily: frozen snapshots (docs/DATA_SOURCING_LESSONS.md).
+  # jst_macrohistory, alphavantage_daily, fundamentals: #1282 (reasons in the
+  # roxygen of hd_datasets()).
+  is_arch <- vapply(ds, function(e) identical(e$expected_update_days, "archived"),
+                    logical(1))
+  expect_setequal(names(ds)[is_arch],
+                  c("equity_daily", "macro_daily", "jst_macrohistory",
+                    "alphavantage_daily", "fundamentals"))
+  expect_false(any(vapply(ds[is_arch], function(e) !is.null(e$no_scheduled_refresh_reason),
+                          logical(1))))
   # crypto_daily is refreshed daily by .github/workflows/crypto-daily.yml.
   expect_identical(ds$crypto_daily$expected_update_days, 1L)
   # crypto_volume_daily is refreshed daily by .github/workflows/crypto-volume-daily.yml (#871).
@@ -67,7 +75,6 @@ test_that("no-scheduled-refresh is a closed, reviewed set, each with a reason (#
   # could-not-decide in scripts/check_dataset_cadence.R until someone decides.
   expect_setequal(names(ds)[is_nsr],
                   c("factors", "metadata", "macro_vintages", "metadata_amendments",
-                    "jst_macrohistory", "alphavantage_daily", "fundamentals",
                     "kraken_ohlcvt"))
   for (nm in names(ds)[is_nsr]) {
     why <- ds[[nm]]$no_scheduled_refresh_reason
