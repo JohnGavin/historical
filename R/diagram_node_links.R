@@ -116,7 +116,7 @@ diagram_node_links <- function() {
     "HLD_Q8",     "R/hl_quality.R",                              885L,
     "HLD_QB",     "R/hl_quality_results.R",                      178L,
     "HLD_TG",     "R/hl_dashboard/_targets.R",                    81L,
-    "HLD_JF",     "R/hl_dashboard.R",                            499L,
+    "HLD_JF",     "R/hl_dashboard.R",                            517L,
     "HLD_WF",     ".github/workflows/hl-dashboard.yml",            1L,
     "HLD_PG",     "docs/hyperliquid-data.qmd",                    48L,
     "HLD_T1",     "docs/hyperliquid-data.qmd",                    68L,

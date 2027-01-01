@@ -4,7 +4,11 @@
 #       Builds R/hl_dashboard/_targets.R into a throw-away store and writes the JSON files and
 #       manifest.json to --out. tar_make() is not trusted to say it worked: the stored error of
 #       every target is read afterwards, and the output folder is validated again.
-#       --store must be outside the repository tree (a store in it could be committed or raced).
+#       --store must be outside the repository tree (a store in it could be committed or raced) and
+#       must be new or empty: a store that already holds a build would skip every target whose inputs it
+#       thinks unchanged, so a different --in would be ignored without a word (exit 2).
+#       --in, --out and --store are made absolute against the caller's folder before anything else;
+#       targets runs from the repository root, where a relative path would mean another folder.
 #   check-facts --page=FILE.html --facts=FILE.json
 #       Every data-fact key of the rendered page must be a key of facts.json with a value.
 #       Keys of facts.json the page never uses are printed as "stale", not failed.
@@ -31,8 +35,16 @@ suppressPackageStartupMessages(library(cli))
               "R/hl_dashboard_checks.R")) source(file.path(root, f))
 }
 
+# An absolute, normalised path against the caller's folder. normalizePath() alone returns a path that
+# does not exist yet (an --out or --store still to be made) unchanged, i.e. still relative.
+.hdb_abs <- function(path) {
+  p <- path.expand(path)
+  if (!grepl("^(/|[A-Za-z]:[/\\\\])", p)) p <- file.path(getwd(), p)
+  normalizePath(p, mustWork = FALSE)
+}
+
 .hdb_inside <- function(path, root) {
-  p <- normalizePath(path, mustWork = FALSE)
+  p <- .hdb_abs(path)
   r <- normalizePath(root, mustWork = TRUE)
   identical(p, r) || startsWith(p, paste0(r, .Platform$file.sep))
 }
@@ -40,13 +52,20 @@ suppressPackageStartupMessages(library(cli))
 hdb_make <- function(a, root) {
   need <- c("in", "out", "store")
   if (!all(need %in% names(a))) { message("usage: make --in=DIR --out=DIR --store=DIR"); return(2L) }
+  a$`in` <- .hdb_abs(a$`in`)
+  a$out <- .hdb_abs(a$out)
+  a$store <- .hdb_abs(a$store)
   if (!dir.exists(a$`in`)) { message("usage: --in is not a folder: ", a$`in`); return(2L) }
   if (.hdb_inside(a$store, root)) {
     message("usage: --store must be outside the repository tree (", root, ")")
     return(2L)
   }
+  if (dir.exists(a$store) && length(list.files(a$store, all.files = TRUE, no.. = TRUE)) > 0L) {
+    message("usage: --store must be new or empty: ", a$store, " already holds files, and a build reusing it would ignore a changed --in")
+    return(2L)
+  }
   script <- file.path(root, "R", "hl_dashboard", "_targets.R")
-  Sys.setenv(HL_DASH_IN = normalizePath(a$`in`), HL_DASH_OUT = normalizePath(a$out, mustWork = FALSE),
+  Sys.setenv(HL_DASH_IN = a$`in`, HL_DASH_OUT = a$out,
              HL_DASH_SOURCE_REVISION = a$`source-revision` %||% "unknown")
   dir.create(a$store, recursive = TRUE, showWarnings = FALSE)
   run <- tryCatch(withr::with_dir(root, targets::tar_make(script = script, store = a$store, reporter = "balanced")),

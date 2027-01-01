@@ -239,3 +239,111 @@ test_that("a store inside the repository, or a missing option, is a usage error 
   expect_identical(.hdf_run(c("make", paste0("--in=", dir)))$status, 2L)
   expect_identical(.hdf_run("frobnicate")$status, 2L)
 })
+
+# ── Fixes for the review findings on PR #1301 (roborev jobs 19630, 19632, 19633, 19639, 19640) ──
+
+test_that("a bar whose low is 80 bps under the peg keeps its sign and counts beyond the limit (H4)", {
+  p <- .hdf_pieces(.hdf_folder())
+  b <- p$b1d
+  down <- b$coin == "@150" & b$t == as.Date("2026-03-14")
+  b$low[down] <- 0.9920
+  up <- b$coin == "@150" & b$t == as.Date("2026-03-15")
+  b$high[up] <- 1.0030
+  b$low[up] <- 0.9990
+  peg <- hl_dash_peg(b, "1d")
+  expect_equal(peg$dev_max_bps[peg$coin == "@150" & peg$t == as.Date("2026-03-14")], -80)   # below the peg: negative
+  expect_equal(peg$dev_max_bps[peg$coin == "@150" & peg$t == as.Date("2026-03-15")], 30)    # the higher side is the worse one
+  expect_equal(peg$dev_max_bps[peg$coin == "@150" & peg$t == as.Date("2026-03-10")], 62)    # unchanged upward case
+  s <- hl_dash_peg_summary(peg, hl_dash_peg(p$b15, "15m"), hl_dash_peg(p$b1h, "1h"), "@150", as.Date("2026-03-20"))[[1L]]
+  expect_equal(s$share_out, 0.15)     # 62, 80 up and the 80 down: three of twenty days (the 30 up is inside the limit)
+})
+
+test_that("table-level check rows of the spot tables reach the Quality rows; another market type does not (M1)", {
+  tbl <- data.frame(schema_version = 1L, run_id = "52000", code_revision = strrep("a", 40),
+                    judged_at = .hdf_utc("2026-03-21 03:00:00"), bars_state = "published", row_kind = "check",
+                    check_id = c("GATE", "Q9", "Q9"), role = c("gate", "report", "report"),
+                    scope = c("spot_15m", "spot_15m", "perp_daily"), grain = c("15m", "15m", "1d"),
+                    market_type = c("spot", "spot", "derivative"), level = "table",
+                    status = c("FAIL", "NOT RUN", "FAIL"), reason = c("withheld", "did not run", "a perp row"),
+                    stringsAsFactors = FALSE)
+  q <- hl_dash_quality(.hdf_qr(extra = tbl), "@150")
+  t <- q[q$level == "table", ]
+  expect_setequal(paste(t$check, t$scope, t$status), c("GATE spot_15m FAIL", "Q9 spot_15m NOT RUN"))
+  expect_true(all(q$id[q$level == "table"] == ""))
+  expect_false(any(q$reason == "a perp row"))
+  expect_true(all(q$level[q$level != "table"] == "market"))
+  expect_identical(q$status[1:2], c("FAIL", "FAIL"))      # the table-level FAIL is among the first rows, never dropped
+})
+
+test_that("a series, a trade month and a liquidity file of ONE element are written as arrays, not scalars (M2)", {
+  p <- .hdf_pieces(.hdf_folder())
+  arr <- function(x) is.list(x) && length(x) == 1L
+  one <- p$b1d[p$b1d$coin == "@150" & p$b1d$t == as.Date("2026-03-10"), ]
+  s <- jsonlite::fromJSON(hl_dash_json(hl_dash_series(hl_dash_peg(one, "1d"), "@150", "1d")), simplifyVector = FALSE)
+  for (k in c("t", "dev_close_bps", "dev_max_bps", "traded", "vol_est_quote", "range_bps")) expect_true(arr(s[[k]]), info = k)
+  one15 <- hl_dash_peg(p$b15[p$b15$coin == "@150" & p$b15$t == .hdf_utc("2026-03-20 00:00:00"), ], "15m")
+  st <- data.frame(coin = "@150", t = .hdf_utc("2026-03-20 00:00:00"), n_trades = 5, collected = 3L, n_missing = 2, state = "incomplete")
+  s15 <- jsonlite::fromJSON(hl_dash_json(hl_dash_series(one15, "@150", "15m", st)), simplifyVector = FALSE)
+  for (k in c("t", "n_trades", "collected", "n_missing", "state")) expect_true(arr(s15[[k]]), info = k)
+  d <- data.frame(coin = "@150", time = 1.7e12, tid = 12345678901234, px = 1, sz = 2, side = "B")
+  tr <- jsonlite::fromJSON(hl_dash_json(hl_dash_trades_file(d, "@150", "2026-03")), simplifyVector = FALSE)
+  for (k in c("time", "tid", "px", "sz", "side")) expect_true(arr(tr[[k]]), info = k)
+  expect_identical(tr$id, "@150")                              # the scalars stay scalars
+  liq <- jsonlite::fromJSON(hl_dash_json(hl_dash_liquidity(hl_dash_peg(p$b15, "15m"), "@150")), simplifyVector = FALSE)
+  expect_true(length(liq$t) > 1L || arr(liq$t))
+  day <- hl_dash_peg(p$b15[p$b15$coin == "@150" & as.Date(p$b15$t) == as.Date("2026-03-20"), ], "15m")
+  l1 <- jsonlite::fromJSON(hl_dash_json(hl_dash_liquidity(day, "@150")), simplifyVector = FALSE)
+  for (k in c("t", "med", "p90", "n")) expect_true(arr(l1[[k]]), info = k)
+})
+
+test_that("the manifest counts the trades of a trade file, not its fields (M3)", {
+  req <- stats::setNames(rep(list(list(a = 1)), length(HL_DASH_REQUIRED_FILES) - 1L), setdiff(HL_DASH_REQUIRED_FILES, "facts.json"))
+  d <- data.frame(coin = "@150", time = 1.7e12 + (1:3), tid = c(1, 2, 3), px = 1, sz = 2, side = "B")
+  out <- withr::local_tempdir()
+  hl_dash_write(c(req, list(`trades_150_2026-03.json` = hl_dash_trades_file(d, "@150", "2026-03"))), list(k = "v"), out)
+  man <- jsonlite::fromJSON(file.path(out, "manifest.json"), simplifyVector = FALSE)
+  rows <- stats::setNames(vapply(man$files, function(f) as.numeric(f$rows), 0), vapply(man$files, function(f) f$name, ""))
+  expect_identical(rows[["trades_150_2026-03.json"]], 3)
+})
+
+.hdf_small_in <- function(base) {
+  src <- .hdf_folder()
+  dir.create(base, recursive = TRUE, showWarnings = FALSE)
+  file.copy(list.files(src, full.names = TRUE), base, recursive = TRUE)
+  invisible(base)
+}
+
+test_that("relative --in, --out and --store all resolve against the caller's folder, never the repository root (M4)", {
+  skip_on_cran()
+  work <- withr::local_tempdir()
+  .hdf_small_in(file.path(work, "in"))
+  leak <- file.path(.hdf_root(), c("out_m4", "store_m4"))
+  withr::defer(unlink(c(leak, file.path(.hdf_root(), "_store_m4_inside")), recursive = TRUE))   # what a broken script would have left
+  r <- withr::with_dir(work, .hdf_run(c("make", "--in=in", "--out=out_m4", "--store=store_m4")))
+  expect_identical(r$status, 0L, info = paste(tail(r$out, 10), collapse = "\n"))
+  expect_true(file.exists(file.path(work, "out_m4", "manifest.json")))
+  expect_true(dir.exists(file.path(work, "store_m4")))
+  expect_false(any(file.exists(leak)))
+  # a relative store that lands inside the repository is refused too
+  inside <- file.path(.hdf_root(), "tests", "_store_m4_inside")
+  withr::defer(unlink(inside, recursive = TRUE))
+  r2 <- withr::with_dir(file.path(.hdf_root(), "tests"), .hdf_run(c("make", paste0("--in=", file.path(work, "in")), paste0("--out=", file.path(work, "o2")), "--store=_store_m4_inside")))
+  expect_identical(r2$status, 2L, info = paste(tail(r2$out, 5), collapse = "\n"))
+  expect_false(dir.exists(inside))
+})
+
+test_that("a store that already holds a build is refused (exit 2): a changed --in must not be ignored (M5)", {
+  skip_on_cran()
+  work <- withr::local_tempdir()
+  .hdf_small_in(file.path(work, "in"))
+  store <- file.path(work, "store")
+  a <- .hdf_run(c("make", paste0("--in=", file.path(work, "in")), paste0("--out=", file.path(work, "o1")), paste0("--store=", store)))
+  expect_identical(a$status, 0L, info = paste(tail(a$out, 10), collapse = "\n"))
+  b <- .hdf_run(c("make", paste0("--in=", file.path(work, "in")), paste0("--out=", file.path(work, "o2")), paste0("--store=", store)))
+  expect_identical(b$status, 2L, info = paste(tail(b$out, 10), collapse = "\n"))
+  expect_match(paste(b$out, collapse = " "), "new or empty")
+  expect_false(dir.exists(file.path(work, "o2")))
+  empty <- file.path(work, "empty_store")
+  dir.create(empty)
+  expect_identical(.hdf_run(c("make", paste0("--in=", file.path(work, "in")), paste0("--out=", file.path(work, "o3")), paste0("--store=", empty)))$status, 0L)
+})

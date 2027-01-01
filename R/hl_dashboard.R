@@ -135,16 +135,21 @@ hl_dash_bars <- function(path, coins, grain) {
 
 # Distance from the peg, in basis points, of each bar. Only traded bars carry a distance (an
 # untraded bar's price is the last one, not a trade's), so the others are NA, never 0.
-#   dev_close_bps = 1e4 * (close - peg); dev_max_bps = the worse of the high and the low;
-#   vol_est_quote = volume_base * close, an ESTIMATE; range_bps = 1e4 * (high - low) / close.
+#   dev_close_bps = 1e4 * (close - peg); dev_max_bps = 1e4 * (high - peg) or 1e4 * (low - peg),
+#   whichever is further from the peg, WITH its sign (a downward depeg stays below the peg; take
+#   abs() to compare it with the limit); vol_est_quote = volume_base * close, an ESTIMATE;
+#   range_bps = 1e4 * (high - low) / close.
 hl_dash_peg <- function(bars, grain, peg = HLQ_PEG) {
   if (!grain %in% HL_DASH_GRAINS) .hld_abort("unknown grain {.val {grain}}")
   tr <- !is.na(bars$traded) & bars$traded
   na_if <- function(v) ifelse(tr, v, NA_real_)
+  up <- bars$high - peg
+  down <- bars$low - peg
+  worst <- ifelse(abs(up) >= abs(down), up, down)     # the side further from the peg, sign kept
   data.frame(
     coin = bars$coin, t = bars$t,
     dev_close_bps = na_if(1e4 * (bars$close - peg)),
-    dev_max_bps = na_if(1e4 * pmax(abs(bars$high - peg), abs(bars$low - peg))),
+    dev_max_bps = na_if(1e4 * worst),
     traded = tr,
     vol_est_quote = na_if(bars$volume_base * bars$close),
     range_bps = na_if(1e4 * (bars$high - bars$low) / bars$close),
@@ -190,7 +195,7 @@ hl_dash_peg_summary <- function(peg_1d, peg_15m, peg_1h, ids, data_through,
     list(id = i,
          med_dev_bps = if (nrow(y) > 0L) round(stats::median(abs(y$dev_close_bps)), 2) else NA_real_,
          p99_dev_bps = round(q(abs(y$dev_close_bps), 0.99), 2),
-         share_out = if (nrow(d) > 0L) round(mean(d$dev_max_bps > limit_bps), 4) else NA_real_,
+         share_out = if (nrow(d) > 0L) round(mean(abs(d$dev_max_bps) > limit_bps), 4) else NA_real_,   # every traded day, whole history
          first_bar = if (nrow(d) > 0L) .hld_time_chr(min(d$t)) else NA_character_,
          last_bar = if (nrow(d) > 0L) .hld_time_chr(max(d$t)) else NA_character_,
          n_traded_days = nrow(d),
@@ -209,24 +214,30 @@ hl_dash_liquidity <- function(peg_15m, id) {
   day <- as.Date(p$t)
   ag <- stats::aggregate(p$range_bps, list(day = day), function(v) c(med = stats::median(v), p90 = unname(stats::quantile(v, 0.9)), n = length(v)))
   m <- ag$x
-  list(id = id, t = format(ag$day, "%Y-%m-%d"), med = round(m[, "med"], 2), p90 = round(m[, "p90"], 2),
-       n = as.integer(m[, "n"]))
+  list(id = id, t = .hld_arr(format(ag$day, "%Y-%m-%d")), med = .hld_arr(round(m[, "med"], 2)),
+       p90 = .hld_arr(round(m[, "p90"], 2)), n = .hld_arr(as.integer(m[, "n"])))
 }
 
 # ── Quality, depeg days, schema ────────────────────────────────────────────────────────────────
-# The market-level check rows of the judged members, worst first (FAIL, INDETERMINATE, NOT RUN,
-# shown, PASS). A status outside the list sorts before FAIL, so an unknown word is never hidden.
+# The check rows of the judged members, worst first (FAIL, INDETERMINATE, NOT RUN, shown, PASS):
+# their market-level rows (`level` "market", `id` the market) and the table-level rows of the spot
+# tables (`level` "table", `id` ""), which hold for every pair: a failing gate, a NOT RUN, Q9's
+# freshness. A status outside the list sorts before FAIL, so an unknown word is never hidden.
 hl_dash_quality <- function(qr, ids) {
-  x <- qr[qr$row_kind == "check" & qr$level %in% "market" & qr$market %in% ids & !is.na(qr$status), , drop = FALSE]
+  own <- qr$level %in% "market" & qr$market %in% ids
+  tbl <- qr$level %in% "table" & qr$market_type %in% "spot"
+  x <- qr[qr$row_kind == "check" & (own | tbl) & !is.na(qr$status), , drop = FALSE]
   if (nrow(x) == 0L) {
-    return(data.frame(id = character(), check = character(), role = character(), scope = character(),
-                      grain = character(), comparison = character(), status = character(),
+    return(data.frame(id = character(), level = character(), check = character(), role = character(),
+                      scope = character(), grain = character(), comparison = character(), status = character(),
                       n_problem = integer(), reason = character(), stringsAsFactors = FALSE))
   }
   rank <- match(x$status, HL_DASH_STATUS_ORDER)
   rank[is.na(rank)] <- 0L
-  x <- x[order(x$market, rank, x$check_id, x$scope, x$comparison, na.last = TRUE), , drop = FALSE]
-  data.frame(id = x$market, check = x$check_id, role = x$role, scope = x$scope, grain = x$grain,
+  mk <- ifelse(is.na(x$market), "", x$market)
+  x <- x[order(rank, mk, x$check_id, x$scope, x$comparison, na.last = TRUE), , drop = FALSE]
+  data.frame(id = ifelse(is.na(x$market), "", x$market), level = x$level, check = x$check_id, role = x$role,
+             scope = x$scope, grain = x$grain,
              comparison = ifelse(is.na(x$comparison), "", x$comparison), status = x$status,
              n_problem = x$n_problem, reason = ifelse(is.na(x$reason), "", x$reason),
              stringsAsFactors = FALSE)
@@ -411,21 +422,27 @@ hl_dash_facts <- function(members, qr, peg_1d, quality, depeg, trades_pub, bar_s
 }
 
 # ── The files ──────────────────────────────────────────────────────────────────────────────────
+# A column of a series file stays a JSON array even with one element: hl_dash_json() unboxes length-1
+# vectors (so that scalars such as `id` are not arrays), and I() is what keeps a column from being
+# unboxed. A reader indexes `s.t[i]` and reads `s.t.length`; a scalar would break both.
+.hld_arr <- function(x) I(x)
+
 # One series file per pair and grain, as column arrays (about a third the size of row objects).
 # `states`: hl_dash_bar_states() for the 15m grain, which adds the trade count, the trades collected,
 # the number missing and the state of each bar.
 hl_dash_series <- function(peg, id, grain, states = NULL) {
   p <- peg[peg$coin == id, , drop = FALSE]
-  s <- list(id = id, grain = grain, t = .hld_time_chr(p$t),
-            dev_close_bps = round(p$dev_close_bps, 2), dev_max_bps = round(p$dev_max_bps, 2),
-            traded = p$traded, vol_est_quote = round(p$vol_est_quote, 0), range_bps = round(p$range_bps, 2))
+  s <- list(id = id, grain = grain, t = .hld_arr(.hld_time_chr(p$t)),
+            dev_close_bps = .hld_arr(round(p$dev_close_bps, 2)), dev_max_bps = .hld_arr(round(p$dev_max_bps, 2)),
+            traded = .hld_arr(p$traded), vol_est_quote = .hld_arr(round(p$vol_est_quote, 0)),
+            range_bps = .hld_arr(round(p$range_bps, 2)))
   if (!is.null(states)) {
     st <- states[states$coin == id, , drop = FALSE]
     at <- match(p$t, st$t)
-    s$n_trades <- st$n_trades[at]
-    s$collected <- st$collected[at]
-    s$n_missing <- st$n_missing[at]
-    s$state <- ifelse(is.na(at), "not collected", st$state[at])
+    s$n_trades <- .hld_arr(st$n_trades[at])
+    s$collected <- .hld_arr(st$collected[at])
+    s$n_missing <- .hld_arr(st$n_missing[at])
+    s$state <- .hld_arr(ifelse(is.na(at), "not collected", st$state[at]))
   }
   s
 }
@@ -433,8 +450,8 @@ hl_dash_series <- function(peg, id, grain, states = NULL) {
 # Trades of one pair and month, as column arrays. The trade id is text: it can exceed what a
 # reader shows exactly as a number.
 hl_dash_trades_file <- function(d, id, month) {
-  list(id = id, month = month, time = d$time, tid = format(d$tid, scientific = FALSE, trim = TRUE),
-       px = d$px, sz = d$sz, side = d$side)
+  list(id = id, month = month, time = .hld_arr(d$time), tid = .hld_arr(format(d$tid, scientific = FALSE, trim = TRUE)),
+       px = .hld_arr(d$px), sz = .hld_arr(d$sz), side = .hld_arr(d$side))
 }
 
 # Every output file of the page, as a named list (file name -> object) for hl_dash_write().
@@ -488,6 +505,7 @@ hl_dash_json <- function(x) {
 .hld_rows <- function(x) {
   if (is.data.frame(x)) return(nrow(x))
   if (is.list(x) && !is.null(x$t)) return(length(x$t))
+  if (is.list(x) && !is.null(x$time)) return(length(x$time))      # a trade file: one row per trade
   if (is.list(x) && !is.null(x$pairs)) return(length(x$pairs))
   length(x)
 }
