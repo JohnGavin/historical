@@ -142,14 +142,34 @@ jobs:
           echo "dataset revision $sha"
 
       # Public read: no token. The folder `hl_in/hyperliquid` is then what HL_DASH_IN points at.
+      # ONE --include per pattern: the option takes one value, and a second pattern after it is read as a
+      # file name, which makes the CLI ignore every --include ("Ignoring `--include` since filenames have
+      # being explicitly set") and silently drop the first pattern (measured with hf 1.16.1: spot_daily.parquet
+      # was missing from the list). The step then checks that the five inputs exist and are not empty.
       - name: Download the tables
         env:
           REVISION: ${{ steps.rev.outputs.sha }}
         run: |
           hf download JohnGavin/finance-data --repo-type dataset --revision "$REVISION" --local-dir hl_in \
-            --include 'hyperliquid/spot_daily.parquet' 'hyperliquid/spot_hourly.parquet' 'hyperliquid/spot_15m.parquet' \
-            'hyperliquid/quality_results.parquet' 'hyperliquid/spot_trades/**' 'hyperliquid/spot_trades_runs/**'
+            --include 'hyperliquid/spot_daily.parquet' \
+            --include 'hyperliquid/spot_hourly.parquet' \
+            --include 'hyperliquid/spot_15m.parquet' \
+            --include 'hyperliquid/quality_results.parquet' \
+            --include 'hyperliquid/spot_trades/**' \
+            --include 'hyperliquid/spot_trades_runs/**'
           ls -l hl_in/hyperliquid
+          for f in spot_daily spot_hourly spot_15m quality_results; do
+            if [ ! -s "hl_in/hyperliquid/$f.parquet" ]; then
+              echo "::error::the download left no $f.parquet: the build would read a missing table"
+              exit 1
+            fi
+          done
+          for d in spot_trades spot_trades_runs; do
+            if [ -z "$(find "hl_in/hyperliquid/$d" -name '*.parquet' -print -quit 2>/dev/null)" ]; then
+              echo "::error::the download left no file under $d/"
+              exit 1
+            fi
+          done
 
       # The store is outside the checkout (the script refuses one inside it); every target error is read back.
       - name: Build the files
@@ -172,12 +192,16 @@ jobs:
 
       # What a visitor gets: the public file, readable from another origin, is this run's, and the site serves the
       # script that reads it. hf_upload_commit.sh already compared every file byte for byte.
+      # The resolve URL answers 307 and the file comes from the redirect target, so curl needs -L (without it,
+      # -f passes the 307 and the body is the redirect note, not JSON). -D then writes the headers of EVERY hop;
+      # the CORS header is read from the LAST block only, the one a browser's read is judged by.
       - name: Read back over the public URL
         run: |
           url="https://huggingface.co/datasets/JohnGavin/finance-data/resolve/main/$HL_DASH_SUBDIR/facts.json"
-          curl -fsS -D hl_headers.txt -H 'Origin: https://johngavin.github.io' -o hl_facts.json "$url"
-          if ! grep -qi '^access-control-allow-origin:' hl_headers.txt; then
-            echo "::error::the public facts.json carries no access-control-allow-origin header: a browser on the site could not read it"
+          curl -fsSL -D hl_headers.txt -H 'Origin: https://johngavin.github.io' -o hl_facts.json "$url"
+          final_headers="$(awk '/^HTTP\//{blk=""} {blk=blk $0 "\n"} END{printf "%s", blk}' hl_headers.txt)"
+          if ! printf '%s' "$final_headers" | grep -qi '^access-control-allow-origin:'; then
+            echo "::error::the final response for the public facts.json carries no access-control-allow-origin header: a browser on the site could not read it"
             exit 1
           fi
           want="$(jq -r '.build_run_id' "hf_stage/$HL_DASH_SUBDIR/facts.json")"
