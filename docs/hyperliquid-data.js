@@ -318,8 +318,10 @@
   function seriesName(grain) { return 'peg_' + S.pair.key + '_' + grain + '.json'; }
 
   function renderQuality() {
-    // this pair's market rows, and the table-level rows (a gate, a freshness check) that hold for every pair
-    var rows = S.quality.filter(function (r) { return r.id === S.pair.id || r.level === 'table'; });
+    // this pair's market rows; the table-level rows (a gate, a freshness check) hold for every pair and
+    // are drawn apart, in the whole-table card, and left out of this pair's counts and caption
+    var rows = S.quality.filter(function (r) { return r.id === S.pair.id && r.level !== 'table'; });
+    var whole = S.quality.filter(function (r) { return r.level === 'table'; });
     var cnt = {};
     rows.forEach(function (r) { cnt[r.status] = (cnt[r.status] || 0) + 1; });
     metric('q-metrics', [
@@ -334,9 +336,15 @@
       b.appendChild(row([cell(r.check, '', help), cell(r.scope), cell(r.grain), cell(r.comparison), cell(r.status, 'st-' + r.status.replace(' ', '_')),
                          cell(r.n_problem === null ? '' : r.n_problem, 'num'), cell(r.reason)]));
     });
+    var wb = clear($('#q-whole-table tbody'));
+    whole.forEach(function (r) {
+      var help = S.hover.checks[r.check] || r.check;
+      wb.appendChild(row([cell(r.check, '', help), cell(r.scope), cell(r.grain), cell(r.comparison), cell(r.status, 'st-' + r.status.replace(' ', '_')),
+                          cell(r.n_problem === null ? '' : r.n_problem, 'num'), cell(r.reason)]));
+    });
     var fails = rows.filter(function (r) { return r.status === 'FAIL'; }).map(function (r) { return r.check + ' on ' + r.scope; });
     caption('cap-quality', {
-      what: 'Every check result the weekly run stored for this pair, worst first (FAIL, INDETERMINATE, NOT RUN, shown, PASS), with the table-level results that hold for every pair.',
+      what: 'Every check result the weekly run stored for this pair, worst first (FAIL, INDETERMINATE, NOT RUN, shown, PASS). Checks that apply to a whole table, not one pair, are in the next card and are not counted here.',
       vars: 'one row per check, table and comparison; Problems counts what the check flagged; no units.',
       labels: 'FAIL = a problem was found; INDETERMINATE = the check could not decide (the reason says why); NOT RUN = it did not run, which is never a pass; shown = listed, never decides. Hover a check for what it tests.',
       concl: fails.length ? fails.length + ' failing row(s): ' + fails.join(', ') + '. Read the reason, not only the status.' : 'no failing row for this pair.',

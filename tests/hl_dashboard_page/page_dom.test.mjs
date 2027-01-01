@@ -83,6 +83,7 @@ const FILES = {
   'peg_summary.json': [summary(1), summary(2)],
   'grain_windows.json': { pairs: [{ id: '@1', grains: [{ grain: '1d', start: '2026-03-01', max_span_days: null }], }, { id: '@2', grains: [{ grain: '1d', start: '2026-03-01', max_span_days: null }] }] },
   'quality.json': [{ id: '@1', level: 'market', check: 'Q7', role: 'report', scope: 'spot', grain: '15m/1h/1d', comparison: '', status: 'PASS', n_problem: 0, reason: '' },
+                   { id: '@2', level: 'market', check: 'Q7', role: 'report', scope: 'spot', grain: '15m/1h/1d', comparison: '', status: 'PASS', n_problem: 0, reason: '' },
                    { id: '', level: 'table', check: 'GATE', role: 'gate', scope: 'spot_15m', grain: '15m', comparison: '', status: 'FAIL', n_problem: null, reason: 'the gate withheld the table' }],
   'schema.json': [], 'hover.json': { checks: {}, terms: {} },
   'depeg_days.json': [{ id: '@1', day: '2026-03-19', max_dev_bps: 70, class: 'real_depeg', grains: '15m,1h' },
@@ -147,11 +148,16 @@ test('M7: pair 1 has a flagged day but its 15-minute file fails: the row says er
   assert.ok(errors.some((e) => /peg_1_15m\.json/.test(e) && /503/.test(e)), errors.join(' | '));
 });
 
-test('M1: a table-level row (a failing gate) is on the Quality tab of every pair, beside the pair\'s own rows', async () => {
+test('M1: a table-only check row (a failing gate) is in the whole-table card, not in any pair\'s rows, counts or caption', async () => {
   for (const id of ['@1', '@2']) {
     await select(id);
-    const rows = document.querySelector('#q-table tbody').children.map((r) => r.textContent);
-    assert.ok(rows.some((t) => /GATE/.test(t) && /FAIL/.test(t) && /withheld/.test(t)), id + ': ' + rows.join(' | '));
+    const own = document.querySelector('#q-table tbody').children.map((r) => r.textContent);
+    assert.ok(own.length > 0 && !own.some((t) => /GATE/.test(t)), id + ': ' + own.join(' | '));
+    const whole = document.querySelector('#q-whole-table tbody').children.map((r) => r.textContent);
+    assert.ok(whole.some((t) => /GATE/.test(t) && /FAIL/.test(t) && /withheld/.test(t)), id + ': ' + whole.join(' | '));
+    const m = Object.fromEntries(document.querySelector('#q-metrics tbody').children.map((r) => [r.children[0].textContent, r.children[1].textContent]));
+    assert.equal(m['Check rows FAIL'], '0', id + ' counts no whole-table FAIL');
+    assert.doesNotMatch(document.querySelector('#cap-quality').textContent, /\d+ failing row/);
   }
   await select('@1');                                        // leave pair 1 selected, as the tests below expect
 });

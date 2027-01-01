@@ -72,6 +72,12 @@ A cell that cannot be known shows why, never a zero.
 <div class="hl-scroll"><table class="hl-table" id="q-table"><thead><tr><th>Check</th><th>Table</th><th>Grain</th><th>Comparison</th><th>Status</th><th>Problems</th><th>Reason</th></tr></thead><tbody></tbody></table></div>
 <div class="fig-caption hl-caption" id="cap-quality"></div>
 </div></div>
+<div class="hl-card" id="card-quality-whole">
+<div class="hl-card-head"><span class="hl-card-title">Whole-table checks (apply to all pairs)</span></div>
+<div class="hl-card-body">
+<p>These checks judge a whole table, not one pair, so they hold for every pair and are not counted in the pair's rows above.</p>
+<div class="hl-scroll"><table class="hl-table" id="q-whole-table"><thead><tr><th>Check</th><th>Table</th><th>Grain</th><th>Comparison</th><th>Status</th><th>Problems</th><th>Reason</th></tr></thead><tbody></tbody></table></div>
+</div></div>
 </div>
 
 <div class="tab-pane fade" id="hl-t-peg" role="tabpanel">

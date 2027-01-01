@@ -354,6 +354,47 @@ Reason
 </div>
 </div>
 </div>
+<div id="card-quality-whole" class="hl-card">
+<div class="hl-card-head">
+<span class="hl-card-title">Whole-table checks (apply to all pairs)</span>
+</div>
+<div class="hl-card-body">
+<p>
+These checks judge a whole table, not one pair, so they hold for every pair and are not counted in the pair’s rows above.
+</p>
+<div class="hl-scroll">
+<table class="hl-table" id="q-whole-table">
+<thead>
+<tr>
+<th>
+Check
+</th>
+<th>
+Table
+</th>
+<th>
+Grain
+</th>
+<th>
+Comparison
+</th>
+<th>
+Status
+</th>
+<th>
+Problems
+</th>
+<th>
+Reason
+</th>
+</tr>
+</thead>
+<tbody>
+</tbody>
+</table>
+</div>
+</div>
+</div>
 </div>
 <div id="hl-t-peg" class="tab-pane fade" role="tabpanel">
 <div id="card-peg" class="hl-card">
@@ -641,15 +682,15 @@ Largest missing share
   click HLD_Q8 "https://github.com/JohnGavin/historical/blob/main/R/hl_quality.R#L885" "hl_q8_trades_vs_bars: collected trades against each bar's trade count; the drilldown's complete and incomplete labels use its coverage rule." _blank
   click HLD_QB "https://github.com/JohnGavin/historical/blob/main/R/hl_quality_results.R#L178" "hl_qr_build: turns the check results into one typed table." _blank
   click HLD_TG "https://github.com/JohnGavin/historical/blob/main/R/hl_dashboard/_targets.R#L81" "The dashboard's own targets file: a throw-away store per run, every error read back." _blank
-  click HLD_JF "https://github.com/JohnGavin/historical/blob/main/R/hl_dashboard.R#L517" "hl_dash_write: the JSON files and manifest.json (name, rows, bytes, sha256)." _blank
+  click HLD_JF "https://github.com/JohnGavin/historical/blob/main/R/hl_dashboard.R#L522" "hl_dash_write: the JSON files and manifest.json (name, rows, bytes, sha256)." _blank
   click HLD_WF "https://github.com/JohnGavin/historical/blob/main/.github/workflows/hl-dashboard.yml#L1" "The workflow that runs after the weekly run and publishes the data files only; it never pushes to main." _blank
   click HLD_PG "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid-data.qmd#L48" "This page: a tabset per asset class; the first is Stablecoins." _blank
   click HLD_T1 "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid-data.qmd#L68" "Quality: the checks of the chosen pair, worst first." _blank
-  click HLD_T2 "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid-data.qmd#L78" "Peg: distance from the peg in bps with a range slider." _blank
-  click HLD_T3 "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid-data.qmd#L89" "Depeg days: Q7's days, opening to bars and trades." _blank
-  click HLD_T4 "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid-data.qmd#L99" "Volume (estimate): base volume times close, labelled an estimate." _blank
-  click HLD_T5 "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid-data.qmd#L109" "Liquidity proxy: the high-low range of the fifteen-minute bars." _blank
-  click HLD_T6 "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid-data.qmd#L119" "Schema: columns, types, rows and missing share per table." _blank
+  click HLD_T2 "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid-data.qmd#L84" "Peg: distance from the peg in bps with a range slider." _blank
+  click HLD_T3 "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid-data.qmd#L95" "Depeg days: Q7's days, opening to bars and trades." _blank
+  click HLD_T4 "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid-data.qmd#L105" "Volume (estimate): base volume times close, labelled an estimate." _blank
+  click HLD_T5 "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid-data.qmd#L115" "Liquidity proxy: the high-low range of the fifteen-minute bars." _blank
+  click HLD_T6 "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid-data.qmd#L125" "Schema: columns, types, rows and missing share per table." _blank
   click HLD_HW "https://github.com/JohnGavin/historical/blob/main/docs/hyperliquid.qmd#L2" "The Hyperliquid cost-of-beta page: same styling, a different question." _blank
   click HLD_DB "https://github.com/JohnGavin/historical/blob/main/docs/DASHBOARDS.md#L52" "docs/DASHBOARDS.md: the inventory this page was placed against." _blank
   click HLD_NAV "https://github.com/JohnGavin/historical/blob/main/docs/vignette-shared.js#L163" "HD_SITE_NAV: the one home of the site's page list; Data is a menu." _blank

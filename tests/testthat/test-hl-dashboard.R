@@ -275,6 +275,21 @@ test_that("table-level check rows of the spot tables reach the Quality rows; ano
   expect_identical(q$status[1:2], c("FAIL", "FAIL"))      # the table-level FAIL is among the first rows, never dropped
 })
 
+test_that("a table-level summary of a check that has market rows is dropped; a table-only check row is kept (roborev 19641)", {
+  tbl <- data.frame(schema_version = 1L, run_id = "52000", code_revision = strrep("a", 40),
+                    judged_at = .hdf_utc("2026-03-21 03:00:00"), bars_state = "published", row_kind = "check",
+                    check_id = c("Q7", "GATE"), role = c("report", "gate"),
+                    scope = c("spot", "spot_15m"), grain = c("15m/1h/1d", "15m"),
+                    market_type = "spot", level = "table", status = "FAIL",
+                    reason = c("worst across markets", "withheld"), stringsAsFactors = FALSE)
+  qr <- .hdf_qr(extra = tbl, q7_status = c(`@150` = "FAIL", `@153` = "PASS"))
+  b <- hl_dash_quality(qr, "@153")
+  expect_false(any(b$level == "table" & b$check == "Q7"))
+  expect_false(any(b$reason == "worst across markets"))
+  expect_false(any(b$status[b$level == "market" & b$check == "Q7"] == "FAIL"))
+  expect_true(any(b$level == "table" & b$check == "GATE"))
+})
+
 test_that("a series, a trade month and a liquidity file of ONE element are written as arrays, not scalars (M2)", {
   p <- .hdf_pieces(.hdf_folder())
   arr <- function(x) is.list(x) && length(x) == 1L

@@ -222,10 +222,15 @@ hl_dash_liquidity <- function(peg_15m, id) {
 # The check rows of the judged members, worst first (FAIL, INDETERMINATE, NOT RUN, shown, PASS):
 # their market-level rows (`level` "market", `id` the market) and the table-level rows of the spot
 # tables (`level` "table", `id` ""), which hold for every pair: a failing gate, a NOT RUN, Q9's
-# freshness. A status outside the list sorts before FAIL, so an unknown word is never hidden.
+# freshness. A table-level row is kept only when its check has NO market-level row on that table:
+# where it has, the table row is the worst status across ALL markets, so one market's failure would
+# show on every pair (the page draws the kept rows apart, as whole-table checks).
+# A status outside the list sorts before FAIL, so an unknown word is never hidden.
 hl_dash_quality <- function(qr, ids) {
   own <- qr$level %in% "market" & qr$market %in% ids
-  tbl <- qr$level %in% "table" & qr$market_type %in% "spot"
+  mkt_key <- unique(paste(qr$check_id[qr$row_kind %in% "check" & qr$level %in% "market"],
+                          qr$scope[qr$row_kind %in% "check" & qr$level %in% "market"]))
+  tbl <- qr$level %in% "table" & qr$market_type %in% "spot" & !(paste(qr$check_id, qr$scope) %in% mkt_key)
   x <- qr[qr$row_kind == "check" & (own | tbl) & !is.na(qr$status), , drop = FALSE]
   if (nrow(x) == 0L) {
     return(data.frame(id = character(), level = character(), check = character(), role = character(),
