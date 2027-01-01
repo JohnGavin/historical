@@ -1,0 +1,204 @@
+name: Hyperliquid stablecoin dashboard data
+
+# After each weekly history run, build the JSON files that the page docs/hyperliquid-data.html reads and
+# publish them to the public Hugging Face dataset, under hyperliquid/dashboard/stablecoins/ (#1099).
+#   gate         reads the triggering run's `weekly` job (the job that publishes the tables). Three outcomes:
+#                build (it succeeded), skip with a notice (it did not publish, so there is nothing new), or
+#                exit 3 when the API cannot say. A manual dispatch skips the gate, on purpose.
+#   dashboard    downloads the published tables at ONE pinned dataset revision, runs
+#                scripts/hl_dashboard_build.R make (its own targets store, outside the checkout; every target
+#                error is read back and fails the run), checks that every data-fact key of the committed page
+#                has a value, publishes ONLY files under hyperliquid/dashboard/stablecoins/ in one commit, and
+#                reads the result back over the public URL (CORS header, this run's build_run_id, and that the
+#                Pages site serves the script that reads it).
+# This workflow never pushes to the repository and never edits the page: the page is committed and reads the
+# published files at load. It adds no job to the weekly workflow and changes none of its steps.
+# Secret: HF_TOKEN (write access to the dataset; only the publish step sees it, and the preflight compares it
+# with '' without reading it). Not configured is exit 3 and the job FAILS: silence is never green.
+# Every action is pinned by full commit SHA (external-code rule); the tag is in the comment.
+# Runtime: measured on a laptop, the build takes about 10 seconds on the real tables; the download and R
+# package install dominate. The job is capped at 30 minutes.
+
+on:
+  workflow_run:
+    workflows: ["Hyperliquid weekly history"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+# Two runs must never publish at once; a queued one waits, none is cancelled.
+concurrency:
+  group: hl-dashboard
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    # A workflow_run event also fires for a run of a fork's copy of the weekly workflow, and for a
+    # pull-request run: only this repository's scheduled or dispatched runs may go on.
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.weekly.outputs.build }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      EVENT: ${{ github.event_name }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+    steps:
+      - name: Did the weekly job publish?
+        id: weekly
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "manual dispatch: the gate is skipped on purpose"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case "$RUN_ID" in ''|*[!0-9]*) echo "::error::could not decide (exit 3): no usable run id (got '$RUN_ID')"; exit 3 ;; esac
+          if ! jobs="$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --paginate --jq '.jobs[] | select(.name == "weekly") | .conclusion')"; then
+            echo "::error::could not decide (exit 3): the jobs of run $RUN_ID could not be read"
+            exit 3
+          fi
+          case "$jobs" in
+            success)
+              echo "the weekly job of run $RUN_ID succeeded: building"
+              echo "build=true" >> "$GITHUB_OUTPUT"
+              ;;
+            skipped|failure|cancelled|timed_out)
+              echo "::notice::the weekly job of run $RUN_ID ended '$jobs', so it published no new tables: nothing to build"
+              echo "build=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::could not decide (exit 3): the weekly job of run $RUN_ID reported '$jobs'"
+              exit 3
+              ;;
+          esac
+
+  dashboard:
+    needs: gate
+    if: ${{ needs.gate.outputs.build == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HD_HF_REPO: JohnGavin/finance-data
+      HD_HF_REPO_VISIBILITY: public
+      HL_DASH_SUBDIR: hyperliquid/dashboard/stablecoins
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      # Presence only. The comparison with '' yields true/false, so no secret value
+      # enters this step's environment.
+      - name: Preflight, secrets configured
+        env:
+          HAS_HF_TOKEN: ${{ secrets.HF_TOKEN != '' }}
+        run: |
+          if [ "$HAS_HF_TOKEN" != "true" ]; then
+            echo "::error::not configured (exit 3): repository secret HF_TOKEN is missing."
+            exit 3
+          fi
+          echo "HF_TOKEN is configured."
+
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+        with:
+          r-version: '4.4'
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev libuv1-dev
+
+      - name: Install R dependencies
+        shell: Rscript {0}
+        run: |
+          # setup-r exports RSPM: binary packages for this runner (source builds of arrow take about an hour).
+          repos <- Sys.getenv("RSPM", unset = "")
+          if (!nzchar(repos)) repos <- "https://cloud.r-project.org"
+          need <- c("arrow", "dplyr", "cli", "jsonlite", "targets", "rlang", "here", "tibble")
+          install.packages(need, repos = repos)
+          missing <- need[!need %in% rownames(installed.packages())]
+          if (length(missing) > 0L) stop("Failed to install: ", paste(missing, collapse = ", "))
+
+      - name: Install the Hugging Face CLI (pinned)
+        run: |
+          pip install --quiet 'huggingface_hub==2.4.0'
+          hf upload --help > /dev/null
+
+      # Every table is read at ONE revision, so a weekly run that publishes in the middle cannot mix two weeks.
+      - name: Pin the dataset revision
+        id: rev
+        run: |
+          sha="$(curl -fsS https://huggingface.co/api/datasets/JohnGavin/finance-data | jq -r '.sha')"
+          case "$sha" in
+            [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;;
+            *) echo "::error::could not decide (exit 3): no usable dataset revision (got '$sha')"; exit 3 ;;
+          esac
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "dataset revision $sha"
+
+      # Public read: no token. The folder `hl_in/hyperliquid` is then what HL_DASH_IN points at.
+      - name: Download the tables
+        env:
+          REVISION: ${{ steps.rev.outputs.sha }}
+        run: |
+          hf download JohnGavin/finance-data --repo-type dataset --revision "$REVISION" --local-dir hl_in \
+            --include 'hyperliquid/spot_daily.parquet' 'hyperliquid/spot_hourly.parquet' 'hyperliquid/spot_15m.parquet' \
+            'hyperliquid/quality_results.parquet' 'hyperliquid/spot_trades/**' 'hyperliquid/spot_trades_runs/**'
+          ls -l hl_in/hyperliquid
+
+      # The store is outside the checkout (the script refuses one inside it); every target error is read back.
+      - name: Build the files
+        env:
+          HL_DASH_SOURCE_REVISION: ${{ steps.rev.outputs.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/hl_dash_store"
+          Rscript scripts/hl_dashboard_build.R make --in=hl_in/hyperliquid --out=hf_stage/$HL_DASH_SUBDIR --store="$RUNNER_TEMP/hl_dash_store" --source-revision="$HL_DASH_SOURCE_REVISION"
+
+      - name: Every data-fact of the page has a value
+        run: Rscript scripts/hl_dashboard_build.R check-facts --page=docs/hyperliquid-data.html --facts=hf_stage/$HL_DASH_SUBDIR/facts.json
+
+      # The only step that sees HF_TOKEN.
+      - name: Publish to Hugging Face (one commit)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          find hf_stage -type f | sort
+          bash scripts/hf_upload_commit.sh hf_stage "data: hyperliquid stablecoin dashboard $(date -u +%Y-%m-%d) (Refs #1099)"
+
+      # What a visitor gets: the public file, readable from another origin, is this run's, and the site serves the
+      # script that reads it. hf_upload_commit.sh already compared every file byte for byte.
+      - name: Read back over the public URL
+        run: |
+          url="https://huggingface.co/datasets/JohnGavin/finance-data/resolve/main/$HL_DASH_SUBDIR/facts.json"
+          curl -fsS -D hl_headers.txt -H 'Origin: https://johngavin.github.io' -o hl_facts.json "$url"
+          if ! grep -qi '^access-control-allow-origin:' hl_headers.txt; then
+            echo "::error::the public facts.json carries no access-control-allow-origin header: a browser on the site could not read it"
+            exit 1
+          fi
+          want="$(jq -r '.build_run_id' "hf_stage/$HL_DASH_SUBDIR/facts.json")"
+          got="$(jq -r '.build_run_id' hl_facts.json)"
+          if [ -z "$want" ] || [ "$want" != "$got" ]; then
+            echo "::error::the public facts.json is from run '$got', not this run '$want'"
+            exit 1
+          fi
+          code="$(curl -sS -o hl_page.js -w '%{http_code}' https://johngavin.github.io/historical/hyperliquid-data.js)"
+          if [ "$code" != "200" ] || ! grep -q 'HL_DEFAULT_BASE' hl_page.js; then
+            echo "::error::the site does not serve hyperliquid-data.js yet (HTTP $code): merge and deploy the page before this data is useful"
+            exit 1
+          fi
+          echo "read back: CORS header present, run $got, script served"
+
+      # A recovery copy of what was staged (public data only), and the build's own log of errors.
+      - name: Keep the staged files as an artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hl-dashboard-stage-${{ github.run_id }}
+          path: hf_stage
+          retention-days: 14
+          if-no-files-found: ignore
