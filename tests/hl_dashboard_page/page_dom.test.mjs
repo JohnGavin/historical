@@ -170,6 +170,13 @@ test('roborev 19644: a whole-table GATE FAIL is named in the whole-table card ca
   assert.doesNotMatch(document.querySelector('#cap-quality').textContent, /GATE/);
 });
 
+test('roborev 19648: the whole-table caption defines shown and does not claim every stored result', async () => {
+  await select('@1');
+  const cap = document.querySelector('#cap-quality-whole').textContent;
+  assert.match(cap, /shown = listed, never decides/, cap);
+  assert.doesNotMatch(cap, /Every whole-table check result/, cap);
+});
+
 test('L6: the share of days beyond the limit is labelled with the whole history it is computed over', async () => {
   const cap = document.querySelector('#cap-peg').textContent;
   const label = document.querySelector('#peg-metrics tbody').children.map((r) => r.children[0].textContent).find((t) => /beyond the limit/.test(t));

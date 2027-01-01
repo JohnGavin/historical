@@ -347,9 +347,9 @@
     var wpart = function (label, a) { return a.length ? n0(a.length) + ' ' + label + ' (' + a.join(', ') + ')' : ''; };
     var wparts = [wpart('FAIL', wfail), wpart('INDETERMINATE', windet), wpart('NOT RUN', wnot)].filter(function (x) { return x; });
     caption('cap-quality-whole', {
-      what: 'Every whole-table check result the weekly run stored, worst first. Each one holds for every pair and is counted here, never in a pair\'s rows above.',
+      what: 'The spot-table checks that have no per-market rows (such as gates and the exempted-bars count), worst first, from the weekly run. Each one holds for every pair and is counted here, never in a pair\'s rows above.',
       vars: 'one row per check and table; Problems counts what the check flagged; no units.',
-      labels: 'FAIL = a problem was found; INDETERMINATE = the check could not decide (the reason says why); NOT RUN = it did not run, which is never a pass.',
+      labels: 'FAIL = a problem was found; INDETERMINATE = the check could not decide (the reason says why); NOT RUN = it did not run, which is never a pass; shown = listed, never decides.',
       concl: whole.length === 0 ? 'no whole-table check result was stored.' :
              wparts.length ? wparts.join('; ') + ', of ' + n0(whole.length) + ' whole-table rows. Read the reason, not only the status.' :
              'none of the ' + n0(whole.length) + ' whole-table rows failed, was indeterminate or did not run.',

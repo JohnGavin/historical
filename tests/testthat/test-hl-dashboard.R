@@ -118,7 +118,7 @@ test_that("a pair the collector never covered has 'not started' as its collectio
   p <- .hdf_pieces(dir)
   m <- hl_dash_members(c("@150", "@153"), qr)
   peg_1d <- hl_dash_peg(p$b1d, "1d")
-  facts <-hl_dash_facts(m, qr, peg_1d, hl_dash_quality(qr, p$ids), hl_dash_depeg_days(qr, p$ids),
+  facts <- hl_dash_facts(m, qr, peg_1d, hl_dash_quality(qr, p$ids), hl_dash_depeg_days(qr, p$ids),
                          data.frame(), data.frame(state = character()),
                          hl_dash_schema(qr, hl_dash_trades_schema(list(data = data.frame(coin = "@1"), types = c(coin = "string"), days = as.Date("2026-03-20")))),
                          stats::setNames(as.POSIXct("2026-03-19 20:00:00", tz = "UTC"), "@150"),
