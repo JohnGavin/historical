@@ -162,6 +162,20 @@ Trades cannot be fetched again later. `cloudflare/hl-trades-collector/worker.js`
 - **Derived series carry the same terms.** The Evidence page's country table, heatmap and the non-US share index (`jst_exus_*` targets) are derived from the database and are non-commercial and share-alike. Nothing derived from it is published as a dataset (no Hugging Face file, no committed table); a derived dataset would need the notice and a decision on redistribution first.
 - **Not held:** stock market capitalisation. Market-size weights would need a second dataset and are not built (#1178).
 
+## Published by hand: the five datasets no workflow refreshes (#1258)
+
+Each dataset below is uploaded by hand through `scripts/hf_upload_commit.sh` (it refuses anything but the one named file in the public dataset, makes one commit and reads the file back). On 2027-01-02 each producer's local output in the main checkout was compared with the served file, read through `hd_read_parquet()` (columns, row count, every value). The commands are in `RECOVERY.md`.
+
+| Dataset | Producer | Outcome of the comparison |
+|---|---|---|
+| `macro_vintages` | `scripts/fetch_macro_vintages.R` (needs `FRED_API_KEY`) writes `data/dist/macro_vintages.parquet` | MATCH: 696 rows, every value equal |
+| `metadata` | `scripts/fetch_metadata.py` then `scripts/enrich_metadata.py` write `data/raw/metadata.parquet` | MATCH with the `data/raw` file (1662 rows, every value equal). `data/dist/metadata.parquet` is an older copy (1656 rows) and is not the served table |
+| `metadata_amendments` | `scripts/enrich_metadata.py` writes `data/raw/metadata_amendments.parquet` | MATCH: 2923 rows, every value equal |
+| `factors` | `scripts/fetch_factors.R` writes `data/raw/french_factors.parquet` | COULD NOT DECIDE: the rows and values equal the served file's (234765), but the served file also has `updated_at`, which only the `consolidated_factors` target of the root `_targets.R` adds, and no committed script writes a file named `factors.parquet` |
+| `kraken_ohlcvt` | `scripts/fetch_kraken_ohlcvt.R` writes `data/raw/kraken_ohlcvt.parquet` from a Kraken archive zip held only on the laptop | COULD NOT DECIDE: no local output to compare |
+
+`equity_daily` and `fundamentals` stay archived. `macro_daily` is published weekly by the `publish-macro-daily` job of `data-poll.yml`.
+
 ## Known, not ingested
 
 ### Econvitals (econvitals.org)

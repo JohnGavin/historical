@@ -41,7 +41,7 @@
         ..$ schema                     : chr [1:7] "date" "factor_name" "value" "dataset" ...
         ..$ frequency                  : chr "daily+monthly"
         ..$ expected_update_days       : chr "no-scheduled-refresh"
-        ..$ no_scheduled_refresh_reason: chr "No workflow under .github/workflows/ refreshes it. Its upload is manual (issue #1258)."
+        ..$ no_scheduled_refresh_reason: chr "No workflow under .github/workflows/ refreshes it. Producer not confirmed (compared 2027-01-02): scripts/fetch_"| __truncated__
         ..$ date_column                : chr "date"
         ..$ description                : chr "Fama-French factors (FF3, FF5, Momentum, 1926+)"
        $ metadata             :List of 7
@@ -49,7 +49,7 @@
         ..$ schema                     : chr [1:31] "ticker" "dataset" "long_name" "exchange" ...
         ..$ frequency                  : chr "static"
         ..$ expected_update_days       : chr "no-scheduled-refresh"
-        ..$ no_scheduled_refresh_reason: chr "No workflow under .github/workflows/ refreshes it. Its upload is manual (issue #1258)."
+        ..$ no_scheduled_refresh_reason: chr "No workflow under .github/workflows/ refreshes it. Producers: scripts/fetch_metadata.py then scripts/enrich_met"| __truncated__
         ..$ date_column                : chr NA
         ..$ description                : chr "Per-ticker metadata: exchange, sector, market cap, ETF fees/yield/returns, coverage stats"
        $ macro_vintages       :List of 7
@@ -57,7 +57,7 @@
         ..$ schema                     : chr [1:4] "series_id" "date" "pub_date" "value"
         ..$ frequency                  : chr "vintage"
         ..$ expected_update_days       : chr "no-scheduled-refresh"
-        ..$ no_scheduled_refresh_reason: chr "No workflow under .github/workflows/ refreshes it. Its upload is manual (issue #1258)."
+        ..$ no_scheduled_refresh_reason: chr "No workflow under .github/workflows/ refreshes it. Producer: scripts/fetch_macro_vintages.R (needs FRED_API_KEY"| __truncated__
         ..$ date_column                : chr "date"
         ..$ description                : chr "FRED macro revision history: value as known at each publication date (ALFRED API)"
        $ metadata_amendments  :List of 7
@@ -94,7 +94,7 @@
         ..$ schema                     : chr [1:10] "ticker" "pair" "interval_min" "time" ...
         ..$ frequency                  : chr "60min+1440min"
         ..$ expected_update_days       : chr "no-scheduled-refresh"
-        ..$ no_scheduled_refresh_reason: chr "No workflow under .github/workflows/ refreshes it. Its upload is manual (issue #1258)."
+        ..$ no_scheduled_refresh_reason: chr "No workflow under .github/workflows/ refreshes it. Producer: scripts/fetch_kraken_ohlcvt.R writes data/raw/krak"| __truncated__
         ..$ date_column                : chr NA
         ..$ description                : chr "Kraken exchange OHLCVT bars (hourly + daily) for 19 pairs: 6 crypto majors (BTC, ETH, SOL, XRP, ADA, LINK vs US"| __truncated__
        $ hl_perp_daily        :List of 7

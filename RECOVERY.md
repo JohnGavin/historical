@@ -147,10 +147,10 @@ Nothing in it needs the Mac. Its recovery copy is an artifact of the run (14 day
 |---|---|---|---|
 | `crypto_daily.parquet` | crypto daily bars via Yahoo Finance | Refetch (`fetch_crypto.R`) | yes |
 | `equity_daily.parquet` | equity daily bars via yfinance | Refetch (`fetch_equity.py`); Yahoo may revise adjusted prices and drop delisted tickers | yes |
-| `factors.parquet` | Fama-French factors | Refetch (`fetch_factors.R`) | yes |
-| `macro_daily.parquet` | daily macro and volatility panel | Rebuild (`build_macro_daily.R`) from the `data/raw` files below | yes |
-| `macro_vintages.parquet` | FRED/ALFRED vintages: each value as first published | Refetch (`fetch_macro_vintages.R`, FRED key needed) | yes |
-| `metadata.parquet` | ticker metadata | Refetch and enrich (`fetch_metadata.py`, `enrich_metadata.py`) | yes |
+| `factors.parquet` | Fama-French factors | Refetch (`fetch_factors.R`); the served file also has `updated_at`, written only by the `consolidated_factors` target of the root `_targets.R`, and no committed script writes `factors.parquet` (route: see "Uploading by hand") | yes |
+| `macro_daily.parquet` | daily macro and volatility panel | Rebuild (`build_macro_daily.R`) from the `data/raw` files below; published weekly by `data-poll.yml` | yes |
+| `macro_vintages.parquet` | FRED/ALFRED vintages: each value as first published | Refetch (`fetch_macro_vintages.R`, FRED key needed); its output equals the served file (checked 2027-01-02) | yes |
+| `metadata.parquet` | ticker metadata | Refetch and enrich (`fetch_metadata.py`, `enrich_metadata.py`); the served table is the `data/raw` file, `data/dist/metadata.parquet` is an older copy (checked 2027-01-02) | yes |
 | `metadata_amendments.parquet` | log of corrections made to metadata, with old values and time | **Backup only**: it records edits made here, not a source's data | yes: **the HF copy is the second backup** |
 
 ### Other files in `data/raw/`
@@ -169,10 +169,10 @@ Nothing in it needs the Mac. Its recovery copy is an artifact of the run (14 day
 | `kalshi_fomc.parquet` (retired weekly snapshot, last commit kept in git) | Kalshi public API | Replaced by `kalshi_events.parquet` on HF (derived per-event rows), rebuilt by `kalshi_events.R`; Kalshi serves settled-market history free back to 2021 (checked 2026-12-20, #1215) |
 | `nyt_keywords.parquet` | pre-processed files of a third-party GitHub project | Refetch (`parse_nyt_tedalcorn.R`) while that project stays online |
 | `ltr_features.parquet`, `ltr_portfolio.parquet`, `ltr_model_importance.parquet` | computed here | Rebuild (`compute_ltr_features.R`, `compute_ltr_model.R`); a model refit need not match bit for bit |
-| `metadata.parquet`, `metadata_amendments.parquet` | as in `data/dist` | as in `data/dist`; also on HF |
+| `metadata.parquet`, `metadata_amendments.parquet` | written here by `fetch_metadata.py` and `enrich_metadata.py`; these are the served tables (`data/dist` holds a copy, older for `metadata`) | Refetch and enrich; also on HF |
 | `kaggle_aapl.csv` | manual download from Kaggle | Download again by hand (account needed) |
 | `btc_backfill.parquet`, `btc_backfill.csv`, `geckor_btc.parquet` | a copy made from another local project, and an early CoinGecko pull (`docs/notes/PLAN-2026-04.md`) | Provenance not recorded here: **treat as backup only** until the source is written down |
-| `kraken_ohlcvt.parquet` (when present) | built by `fetch_kraken_ohlcvt.R` from a Kraken archive zip that is itself held only on this Mac | **Backup only**; on HF (restore from there) |
+| `kraken_ohlcvt.parquet` (when present) | built by `fetch_kraken_ohlcvt.R` from a Kraken archive zip that is itself held only on this Mac; no local output existed on 2027-01-02 to compare with the served file | **Backup only**; on HF (restore from there) |
 
 ## Where Backups Live
 
@@ -205,6 +205,20 @@ Maximum data loss on a full disaster of this Mac:
 | 5-minute snapshots collected by the Worker (`cf-1`) | up to 1 day plus the drain's lateness; none for what KV still holds (10 days) | the daily drain publishes to HF; KV is the buffer |
 | Laptop-only files (the laptop's 5-minute raw replies, the saved specification page, the non-Hyperliquid files not on HF) | the age of the newest snapshot at the time of the loss | Time Machine runs hourly **while a backup drive is connected**. A drive is not always connected, so in practice the RPO is the time since the last connection: days, sometimes more. `scripts/check_backup.sh` (run by hand) measures exactly this gap |
 | The eight HF datasets | the last upload to Hugging Face | uploads go through `scripts/hf_upload_commit.sh` (see the per-dataset routes above) |
+
+### Uploading by hand (the five datasets no workflow refreshes, #1258)
+
+Every upload goes through `scripts/hf_upload_commit.sh` (fail-closed: one named file, the public dataset, read back). Stage the file, then run the command with the token in the environment of that one command. On 2027-01-02 each producer's output was compared with the served file (`docs/DATA_SOURCES.md` has the table).
+
+| Dataset | Outcome | Stage and command |
+|---|---|---|
+| `macro_vintages` | MATCH: `data/dist/macro_vintages.parquet` equals the served file | `mkdir -p hf_stage && cp data/dist/macro_vintages.parquet hf_stage/` then `HF_TOKEN="$HF_TOKEN" HD_HF_REPO_VISIBILITY=public HD_HF_ALLOW_EXACT=macro_vintages.parquet bash scripts/hf_upload_commit.sh hf_stage "data: macro_vintages refresh"` |
+| `metadata` | MATCH: `data/raw/metadata.parquet` equals the served file (not `data/dist`, which is older) | same, with `cp data/raw/metadata.parquet hf_stage/` and `HD_HF_ALLOW_EXACT=metadata.parquet` |
+| `metadata_amendments` | MATCH: `data/raw/metadata_amendments.parquet` equals the served file | same, with `cp data/raw/metadata_amendments.parquet hf_stage/` and `HD_HF_ALLOW_EXACT=metadata_amendments.parquet` |
+| `factors` | COULD NOT DECIDE: `fetch_factors.R` output has the served rows and values but not `updated_at`, and no committed script writes `factors.parquet` | Compare the output with the served file before the first upload; then `HD_HF_ALLOW_EXACT=factors.parquet` with the same command |
+| `kraken_ohlcvt` | COULD NOT DECIDE: `fetch_kraken_ohlcvt.R` needs a laptop-only zip and no local output existed to compare | Compare the output with the served file before the first upload; then `HD_HF_ALLOW_EXACT=kraken_ohlcvt.parquet` with the same command |
+
+`equity_daily` and `fundamentals` are archived and have no upload route.
 
 `macro_daily.parquet` is published by the `publish-macro-daily` job of `data-poll.yml`
 (fail-closed: a missing `HF_TOKEN` is exit 3 and the job is red). The retry ladder
