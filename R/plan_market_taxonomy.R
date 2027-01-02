@@ -45,7 +45,7 @@ plan_market_taxonomy <- function() {
     targets::tar_target(mt_hl_markets_raw, {
       hl_cob_hf_rev
       dplyr::arrange(
-        dplyr::collect(duckplyr::read_parquet_duckdb(paste0(.HL_COB_HF_BASE, "/perp_markets.parquet"))),
+        dplyr::collect(hd_read_parquet(paste0(.HL_COB_HF_BASE, "/perp_markets.parquet"))),
         dex, coin)
     }),
     targets::tar_target(mt_hl_markets,

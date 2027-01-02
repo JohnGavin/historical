@@ -32,7 +32,7 @@ ds <- hd_datasets()[["equity_daily"]]
 # One lazy duckplyr read of the remote file; only the four columns and the
 # non-dotted tickers are transferred. "[.]" is a one-character regex class
 # (grepl(fixed = TRUE) is not translated by duckplyr).
-all_data <- duckplyr::read_parquet_duckdb(ds$url) |>
+all_data <- historicaldata::hd_read_parquet(ds$url) |>
   filter(!grepl("[.]", ticker)) |>
   select(date, ticker, adjusted, volume) |>
   arrange(ticker, date) |>
@@ -157,7 +157,7 @@ rm(daily_features, daily); gc(verbose = FALSE)
 # forward return = adjusted[m+1] / adjusted[m] - 1
 # Fetch month-end adjusted prices via DuckDB (not loading full dataset): the
 # last row of each ticker and calendar month, computed inside DuckDB.
-adj_eom_prices <- duckplyr::read_parquet_duckdb(ds$url) |>
+adj_eom_prices <- historicaldata::hd_read_parquet(ds$url) |>
   filter(!grepl("[.]", ticker)) |>
   mutate(ym = dd$strftime(date, "%Y-%m")) |>
   mutate(last_in_month = max(date, na.rm = TRUE), .by = c(ticker, ym)) |>

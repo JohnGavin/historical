@@ -22,6 +22,7 @@ Other infrastructure:
 \code{\link{hd_cache_clear}()},
 \code{\link{hd_cache_path}()},
 \code{\link{hd_connect_local}()},
-\code{\link{hd_download}()}
+\code{\link{hd_download}()},
+\code{\link{hd_read_parquet}()}
 }
 \concept{infrastructure}

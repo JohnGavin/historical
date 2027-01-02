@@ -156,6 +156,7 @@ reference:
     desc: DuckDB connections, caching, and downloads
     contents:
       - hd_connect
+      - hd_read_parquet
       - hd_connect_local
       - hd_download
       - hd_cache_path
