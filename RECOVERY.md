@@ -204,7 +204,7 @@ Maximum data loss on a full disaster of this Mac:
 | Refetchable files | none for the source's retained window | fetch again |
 | 5-minute snapshots collected by the Worker (`cf-1`) | up to 1 day plus the drain's lateness; none for what KV still holds (10 days) | the daily drain publishes to HF; KV is the buffer |
 | Laptop-only files (the laptop's 5-minute raw replies, the saved specification page, the non-Hyperliquid files not on HF) | the age of the newest snapshot at the time of the loss | Time Machine runs hourly **while a backup drive is connected**. A drive is not always connected, so in practice the RPO is the time since the last connection: days, sometimes more. `scripts/check_backup.sh` (run by hand) measures exactly this gap |
-| The eight HF datasets | the last upload to Hugging Face | uploads are manual (`scripts/upload_hf.sh`) |
+| The eight HF datasets | the last upload to Hugging Face | uploads go through `scripts/hf_upload_commit.sh` (see the per-dataset routes above) |
 
 `macro_daily.parquet` is published by the `publish-macro-daily` job of `data-poll.yml`
 (fail-closed: a missing `HF_TOKEN` is exit 3 and the job is red). The retry ladder

@@ -14,7 +14,7 @@
 #     unset by default), and none is a symlink, .tmp or .part
 #   * the `hf` CLI and HF_TOKEN are present (a cached login is NOT accepted: this is for CI)
 #
-# Unlike scripts/upload_hf.sh, a missing tool or token is NEVER exit 0.
+# A missing tool or token is NEVER exit 0 (the removed fail-soft uploaders exited 0).
 #
 # Exit status: 0 uploaded AND every file read back identical | 1 FAIL (policy refused,
 #   the upload failed, or a file is missing or different on read-back) | 2 usage (no

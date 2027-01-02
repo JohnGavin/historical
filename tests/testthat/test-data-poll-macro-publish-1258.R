@@ -87,3 +87,16 @@ test_that("the dispatch form still offers dry_run_publish, as a boolean that def
   expect_identical(inp$type, "boolean")
   expect_false(inp$default)
 })
+
+test_that("the fail-soft uploaders are gone and nothing in the tree names them", {
+  expect_false(file.exists(here::here("scripts", "upload_hf.sh")))
+  expect_false(file.exists(here::here("scripts", "upload_kraken_hf.sh")))
+  # a tracked file that still tells a reader to run one is a stale instruction
+  files <- c(list.files(here::here("scripts"), full.names = TRUE),
+             list.files(here::here(".github", "workflows"), full.names = TRUE),
+             here::here("RECOVERY.md"))
+  hit <- Filter(function(f) {
+    any(grepl("upload_hf.sh|upload_kraken_hf", readLines(f, warn = FALSE)))
+  }, files[!grepl("hf_upload_commit.sh$", files)])
+  expect_identical(basename(unlist(hit)) |> as.character(), character())
+})
