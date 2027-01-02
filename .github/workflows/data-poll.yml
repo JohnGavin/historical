@@ -30,7 +30,7 @@ on:
           - macro
           - intl_vol
       dry_run_publish:
-        description: 'Print the HF upload command instead of running it'
+        description: 'List the staged macro_daily file instead of uploading it'
         required: false
         default: false
         type: boolean
@@ -353,26 +353,38 @@ jobs:
   # refreshes, and publishes it to HuggingFace — the missing "last mile" that
   # left that dataset frozen at its 2026-05-06 seed (#619).
   #
-  # PUBLISHING IS GATED ON THE SECRET. With no HF_TOKEN configured this job
-  # builds the parquet, uploads nothing, and says so. Adding that secret is the
-  # deliberate act of authorising publication — not merging this workflow.
+  # PUBLISHING FAILS CLOSED (#1258). A missing HF_TOKEN is exit 3 and the job
+  # is red: silence is never green. The upload is scripts/hf_upload_commit.sh,
+  # which refuses anything but the one named file in the public dataset, makes
+  # ONE commit and reads the file back. HF_TOKEN is in the environment of three
+  # steps only (the secret check, the preflight, the publish), never the
+  # job's, so the package-install steps cannot read it. The retry ladder
+  # retries only the poll jobs: a red publish is re-run with
+  # `gh run rerun <run-id> --failed`.
   publish-macro-daily:
     needs: poll
     if: needs.poll.result == 'success'
     runs-on: ubuntu-latest
-    env:
-      HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref_name }}
 
-      # Fail in seconds, not after ~4 minutes of setup + build (#705). An
-      # empty HF_TOKEN keeps the existing graceful "not configured" path
-      # below untouched; a SET token that whoami-v2 rejects (expired,
-      # revoked, wrong scope) means the build that follows is wasted work —
-      # the parquet cannot be published either way, so stop before spending
-      # runner minutes on setup-r/apt-get/R-install/build_macro_daily.R.
+      - name: HF secret configured
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "${HF_TOKEN:-}" ]; then
+            echo "::error::not configured (exit 3): repository secret HF_TOKEN is missing."
+            exit 3
+          fi
+          echo "HF_TOKEN is configured."
+
+      # Fail in seconds, not after ~4 minutes of setup + build (#705). A
+      # token that whoami-v2 rejects (expired, revoked, wrong scope) means
+      # the build that follows is wasted work — the parquet cannot be
+      # published either way, so stop before spending runner minutes on
+      # setup-r/apt-get/R-install/build_macro_daily.R.
       #
       # Also warns (does not fail) when a valid token is close to expiring
       # (#705 Problem 2), so rotation happens on a schedule instead of on
@@ -386,8 +398,8 @@ jobs:
       # given. A token created WITHOUT an expiry omits the field — jq's
       # `// empty` renders that as "no expiry", not an error.
       - name: Preflight — validate HF_TOKEN before any build work
-        if: env.HF_TOKEN != ''
         env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_TOKEN_EXPIRY_WARN_DAYS: '30'
         run: |
           set -euo pipefail
@@ -451,22 +463,23 @@ jobs:
       - name: Build macro_daily.parquet
         run: Rscript scripts/build_macro_daily.R
 
-      - name: Install HuggingFace CLI
-        if: env.HF_TOKEN != ''
-        run: pip install --quiet --upgrade huggingface_hub
+      - name: Install the Hugging Face CLI (pinned)
+        run: |
+          pip install --quiet 'huggingface_hub==2.4.0'
+          hf upload --help > /dev/null
 
-      - name: Publish to HuggingFace
-        if: env.HF_TOKEN != ''
+      - name: Stage macro_daily.parquet
+        run: |
+          mkdir -p hf_stage
+          cp data/raw/macro_daily.parquet hf_stage/macro_daily.parquet
+          ls -l hf_stage
+
+      # A dry run stops here: the stage listed above is what would be uploaded.
+      - name: Publish to Hugging Face (one commit, read back)
+        if: ${{ github.event.inputs.dry_run_publish != 'true' }}
         env:
-          DRYRUN: ${{ github.event.inputs.dry_run_publish == 'true' && '1' || '' }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HD_HF_REPO_VISIBILITY: public
+          HD_HF_ALLOW_EXACT: macro_daily.parquet
         run: |
-          bash scripts/upload_hf.sh \
-            data/raw/macro_daily.parquet \
-            macro_daily.parquet \
-            "data: macro_daily refresh ($(date -u +%Y-%m-%d)) — #619"
-
-      - name: Report when publishing is not configured
-        if: env.HF_TOKEN == ''
-        run: |
-          echo "::notice::macro_daily.parquet built but NOT published — HF_TOKEN is not configured."
-          echo "Add HF_TOKEN to repository secrets to enable publishing (see #619)."
+          bash scripts/hf_upload_commit.sh hf_stage "data: macro_daily refresh ($(date -u +%Y-%m-%d)) — #619"

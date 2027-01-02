@@ -206,6 +206,11 @@ Maximum data loss on a full disaster of this Mac:
 | Laptop-only files (the laptop's 5-minute raw replies, the saved specification page, the non-Hyperliquid files not on HF) | the age of the newest snapshot at the time of the loss | Time Machine runs hourly **while a backup drive is connected**. A drive is not always connected, so in practice the RPO is the time since the last connection: days, sometimes more. `scripts/check_backup.sh` (run by hand) measures exactly this gap |
 | The eight HF datasets | the last upload to Hugging Face | uploads are manual (`scripts/upload_hf.sh`) |
 
+`macro_daily.parquet` is published by the `publish-macro-daily` job of `data-poll.yml`
+(fail-closed: a missing `HF_TOKEN` is exit 3 and the job is red). The retry ladder
+retries only the poll jobs, so a red publish job is re-run by hand with
+`gh run rerun <run-id> --failed`.
+
 The laptop no longer polls (its 5-minute job was retired on 2026-12-09), so no new
 5-minute data is at risk on the Mac. A slot the Worker missed never existed (gaps are
 expected and are not backed up because they are not data; the gap report counts them).
