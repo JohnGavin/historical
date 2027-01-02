@@ -79,14 +79,19 @@ hd_ensure_httpfs <- function(dbExecute = function(sql) duckplyr::db_exec(sql),
 
 #' Lazily read one Parquet file or URL, loading httpfs first for a remote source
 #'
-#' The one reader for the package: every accessor reads through here so a
-#' remote `hf://` source never reaches DuckDB before httpfs is loaded (#1284).
+#' The one reader for the package and for the pipeline code that reads registry
+#' or Hugging Face URLs: every read goes through here so a remote `hf://` source
+#' never reaches DuckDB before httpfs is loaded (#1284). Call it instead of
+#' `duckplyr::read_parquet_duckdb()` on any URL.
 #'
 #' @param src A local path or a URL (`scheme://...`).
-#' @param ensure Function run first for a remote source.
-#' @param reader Function that opens the Parquet source.
+#' @param ensure Function run first for a remote source. A test seam: leave it
+#'   at the default.
+#' @param reader Function that opens the Parquet source. A test seam: leave it
+#'   at the default.
 #' @return A lazy duckplyr data frame.
-#' @noRd
+#' @family infrastructure
+#' @export
 hd_read_parquet <- function(src, ensure = hd_ensure_httpfs,
                             reader = duckplyr::read_parquet_duckdb) {
   if (is.character(src) && length(src) == 1L && !is.na(src) &&

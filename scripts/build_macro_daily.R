@@ -19,7 +19,8 @@
 # All three emit the same schema — date, value, series_id, source — which is
 # also the served schema, so this is a concatenation and not a transformation.
 #
-# Publishing is deliberately NOT done here. See scripts/upload_hf.sh.
+# Publishing is deliberately NOT done here: the publish-macro-daily job of
+# .github/workflows/data-poll.yml uploads it through scripts/hf_upload_commit.sh.
 
 suppressMessages({
   library(dplyr)
@@ -135,4 +136,4 @@ if (stale_days > 7) {
   ))
 }
 
-cli::cli_alert_info("Publish with: bash scripts/upload_hf.sh {out_path} macro_daily.parquet")
+cli::cli_alert_info("Published by the publish-macro-daily job of data-poll.yml (scripts/hf_upload_commit.sh); see RECOVERY.md for a manual run.")

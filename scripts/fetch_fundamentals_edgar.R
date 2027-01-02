@@ -66,7 +66,7 @@
 #   Rscript scripts/fetch_fundamentals_edgar.R
 #
 # Output: data/dist/fundamentals.parquet (gitignored -- upload to the HF
-# dataset repo is a separate, credentialed step via scripts/upload_hf.sh,
+# dataset repo is a separate, credentialed step (scripts/hf_upload_commit.sh),
 # not run by this script).
 
 suppressPackageStartupMessages({

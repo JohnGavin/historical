@@ -105,7 +105,7 @@ local({
     row_counts <- sapply(ds_names, function(nm) {
       tryCatch({
         ds <- hd_datasets()[[nm]]
-        duckplyr::read_parquet_duckdb(ds$url) |>
+        hd_read_parquet(ds$url) |>
           dplyr::count() |>
           dplyr::collect() |>
           dplyr::pull(n)
@@ -121,7 +121,7 @@ local({
     date_pairs <- lapply(date_datasets, function(nm) {
       tryCatch({
         ds <- hd_datasets()[[nm]]
-        row <- duckplyr::read_parquet_duckdb(ds$url) |>
+        row <- hd_read_parquet(ds$url) |>
           dplyr::summarise(
             min_date = min(date, na.rm = TRUE),
             max_date = max(date, na.rm = TRUE)

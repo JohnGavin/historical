@@ -635,7 +635,7 @@ test_that("nothing in the cost-of-beta chain reads a taxonomy target; duckplyr i
   expect_true("mt_hl_markets" %in% mt_syms(bad))
   src <- readLines(here::here("R/plan_market_taxonomy.R"))
   expect_false(any(grepl("library\\(\\s*duckplyr|require\\(\\s*duckplyr", src)))
-  expect_true(any(grepl("duckplyr::read_parquet_duckdb", src, fixed = TRUE)))
+  expect_true(any(grepl("hd_read_parquet(", src, fixed = TRUE)))
 })
 
 test_that("docs/_targets.R parses and wires the plan once", {

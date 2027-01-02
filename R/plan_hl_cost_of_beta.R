@@ -44,8 +44,12 @@ source(here::here("R/hl_t0_inputs.R"))
 # frame, or NULL with the stated reason. Only a missing object is "nothing"; any other
 # failure is rethrown.
 .hl_cob_read_optional <- function(url, prep = identity) {
+  # Set up httpfs outside the tryCatch below: a set-up failure must abort here,
+  # never be read as "not published" by the message check. Internal, so it
+  # relies on the package being loaded with load_all(), as every R/ plan file does.
+  hd_ensure_httpfs()
   out <- tryCatch(
-    list(data = dplyr::collect(prep(duckplyr::read_parquet_duckdb(url))), reason = NA_character_),
+    list(data = dplyr::collect(prep(hd_read_parquet(url))), reason = NA_character_),
     error = function(e) list(data = NULL, reason = conditionMessage(e))
   )
   if (is.null(out$data) && !.hl_cob_is_not_published(out$reason)) {
@@ -109,12 +113,12 @@ plan_hl_cost_of_beta <- function() {
     targets::tar_target(hl_cob_hf_rev, .hl_cob_hf_revision(), cue = targets::tar_cue(mode = "always")),
     targets::tar_target(hl_cob_daily, {
       hl_cob_hf_rev
-      dplyr::collect(duckplyr::read_parquet_duckdb(paste0(.HL_COB_HF_BASE, "/perp_daily.parquet"))) |>
+      dplyr::collect(hd_read_parquet(paste0(.HL_COB_HF_BASE, "/perp_daily.parquet"))) |>
         dplyr::select(dex, coin, date, close, volume_base, traded)
     }),
     targets::tar_target(hl_cob_markets, {
       hl_cob_hf_rev
-      dplyr::collect(duckplyr::read_parquet_duckdb(paste0(.HL_COB_HF_BASE, "/perp_markets.parquet"))) |>
+      dplyr::collect(hd_read_parquet(paste0(.HL_COB_HF_BASE, "/perp_markets.parquet"))) |>
         dplyr::select(dex, coin, is_delisted, asset_class)
     }),
     targets::tar_target(hl_cob_set, hl_liquid_set(hl_cob_daily, hl_cob_markets)),
@@ -123,7 +127,7 @@ plan_hl_cost_of_beta <- function() {
       hl_cob_hf_rev
       coins <- hl_cob_set$coin
       dplyr::collect(
-        duckplyr::read_parquet_duckdb(paste0(.HL_COB_HF_BASE, "/perp_funding.parquet")) |>
+        hd_read_parquet(paste0(.HL_COB_HF_BASE, "/perp_funding.parquet")) |>
           dplyr::filter(coin %in% !!coins) |>
           dplyr::select(dex, coin, time, rate_per_hour)
       )
@@ -132,7 +136,7 @@ plan_hl_cost_of_beta <- function() {
       hl_cob_hf_rev
       coins <- hl_cob_set$coin
       dplyr::collect(
-        duckplyr::read_parquet_duckdb(paste0(.HL_COB_HF_BASE, "/perp_ctx_5m/date=*/cf-1.parquet")) |>
+        hd_read_parquet(paste0(.HL_COB_HF_BASE, "/perp_ctx_5m/date=*/cf-1.parquet")) |>
           dplyr::filter(coin %in% !!coins) |>
           dplyr::select(dex, coin, fetched_at, mid_px, impact_bid_px, impact_ask_px)
       )

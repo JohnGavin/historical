@@ -56,7 +56,7 @@ hx_source_hf <- function(table, version, cut) {
     cli::cli_abort(c("x" = "Unknown table {.val {table}}.", "i" = "Known: {.val {names(cols)}}."))
   }
   url <- sprintf("hf://datasets/%s@%s/hyperliquid/%s.parquet", .HL_COB_HF_REPO, version, table)
-  x <- dplyr::select(duckplyr::read_parquet_duckdb(url), dplyr::all_of(cols[[table]]))
+  x <- dplyr::select(hd_read_parquet(url), dplyr::all_of(cols[[table]]))
   if (table != "perp_markets") x <- dplyr::filter(x, date <= !!cut)
   tibble::as_tibble(dplyr::collect(x))
 }

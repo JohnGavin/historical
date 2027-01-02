@@ -77,7 +77,7 @@ plan_ltr_momentum <- function() {
       # Keep only US-listed equities (no dot in ticker — dots indicate
       # European exchanges: .L=LSE, .PA=Paris, .DE=Frankfurt, .ST=Stockholm, etc.)
       # Only fetch columns we need to minimise memory
-      all_data <- duckplyr::read_parquet_duckdb(ds$url) |>
+      all_data <- hd_read_parquet(ds$url) |>
         filter(!grepl("\\.", ticker)) |>
         select(date, ticker, adjusted, volume) |>
         collect()

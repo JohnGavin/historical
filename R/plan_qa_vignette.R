@@ -150,9 +150,9 @@ plan_qa_vignette <- function() {
         ds <- hd_datasets()[[ds_name]]
         if (is.null(ds)) next
 
-        ohlcv_tickers <- duckplyr::read_parquet_duckdb(ds$url) |>
+        ohlcv_tickers <- hd_read_parquet(ds$url) |>
           distinct(ticker) |> collect() |> pull(ticker)
-        meta_tickers <- duckplyr::read_parquet_duckdb(meta_ds$url) |>
+        meta_tickers <- hd_read_parquet(meta_ds$url) |>
           filter(dataset == ds_name) |>
           distinct(ticker) |> collect() |> pull(ticker)
 
@@ -213,7 +213,7 @@ plan_qa_vignette <- function() {
       # Step 1: per-ticker average dollar volume — computed in DuckDB (efficient).
       # Volume for non-US tickers is corrupt in yfinance but we don't null here;
       # we null AFTER collect so the regex helper runs in R.
-      ticker_stats <- duckplyr::read_parquet_duckdb(ds$url) |>
+      ticker_stats <- hd_read_parquet(ds$url) |>
         mutate(dollar_vol = close * volume) |>
         summarise(avg_dollar_vol = mean(dollar_vol, na.rm = TRUE), .by = ticker) |>
         collect() |>

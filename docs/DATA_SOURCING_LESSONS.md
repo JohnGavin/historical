@@ -36,8 +36,9 @@ file since (#619, root-cause comment, 2026-08-01):
   what `hd_macro()`/`hd_ohlcv()` actually read
   (`macro_daily.parquet`, `equity_daily.parquet`) — so even a manual run of
   the fetch scripts would not have refreshed the served data.
-- Only one uploader script existed at all (`scripts/upload_kraken_hf.sh`),
-  and it is kraken-only.
+- Only one uploader script existed at all (the kraken-only
+  `upload_kraken_hf.sh`, since removed: uploads now go through the fail-closed
+  `scripts/hf_upload_commit.sh`).
 
 So this was never a job that broke — it was work that was never scheduled.
 No CI failure, no alert, nothing "red" anywhere: `hd_macro()` and
@@ -80,8 +81,9 @@ rather than stopping at "the pipe is broken":
    already write a compatible schema — the missing piece was only the
    combine step, not new data-fetching work. `scripts/build_macro_daily.R`
    was written to close that gap (concatenate the three raw parquets into
-   the served schema; publishing is a separate, deliberate step via
-   `scripts/upload_hf.sh`, gated on `HF_TOKEN`).
+   the served schema; publishing is a separate, deliberate step, now the
+   `publish-macro-daily` job of `data-poll.yml` through `scripts/hf_upload_commit.sh`,
+   which fails when `HF_TOKEN` is missing).
 5. Checked whether re-syncing from the upstream HuggingFace repo
    (`dsfefvx/finance-historical-data`) would be a cheaper fix than owning
    generation ourselves. Its commit history showed ~11 days of intense

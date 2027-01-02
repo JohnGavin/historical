@@ -109,7 +109,7 @@ plan_liquidity <- function() {
 # applies hd_unreliable_volume_ticker() automatically when data is fetched
 # through hd_ohlcv()/hd_lazy(), but stk_universe bypasses those wrappers --
 # it queries hd_datasets()[["equity_daily"]]$url directly via
-# duckplyr::read_parquet_duckdb(). The guard is therefore applied explicitly
+# hd_read_parquet(). The guard is therefore applied explicitly
 # below, before calculate_adv() ever sees the volume column.
 #
 # ── Provenance divergence risk (flagged here per #625; not resolved here) ──

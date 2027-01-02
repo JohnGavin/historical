@@ -697,7 +697,7 @@ plan_stock_backtest <- function() {
       if (length(duckplyr_path) > 0) .libPaths(c(.libPaths(), duckplyr_path[[1]]))
 
       meta_url <- hd_datasets()[["metadata"]]$url
-      duckplyr::read_parquet_duckdb(meta_url) |>
+      hd_read_parquet(meta_url) |>
         filter(dataset == "equity_daily", !is.na(market_cap), !grepl("\\.L$", ticker)) |>
         collect() |>
         slice_max(market_cap, n = stk_params$top_n_market_cap) |>
@@ -716,7 +716,7 @@ plan_stock_backtest <- function() {
       if (length(duckplyr_path) > 0) .libPaths(c(.libPaths(), duckplyr_path[[1]]))
 
       meta_url <- hd_datasets()[["metadata"]]$url
-      meta_sel <- duckplyr::read_parquet_duckdb(meta_url) |>
+      meta_sel <- hd_read_parquet(meta_url) |>
         filter(dataset == "equity_daily", ticker %in% stk_top_tickers) |>
         select(ticker, market_cap, end_date) |>
         collect()
@@ -735,7 +735,7 @@ plan_stock_backtest <- function() {
       ds <- hd_datasets()[["equity_daily"]]
 
       # All daily data for non-LSE-ETF tickers, restricted to top-N by market cap (#150 Option C)
-      all_data <- duckplyr::read_parquet_duckdb(ds$url) |>
+      all_data <- hd_read_parquet(ds$url) |>
         filter(!grepl("\\.L$", ticker), ticker %in% stk_top_tickers) |>
         select(date, ticker, close, adjusted, volume) |>
         collect() |>

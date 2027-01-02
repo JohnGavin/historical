@@ -394,7 +394,7 @@
   # Lazy duckplyr reads of the two parquet files; each query below sends only
   # its filters in and gets only its (small) result back.
   eq <- a$equity
-  eq_lf <- function() duckplyr::read_parquet_duckdb(eq)
+  eq_lf <- function() historicaldata::hd_read_parquet(eq)
   date_col <- dplyr::collect(utils::head(eq_lf(), 0L))$date
   n_eq <- dplyr::collect(dplyr::summarise(eq_lf(), n = dplyr::n_distinct(ticker)))$n
   if (n_eq < cfg$min_equity_tickers) {
@@ -443,7 +443,7 @@
   eq_summary$first_date <- as.Date(eq_summary$first_date)
   eq_summary$last_date <- as.Date(eq_summary$last_date)
 
-  rf <- duckplyr::read_parquet_duckdb(a$factors) |>
+  rf <- historicaldata::hd_read_parquet(a$factors) |>
     dplyr::filter(factor_name == "RF", dataset == "FF3", frequency == "daily") |>
     dplyr::select(date, value) |>
     dplyr::collect() |>

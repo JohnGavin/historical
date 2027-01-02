@@ -174,7 +174,13 @@ hd_core_datasets <- function() {
       frequency = "daily+monthly",
       expected_update_days = "no-scheduled-refresh",
       no_scheduled_refresh_reason =
-        "No workflow under .github/workflows/ refreshes it. Its upload is manual (issue #1258).",
+        paste0(
+          "No workflow under .github/workflows/ refreshes it. Producer not confirmed (compared 2027-01-02): ",
+          "scripts/fetch_factors.R writes data/raw/french_factors.parquet, whose 234765 rows and values equal the ",
+          "served file's; the served file also has updated_at, which only the consolidated_factors target of the ",
+          "root _targets.R adds, and no committed script writes a file named factors.parquet. ",
+          "Its upload is manual; compare the output with the served file first (RECOVERY.md)."
+        ),
       date_column = "date",
       description = "Fama-French factors (FF3, FF5, Momentum, 1926+)"
     ),
@@ -191,7 +197,11 @@ hd_core_datasets <- function() {
       frequency = "static",
       expected_update_days = "no-scheduled-refresh",
       no_scheduled_refresh_reason =
-        "No workflow under .github/workflows/ refreshes it. Its upload is manual (issue #1258).",
+        paste0(
+          "No workflow under .github/workflows/ refreshes it. Producers: scripts/fetch_metadata.py then ",
+          "scripts/enrich_metadata.py write data/raw/metadata.parquet, which equalled the served file in all ",
+          "1662 rows and values on 2027-01-02. Its upload is manual (command in RECOVERY.md)."
+        ),
       date_column = NA_character_,
       description = "Per-ticker metadata: exchange, sector, market cap, ETF fees/yield/returns, coverage stats"
     ),
@@ -201,7 +211,11 @@ hd_core_datasets <- function() {
       frequency = "vintage",
       expected_update_days = "no-scheduled-refresh",
       no_scheduled_refresh_reason =
-        "No workflow under .github/workflows/ refreshes it. Its upload is manual (issue #1258).",
+        paste0(
+          "No workflow under .github/workflows/ refreshes it. Producer: scripts/fetch_macro_vintages.R (needs ",
+          "FRED_API_KEY) writes data/dist/macro_vintages.parquet, which equalled the served file in all 696 rows ",
+          "and values on 2027-01-02. Its upload is manual (command in RECOVERY.md)."
+        ),
       date_column = "date",
       description = "FRED macro revision history: value as known at each publication date (ALFRED API)"
     ),
@@ -212,7 +226,11 @@ hd_core_datasets <- function() {
       frequency = "append-only",
       expected_update_days = "no-scheduled-refresh",
       no_scheduled_refresh_reason =
-        "Written only by scripts/enrich_metadata.py in the run that rewrites metadata; moves with metadata, whose upload is manual (issue #1258).",
+        paste0(
+          "Written only by scripts/enrich_metadata.py in the run that rewrites metadata; moves with metadata, ",
+          "whose upload is manual. data/raw/metadata_amendments.parquet equalled the served file in all 2923 rows ",
+          "and values on 2027-01-02 (command in RECOVERY.md)."
+        ),
       date_column = NA_character_,
       description = "PIT log of all metadata changes: computed fields, enrichments, corrections"
     ),
@@ -287,7 +305,12 @@ hd_core_datasets <- function() {
       frequency = "60min+1440min",
       expected_update_days = "no-scheduled-refresh",
       no_scheduled_refresh_reason =
-        "No workflow under .github/workflows/ refreshes it. Its upload is manual (issue #1258).",
+        paste0(
+          "No workflow under .github/workflows/ refreshes it. Producer: scripts/fetch_kraken_ohlcvt.R writes ",
+          "data/raw/kraken_ohlcvt.parquet from a Kraken archive zip held only on the laptop. No local output ",
+          "existed on 2027-01-02 to compare with the served file, so whether it reproduces the served table ",
+          "is not decided. Its upload is manual; compare first (RECOVERY.md)."
+        ),
       date_column = NA_character_,
       description = paste0(
         "Kraken exchange OHLCVT bars (hourly + daily) for 19 pairs: ",

@@ -131,7 +131,7 @@ ggplot(vol, aes(date, vol_21d, colour = ticker)) +
     # ── Equity: Coverage (duckplyr, zero SQL) ───────────────────
     vig_pair("vig_eq_coverage", '
 ds <- hd_datasets()[["equity_daily"]]
-duckplyr::read_parquet_duckdb(ds$url) |>
+hd_read_parquet(ds$url) |>
   summarise(Days = n(), From = min(date), To = max(date), .by = ticker) |>
   arrange(desc(Days)) |>
   collect() |>
@@ -202,7 +202,7 @@ ggplot(cor_long, aes(row, col, fill = cor)) +
     # ── Crypto: Coverage (duckplyr, zero SQL) ───────────────────
     vig_pair("vig_cr_coverage", '
 ds <- hd_datasets()[["crypto_daily"]]
-duckplyr::read_parquet_duckdb(ds$url) |>
+hd_read_parquet(ds$url) |>
   summarise(Days = n(), From = min(date), To = max(date), .by = ticker) |>
   arrange(desc(Days)) |>
   collect() |>
@@ -269,7 +269,7 @@ ggplot(spreads, aes(date, value, colour = series_id)) +
     vig_pair("vig_ma_coverage", '
 # Join data stats with FRED metadata (frequency, units, title)
 ds <- hd_datasets()[["macro_daily"]]
-stats <- duckplyr::read_parquet_duckdb(ds$url) |>
+stats <- hd_read_parquet(ds$url) |>
   summarise(Obs = n(), From = min(date), To = max(date), .by = series_id) |>
   arrange(series_id) |>
   collect() |>
@@ -336,7 +336,7 @@ ggplot(mom, aes(date, cum_ret)) +
     # ── Factors: Coverage (duckplyr, zero SQL) ──────────────────
     vig_pair("vig_fa_coverage", '
 ds <- hd_datasets()[["factors"]]
-duckplyr::read_parquet_duckdb(ds$url) |>
+hd_read_parquet(ds$url) |>
   summarise(Obs = n(), From = min(date), To = max(date), .by = c(dataset, frequency, factor_name)) |>
   arrange(dataset, frequency, factor_name) |>
   collect() |>
