@@ -756,6 +756,17 @@ hl_q8_prepare_trades <- function(trades) {
              stringsAsFactors = FALSE)
 }
 
+# THE coverage rule, one home (also used by the dashboard's per-bar state, R/hl_dashboard.R). A
+# 15-minute bar starting at `starts` (seconds) is covered for `pair` when its three slots and the
+# slot before it are good (a trade reaches the file from the run that was connected when it
+# happened, which may have started 5 minutes early). `good_keys`: "pair|slot" of the good slots.
+hl_q8_covered <- function(pair, starts, good_keys) {
+  c0 <- floor(starts / HLQ_Q8_SLOT_S)
+  ok <- rep(TRUE, length(starts))
+  for (k in -1:2) ok <- ok & sprintf("%s|%.0f", pair, c0 + k) %in% good_keys
+  ok
+}
+
 # One pair. `pb` its bars (all of them), `pt` its trades, `good_keys` "pair|slot" of the good
 # slots, [w0, w1) the window in seconds. Returns list(row, details).
 hl_q8_pair <- function(pair, pb, pt, good_keys, w0, w1) {
@@ -769,14 +780,7 @@ hl_q8_pair <- function(pair, pb, pt, good_keys, w0, w1) {
   if (nrow(pb) == 0L) {
     return(list(row = row("INDETERMINATE", "no bars for this pair"), details = NULL))
   }
-  # a bar is covered when its three slots and the slot before it are good (a trade reaches the
-  # file from the run that was connected when it happened, which may have started 5 minutes early)
-  covered <- function(starts) {
-    c0 <- floor(starts / HLQ_Q8_SLOT_S)
-    ok <- rep(TRUE, length(starts))
-    for (k in -1:2) ok <- ok & sprintf("%s|%.0f", pair, c0 + k) %in% good_keys
-    ok
-  }
+  covered <- function(starts) hl_q8_covered(pair, starts, good_keys)
   end_p <- min(w1, max(pb$tsec) + step)          # the close of this pair's last published bar
   in_w <- pt$tsec >= w0 & pt$tsec < w1
   late <- in_w & pt$tsec >= end_p

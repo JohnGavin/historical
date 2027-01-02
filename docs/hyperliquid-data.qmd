@@ -1,0 +1,234 @@
+---
+title: "Hyperliquid data: stablecoins"
+format:
+  html:
+    toc: false
+    page-layout: full
+    theme:
+      dark: darkly
+      light: cosmo
+    embed-resources: false
+    include-in-header:
+      - text: |
+          <link rel="stylesheet" href="vignette-shared.css">
+          <link rel="stylesheet" href="hyperliquid-data.css">
+          <script src="vignette-shared.js"></script>
+          <script src="https://cdn.plot.ly/plotly-2.27.0.min.js" integrity="sha384-Hl48Kq2HifOWdXEjMsKo6qxqvRLTYqIGbvlENBmkHAxZKIGCXv43H6W1jA671RzC" crossorigin="anonymous"></script>
+    include-after-body:
+      - text: |
+          <script src="hyperliquid-data.js"></script>
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+This page shows what the weekly quality run and the trade collector know about the stablecoin pairs on Hyperliquid's spot market: which pairs were judged against the peg, how far each traded from it, and how complete the data is.
+It reports and does not trade.
+It reads JSON files that a scheduled job publishes to Hugging Face after each weekly run, so it is newer than the last time the site was built.
+
+Every number in this text is a `data-fact` filled from one facts file: <span data-fact="n_pairs"></span> pairs were judged, <span data-fact="n_not_judged"></span> more are collected but not judged, the peg limit is <span data-fact="peg_limit_bps"></span> bps, and the bars run through <span data-fact="data_through"></span>.
+The quality results come from weekly run <span data-fact="quality_run_id"></span>, judged <span data-fact="judged_at"></span> UTC (bar tables <span data-fact="bars_state"></span>); this page's data was built by run <span data-fact="build_run_id"></span> at <span data-fact="built_at"></span> UTC from data revision <span data-fact="source_revision"></span>.
+A cell that cannot be known shows why, never a zero.
+
+<div id="hl-root">
+
+<div id="hl-error" role="alert" hidden></div>
+
+<div class="hl-selector" role="group" aria-label="Pair selector">
+<label for="hl-pair"><strong>Pair</strong> (judged pairs only)</label>
+<select id="hl-pair" class="form-select form-select-sm" style="width:auto;display:inline-block"></select>
+</div>
+
+<details class="hl-notjudged" open>
+<summary>Collected, not judged (<span data-fact="n_not_judged"></span> pairs): Q7's reason for each</summary>
+<table class="hl-table" id="hl-notjudged-table"><thead><tr><th>Market</th><th>Pair</th><th>Q7 status</th><th>Reason (from Q7)</th></tr></thead><tbody></tbody></table>
+</details>
+
+<ul class="nav nav-tabs hl-top-tabs" role="tablist">
+<li class="nav-item"><a class="nav-link active" data-bs-toggle="tab" data-bs-target="#hl-stable" href="#hl-stable" role="tab">Stablecoins</a></li>
+<li class="nav-item"><a class="nav-link disabled" tabindex="-1" aria-disabled="true" title="Later asset classes become sibling tabs here (docs/DASHBOARDS.md consolidation note)">Other asset classes (later)</a></li>
+</ul>
+
+<div class="tab-content">
+<div class="tab-pane fade show active" id="hl-stable" role="tabpanel">
+
+<ul class="nav nav-tabs hl-inner-tabs" role="tablist">
+<li class="nav-item"><a class="nav-link active" data-bs-toggle="tab" data-bs-target="#hl-t-quality" href="#hl-t-quality" role="tab">Quality</a></li>
+<li class="nav-item"><a class="nav-link" data-bs-toggle="tab" data-bs-target="#hl-t-peg" href="#hl-t-peg" role="tab">Peg</a></li>
+<li class="nav-item"><a class="nav-link" data-bs-toggle="tab" data-bs-target="#hl-t-depeg" href="#hl-t-depeg" role="tab">Depeg days</a></li>
+<li class="nav-item"><a class="nav-link" data-bs-toggle="tab" data-bs-target="#hl-t-volume" href="#hl-t-volume" role="tab">Volume (estimate)</a></li>
+<li class="nav-item"><a class="nav-link" data-bs-toggle="tab" data-bs-target="#hl-t-liq" href="#hl-t-liq" role="tab">Liquidity proxy (<span data-fixed="grain name">15-minute</span> high-low)</a></li>
+<li class="nav-item"><a class="nav-link" data-bs-toggle="tab" data-bs-target="#hl-t-schema" href="#hl-t-schema" role="tab">Schema</a></li>
+</ul>
+
+<div class="tab-content">
+
+<div class="tab-pane fade show active" id="hl-t-quality" role="tabpanel">
+<div class="hl-card" id="card-quality">
+<div class="hl-card-head"><span class="hl-card-title">Quality results for <span class="hl-pair-name"></span></span><button type="button" class="hl-max" aria-label="Maximise" title="Maximise (Escape closes)">&#x26F6;</button></div>
+<div class="hl-card-body">
+<table class="hl-table hl-metric" id="q-metrics"><thead><tr><th>Metric</th><th>Value</th></tr></thead><tbody></tbody></table>
+<div class="hl-scroll"><table class="hl-table" id="q-table"><thead><tr><th>Check</th><th>Table</th><th>Grain</th><th>Comparison</th><th>Status</th><th>Problems</th><th>Reason</th></tr></thead><tbody></tbody></table></div>
+<div class="fig-caption hl-caption" id="cap-quality"></div>
+</div></div>
+<div class="hl-card" id="card-quality-whole">
+<div class="hl-card-head"><span class="hl-card-title">Whole-table checks (apply to all pairs)</span></div>
+<div class="hl-card-body">
+<p>These checks judge a whole table, not one pair, so they hold for every pair and are not counted in the pair's rows above.</p>
+<div class="hl-scroll"><table class="hl-table" id="q-whole-table"><thead><tr><th>Check</th><th>Table</th><th>Grain</th><th>Comparison</th><th>Status</th><th>Problems</th><th>Reason</th></tr></thead><tbody></tbody></table></div>
+<div class="fig-caption hl-caption" id="cap-quality-whole"></div>
+</div></div>
+</div>
+
+<div class="tab-pane fade" id="hl-t-peg" role="tabpanel">
+<div class="hl-card" id="card-peg">
+<div class="hl-card-head"><span class="hl-card-title">Distance from the peg, <span class="hl-pair-name"></span></span><button type="button" class="hl-max" aria-label="Maximise" title="Maximise (Escape closes)">&#x26F6;</button></div>
+<div class="hl-card-body">
+<table class="hl-table hl-metric" id="peg-metrics"><thead><tr><th>Metric</th><th>Value</th></tr></thead><tbody></tbody></table>
+<div class="hl-grain-label" id="peg-grain"></div>
+<div id="peg-plot" class="hl-plot"></div>
+<div class="fig-caption hl-caption" id="cap-peg"></div>
+</div></div>
+</div>
+
+<div class="tab-pane fade" id="hl-t-depeg" role="tabpanel">
+<div class="hl-card" id="card-depeg">
+<div class="hl-card-head"><span class="hl-card-title">Days more than the peg limit from the peg, <span class="hl-pair-name"></span></span><button type="button" class="hl-max" aria-label="Maximise" title="Maximise (Escape closes)">&#x26F6;</button></div>
+<div class="hl-card-body">
+<table class="hl-table hl-metric" id="depeg-metrics"><thead><tr><th>Metric</th><th>Value</th></tr></thead><tbody></tbody></table>
+<div class="hl-scroll"><table class="hl-table" id="depeg-table"><thead><tr><th>Day</th><th>Grains out</th><th>Worst deviation (bps)</th><th>Class</th><th>Trades</th><th>Detail</th></tr></thead><tbody></tbody></table></div>
+<div class="fig-caption hl-caption" id="cap-depeg"></div>
+</div></div>
+</div>
+
+<div class="tab-pane fade" id="hl-t-volume" role="tabpanel">
+<div class="hl-card" id="card-volume">
+<div class="hl-card-head"><span class="hl-card-title">Traded volume, an estimate, <span class="hl-pair-name"></span></span><button type="button" class="hl-max" aria-label="Maximise" title="Maximise (Escape closes)">&#x26F6;</button></div>
+<div class="hl-card-body">
+<table class="hl-table hl-metric" id="vol-metrics"><thead><tr><th>Metric</th><th>Value</th></tr></thead><tbody></tbody></table>
+<div id="vol-plot" class="hl-plot"></div>
+<div class="fig-caption hl-caption" id="cap-volume"></div>
+</div></div>
+</div>
+
+<div class="tab-pane fade" id="hl-t-liq" role="tabpanel">
+<div class="hl-card" id="card-liq">
+<div class="hl-card-head"><span class="hl-card-title">Liquidity proxy: <span data-fixed="grain name">15-minute</span> high-low range, <span class="hl-pair-name"></span></span><button type="button" class="hl-max" aria-label="Maximise" title="Maximise (Escape closes)">&#x26F6;</button></div>
+<div class="hl-card-body">
+<table class="hl-table hl-metric" id="liq-metrics"><thead><tr><th>Metric</th><th>Value</th></tr></thead><tbody></tbody></table>
+<div id="liq-plot" class="hl-plot"></div>
+<div class="fig-caption hl-caption" id="cap-liq"></div>
+</div></div>
+</div>
+
+<div class="tab-pane fade" id="hl-t-schema" role="tabpanel">
+<div class="hl-card" id="card-schema">
+<div class="hl-card-head"><span class="hl-card-title">Tables this page draws on: columns and missing values (<span data-fact="n_schema_tables"></span> tables)</span><button type="button" class="hl-max" aria-label="Maximise" title="Maximise (Escape closes)">&#x26F6;</button></div>
+<div class="hl-card-body">
+<table class="hl-table" id="schema-summary"><thead><tr><th>Table</th><th>Columns</th><th>Rows</th><th>First bar</th><th>Last bar</th><th>Columns with missing values</th><th>Largest missing share</th></tr></thead><tbody></tbody></table>
+<div id="schema-details"></div>
+<div class="fig-caption hl-caption" id="cap-schema"></div>
+</div></div>
+</div>
+
+</div>
+</div>
+</div>
+
+<p class="hl-muted" id="hl-build-info"></p>
+
+</div>
+
+#### How this data gets here
+
+The graph below shows where each number on this page comes from, from the Hugging Face tables and the trade collector to the tabs above.
+Solid nodes are code and files that exist; dashed nodes are the pieces this page added. Click a node for the source line; hover it for what it does.
+Its links come from one table, `R/diagram_node_links.R`, and the graph is drawn by the browser.
+
+```{r}
+#| label: hl-diagram
+#| results: asis
+# Node -> file and line is the one home in R/diagram_node_links.R (mermaid-click-anchors rule).
+# This chunk reads no target: it only writes the graph's text.
+links_path <- if (file.exists("../R/diagram_node_links.R")) "../R/diagram_node_links.R" else
+  file.path(here::here(), "R/diagram_node_links.R")
+source(links_path)
+tips <- c(
+  HLD_SD = "spot_daily: one of the bar tables of HL_HIST_TABLES.",
+  HLD_SH = "spot_hourly: hourly bars of the same markets.",
+  HLD_S15 = "spot_15m: fifteen-minute bars; they start later than the daily ones, so the page zooms to them for recent dates only.",
+  HLD_ST = "spot_trades: one file per day; days before the collector started hold only a snapshot of the latest trades.",
+  HLD_STR = "spot_trades_runs: the ledger, one row per stored chunk; it says what the collector covered.",
+  HLD_QR = "quality_results.parquet: check rows, depeg-day rows and table-column rows; HLQ_RESULTS_COLS is its schema.",
+  HLD_WK = "COINS: the one machine-readable list of the stablecoin pairs; the judged ones are the members of this page.",
+  HLD_DR = "hl_trades_drain_run: moves the collector's stored trades into the day files and the ledger.",
+  HLD_PC = "hl_pairs_listed reads COINS; a weekly check compares it with the exchange's spot list.",
+  HLD_TC = "hl_tcov_check: the daily coverage gate, at most a small share of trades lost per pair.",
+  HLD_WKL = "The weekly run's Quality report step writes quality_results.parquet.",
+  HLD_Q7 = "hl_q7_peg_outliers: bars further from the peg than the limit; PASS or FAIL only for one-to-one pairs, others INDETERMINATE with a reason.",
+  HLD_Q8 = "hl_q8_trades_vs_bars: collected trades against each bar's trade count; the drilldown's complete and incomplete labels use its coverage rule.",
+  HLD_QB = "hl_qr_build: turns the check results into one typed table.",
+  HLD_TG = "The dashboard's own targets file: a throw-away store per run, every error read back.",
+  HLD_JF = "hl_dash_write: the JSON files and manifest.json (name, rows, bytes, sha256).",
+  HLD_WF = "The workflow that runs after the weekly run and publishes the data files only; it never pushes to main.",
+  HLD_PG = "This page: a tabset per asset class; the first is Stablecoins.",
+  HLD_T1 = "Quality: the checks of the chosen pair, worst first.",
+  HLD_T2 = "Peg: distance from the peg in bps with a range slider.",
+  HLD_T3 = "Depeg days: Q7's days, opening to bars and trades.",
+  HLD_T4 = "Volume (estimate): base volume times close, labelled an estimate.",
+  HLD_T5 = "Liquidity proxy: the high-low range of the fifteen-minute bars.",
+  HLD_T6 = "Schema: columns, types, rows and missing share per table.",
+  HLD_HW = "The Hyperliquid cost-of-beta page: same styling, a different question.",
+  HLD_DB = "docs/DASHBOARDS.md: the inventory this page was placed against.",
+  HLD_NAV = "HD_SITE_NAV: the one home of the site's page list; Data is a menu."
+)
+stopifnot(all(names(tips) %in% diagram_node_links()$node))
+clicks <- vapply(names(tips), function(n) {
+  sprintf('  click %s "%s" "%s" _blank', n, gh_url(n), gsub('"', "'", tips[[n]]))
+}, character(1L))
+src <- c(
+'flowchart LR',
+'  subgraph HF["Hugging Face tables"]',
+'    HLD_SD[("spot_daily")]', '    HLD_SH[("spot_hourly")]', '    HLD_S15[("spot_15m")]',
+'    HLD_ST[("spot_trades day files")]', '    HLD_STR[("spot_trades_runs ledger")]', '    HLD_QR[("quality_results")]',
+'  end',
+'  subgraph COL["Trade collection"]',
+'    HLD_WK["Worker: COINS pairs"]', '    HLD_DR["drain to Hugging Face"]',
+'    HLD_PC["weekly check of COINS"]', '    HLD_TC["daily coverage gate"]',
+'  end',
+'  subgraph CHK["Quality checks, weekly run"]',
+'    HLD_WKL["Quality report step"]', '    HLD_Q7["Q7 peg outliers"]', '    HLD_Q8["Q8 trades vs bars"]', '    HLD_QB["hl_qr_build"]',
+'  end',
+'  subgraph NEW["Added for this page"]',
+'    HLD_TG["dashboard targets"]', '    HLD_JF["JSON files and manifest"]', '    HLD_WF["hl-dashboard workflow"]', '    HLD_PG["this page: Stablecoins tabset"]',
+'  end',
+'  subgraph TABS["Tabs"]',
+'    HLD_T1["Quality"]', '    HLD_T2["Peg"]', '    HLD_T3["Depeg days"]', '    HLD_T4["Volume estimate"]', '    HLD_T5["Liquidity proxy"]', '    HLD_T6["Schema"]',
+'  end',
+'  HLD_HW["hyperliquid.qmd: cost of beta"]', '  HLD_DB["DASHBOARDS.md inventory"]', '  HLD_NAV["site nav: Data menu"]',
+'  HLD_WK --> HLD_DR --> HLD_ST', '  HLD_DR --> HLD_STR', '  HLD_PC -.guards.-> HLD_WK', '  HLD_ST --> HLD_TC', '  HLD_STR --> HLD_TC',
+'  HLD_SD --> HLD_Q7', '  HLD_SH --> HLD_Q7', '  HLD_S15 --> HLD_Q7', '  HLD_S15 --> HLD_Q8', '  HLD_ST --> HLD_Q8', '  HLD_STR --> HLD_Q8',
+'  HLD_WK -.pairs.-> HLD_Q7', '  HLD_Q7 --> HLD_QB', '  HLD_Q8 --> HLD_QB', '  HLD_WKL --> HLD_QB --> HLD_QR',
+'  HLD_QR --> HLD_TG', '  HLD_SD --> HLD_TG', '  HLD_SH --> HLD_TG', '  HLD_S15 --> HLD_TG', '  HLD_ST --> HLD_TG', '  HLD_STR --> HLD_TG', '  HLD_WK -.members.-> HLD_TG',
+'  HLD_TG --> HLD_JF', '  HLD_WF --> HLD_TG', '  HLD_WF --> HLD_JF', '  HLD_JF --> HLD_PG',
+'  HLD_PG --> HLD_T1 & HLD_T2 & HLD_T3 & HLD_T4 & HLD_T5 & HLD_T6',
+'  HLD_QR -.same data.-> HLD_HW', '  HLD_SD -.same tables.-> HLD_HW', '  HLD_DB -.lists.-> HLD_PG', '  HLD_NAV -.links.-> HLD_PG',
+'  classDef done fill:#999999,stroke:#CC0000,color:#000000;',
+'  classDef added fill:#555555,stroke:#CC0000,color:#ffffff,stroke-dasharray: 5 3;',
+'  class HLD_SD,HLD_SH,HLD_S15,HLD_ST,HLD_STR,HLD_QR,HLD_WK,HLD_DR,HLD_PC,HLD_TC,HLD_WKL,HLD_Q7,HLD_Q8,HLD_QB,HLD_HW,HLD_DB,HLD_NAV done;',
+'  class HLD_TG,HLD_JF,HLD_WF,HLD_PG,HLD_T1,HLD_T2,HLD_T3,HLD_T4,HLD_T5,HLD_T6 added;',
+clicks)
+cat('<div class="hl-diagram"><pre class="mermaid" id="hl-dag" style="background:transparent">\n',
+    paste(htmltools::htmlEscape(src), collapse = "\n"), '\n</pre></div>\n', sep = "")
+cat('<script type="module">\n',
+    'import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs";\n',
+    'mermaid.initialize({startOnLoad: false, securityLevel: "loose", theme: "dark", themeVariables: {background: "#000", primaryColor: "#999", lineColor: "#C00", primaryTextColor: "#000"}});\n',
+    'await mermaid.run({nodes: [document.getElementById("hl-dag")]});\n',
+    '</script>\n', sep = "")
+```
+
+#### Related pages
+
+- **[Hyperliquid: what holding beta costs](hyperliquid.html)**: the perpetual-market page; this page answers a different question (is the stablecoin data sound) and shares its styling.
+- **[Site data catalogue](index.html#datasets)**: the dataset table the Data menu entry sits beside.

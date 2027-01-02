@@ -1,5 +1,18 @@
 # Changelog
 
+## 2027-01-01 (Hyperliquid stablecoin data page, steps 4 to 6 of #1099; Refs [#1099](https://github.com/JohnGavin/historical/issues/1099))
+
+### Completed
+- **Data files.** `R/hl_dashboard.R`, `R/hl_dashboard/_targets.R` and `scripts/hl_dashboard_build.R` build the page's JSON files (peg in three grains, depeg days, per-pair quality, schema, hover text, trades from each pair's collection start, facts, manifest with sha256) in a throw-away store; every target error is read back and fails the build. The Q8 coverage rule is now one function, `hl_q8_covered()`, shared with the page.
+- **Page.** `docs/hyperliquid-data.{qmd,js,css,html}`: a Stablecoins tab (Quality, Peg with the y axis clipped and outliers marked, Depeg days drilling to bars and trades, Volume (estimate), Liquidity proxy, Schema), a pair selector, and a relationship diagram whose node links live in `R/diagram_node_links.R`. Every number in the text is a `data-fact`; a missing one prints `MISSING FACT` and fails the build's `check-facts`. The Data menu of the site navigation reaches it; no card was added to the index page.
+- **Workflow.** `.github/workflows/hl-dashboard.yml` runs after the weekly run (gate on its `weekly` job, three outcomes), builds at one pinned dataset revision, publishes only under `hyperliquid/dashboard/stablecoins/` and reads the result back. **Adds a workflow: needs the owner's explicit merge.**
+- **Inventory.** `docs/DASHBOARDS.md` now lists `hyperliquid.qmd` (it was missing) and the new page: 14 dashboards.
+- **Review fixes (roborev on the PR).** The workflow's download gives each pattern its own `--include` (the old form silently dropped `spot_daily.parquet`) and its read-back follows the 307 redirect and judges the CORS header on the last response. Data: `dev_max_bps` keeps its sign (a downward depeg no longer plots above the peg), table-level quality rows reach the Quality tab, one-element columns stay arrays, the manifest counts a trade file's trades, `--in/--out/--store` are made absolute and a used store is refused. Page: a day the collector covered in part is "partial", a late answer for a pair left behind is dropped, a failed 15-minute load shows as an error, and the time-plot zoom follows the pair shown. New tests: `tests/hl_dashboard_page/page_dom.test.mjs` (the page against a stand-in browser) and `nav.test.mjs`.
+
+### Left for #1099
+- The first dispatch of the workflow (owner step), and the browser check on the deployed page.
+- The later steps of the plan: more asset classes as sibling tabs, folding `hyperliquid.qmd` into this page, dropping the index "Pages" grid.
+
 ## 2026-12-31 (European overlay: calendar join and misdated closes fixed; Refs [#1291](https://github.com/JohnGavin/historical/issues/1291))
 
 ### Completed
